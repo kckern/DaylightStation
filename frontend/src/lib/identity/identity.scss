@@ -14,6 +14,21 @@
   align-items: center;
   justify-content: center;
 
+  &--loading {
+    position: relative;
+    overflow: hidden;
+
+    > img {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      opacity: 0;
+      &[data-loaded='true'] { opacity: 1; }
+    }
+  }
+
   &--fallback {
     font-size: 0.8rem;
     font-weight: 800;

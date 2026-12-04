@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import { describe, it, expect, vi, beforeEach, afterEach, afterAll } from 'vitest';
-import { act, render, screen, fireEvent, waitFor, configure, getConfig } from '@testing-library/react';
+import { act, render, screen, within, fireEvent, waitFor, configure, getConfig } from '@testing-library/react';
 import { createRoot } from 'react-dom/client';
 import SentenceLadderProgram from "./SentenceLadderProgram.jsx";
 import TypedRung from "./rungs/TypedRung.jsx";
@@ -293,7 +293,7 @@ describe('the day', () => {
     render(<SentenceLadderProgram studyGrant="test-grant" userId="teacher_1" corpusId="glossika-korean" />);
     // ONE statement of progress: the "1 left" and the bar are gone; the
     // ladder's rung carries the same fact as pips.
-    expect(await screen.findByText('1 of 2 steps')).toBeTruthy();
+    expect(await screen.findByText('1 of 2 steps complete')).toBeTruthy();
     expect(screen.queryByText('1 left')).toBeNull();
     expect(screen.getByRole('progressbar')).toHaveAttribute('aria-label', '1 of 2 session steps complete');
     expect(screen.getByTestId('ladder-pips-repetition')).toHaveAttribute('aria-label', '1 of 2 repetition sentences');
@@ -483,7 +483,7 @@ describe('the day', () => {
     }));
     render(<SentenceLadderProgram studyGrant="test-grant" userId="test-learner" corpusId="glossika-korean" />);
     await screen.findByText('Repetition');
-    expect(screen.getByText('Needs an English keyboard or a microphone — on another device')).toBeTruthy();
+    expect(screen.getByText('Needs an English keyboard or a microphone')).toBeTruthy();
     expect(screen.queryByText(/and a microphone/)).toBeNull();
   });
 
@@ -501,7 +501,7 @@ describe('the day', () => {
     }));
     render(<SentenceLadderProgram studyGrant="test-grant" userId="test-learner" corpusId="glossika-korean" />);
     await screen.findByText('Repetition');
-    expect(screen.getByText('Needs a microphone — on another device')).toBeTruthy();
+    expect(screen.getByText('Needs a microphone')).toBeTruthy();
     expect(screen.queryByText(/null/i)).toBeNull();
   });
 
@@ -574,6 +574,11 @@ describe('the day', () => {
     // The sentence is columns, never one run of text — a `getByText` for the
     // whole thing is how the old prefix-matching prompt was asserted.
     expect(screen.queryByText('한국어 1')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Submit' })).toBeDisabled();
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(logMock).not.toHaveBeenCalled();
+    fireEvent.change(input, { target: { value: '한국어 1' } });
+    expect(screen.getByRole('button', { name: 'Submit' })).toBeEnabled();
   });
 
   it('NEVER renders a rung the device cannot perform', async () => {
@@ -599,11 +604,24 @@ describe('the day', () => {
     expect(await screen.findByLabelText(/Type what you hear/i)).toBeTruthy();
   });
 
-  it('surfaces a load failure with a retry instead of an empty screen', async () => {
-    dayMock.mockResolvedValue({ ok: false, status: 500, data: null });
+  it('keeps focus on the day load retry during and after a failed request', async () => {
+    const failure = { ok: false, status: 500, data: null };
+    let finish;
+    dayMock.mockResolvedValue(failure);
     render(<SentenceLadderProgram studyGrant="test-grant" userId="teacher_1" corpusId="glossika-korean" />);
-    expect(await screen.findByText(/Could not load/i)).toBeTruthy();
-    expect(screen.getByText('Try again')).toBeTruthy();
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Could not load today/);
+    const retry = screen.getByRole('button', { name: 'Try again' });
+    const initialReads = dayMock.mock.calls.length;
+    dayMock.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    retry.focus();
+    fireEvent.click(retry);
+    expect(retry).toHaveFocus();
+    expect(retry).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(retry);
+    expect(dayMock).toHaveBeenCalledTimes(initialReads + 1);
+    await act(async () => finish(failure));
+    expect(retry).toHaveFocus();
+    expect(retry).toHaveAccessibleName('Try again');
   });
 
   it('explains an empty day instead of rendering a blank study panel', async () => {
@@ -616,7 +634,7 @@ describe('the day', () => {
       />,
     );
 
-    expect(await screen.findByRole('status')).toHaveTextContent('Nothing is due in this course today.');
+    expect((await screen.findByText('Nothing is due in this course today.')).closest('[role=status]')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Done' }));
     expect(onExit).toHaveBeenCalledTimes(1);
     expect(programLogMock).toHaveBeenCalledWith('progress', expect.objectContaining({
@@ -638,10 +656,9 @@ describe('the day', () => {
       />,
     );
 
-    expect(await screen.findByRole('status')).toHaveTextContent(/device that can complete Recording/i);
-    // With no needs map at all, the rung still states its own condition rather
-    // than dimming with no reason given.
-    expect(screen.getByText('Not available on this device')).toBeTruthy();
+    expect(await screen.findByText(/Finish these modes on another device to complete Day/)).toHaveAttribute('role', 'status');
+    expect(within(screen.getByRole('region', { name: 'Session result' })).getByText('Recording')).toBeInTheDocument();
+    expect(within(screen.getByRole('region', { name: 'Session result' })).getByText('Not available on this device')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Done' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Leave for now' }));
     expect(onExit).toHaveBeenCalledTimes(1);
@@ -667,7 +684,7 @@ describe('repetition', () => {
     render(<SentenceLadderProgram studyGrant="test-grant" userId="teacher_1" corpusId="glossika-korean" />);
 
     fireEvent.click(await screen.findByRole('button', { name: 'Play' }));
-    expect(await screen.findByText(/Audio was blocked/i)).toBeTruthy();
+    expect(await screen.findByText(/Audio didn’t play/i)).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Play' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
   });
@@ -737,8 +754,8 @@ describe('recording', () => {
     renderRung();
 
     fireEvent.click(await screen.findByRole('button', { name: 'Listen, then record' }));
-    expect(await screen.findByText(/sound didn’t start/i)).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Listen, then record' })).toBeTruthy();
+    expect(await screen.findByText(/audio didn’t play/i)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Try recording again' })).toBeTruthy();
     expect(screen.queryByRole('status')).toBeNull();
   });
 
@@ -759,7 +776,7 @@ describe('recording', () => {
     // The mic is let go between takes, the take sounds without a player, and
     // then — and only then — the choice appears.
     expect(track.stop).toHaveBeenCalled();
-    expect(await screen.findByRole('button', { name: 'Keep it' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Save recording' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Record again' })).toBeTruthy();
     expect(played.at(-1)).toBe('blob:take');
     expect(document.querySelector('audio[controls]')).toBeNull();
@@ -793,7 +810,7 @@ describe('recording', () => {
     await screen.findByRole('button', { name: 'Stop' });
     clock.advance(5000);
     pressKey(' ');
-    await screen.findByRole('button', { name: 'Keep it' });
+    await screen.findByRole('button', { name: 'Save recording' });
 
     // Again is the ding and the mic, not the whole sentence over.
     const before = played.length;
@@ -803,7 +820,7 @@ describe('recording', () => {
 
     clock.advance(5000);
     pressKey('Enter');
-    await screen.findByRole('button', { name: 'Keep it' });
+    await screen.findByRole('button', { name: 'Save recording' });
     pressKey(' ');
     await waitFor(() => expect(languageApi.recording).toHaveBeenCalledTimes(1));
     Date.now.mockRestore?.();
@@ -829,7 +846,7 @@ describe('recording', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Stop' }));
 
     expect(await screen.findByText(/too quick/i)).toBeInTheDocument();
-    const keep = await screen.findByRole('button', { name: 'Keep it' });
+    const keep = await screen.findByRole('button', { name: 'Save recording' });
     expect(keep).toBeDisabled();
 
     // And the keyboard cannot get past it either — `accept` is gated at the
@@ -1245,17 +1262,33 @@ describe('typed rungs', () => {
     expect(logMock).not.toHaveBeenCalled();
   });
 
-  it('tells the learner when an answer was NOT saved', async () => {
+  it('keeps an unsaved answer available for retry without retyping', async () => {
     // Silence here is how a learner loses a session without knowing.
     dayMock.mockResolvedValue(dayPayload({ chain: ['dictation'], queue: [entry(1, 'dictation')] }));
-    logMock.mockResolvedValue({ ok: false, status: 500, data: null });
+    let finishRetry;
+    logMock.mockResolvedValueOnce({ ok: false, status: 500, data: null })
+      .mockImplementationOnce(() => new Promise(resolve => { finishRetry = resolve; }));
     render(<SentenceLadderProgram studyGrant="test-grant" userId="teacher_1" corpusId="glossika-korean" />);
 
     const input = await screen.findByLabelText(/Type what you hear/i);
     fireEvent.change(input, { target: { value: 'x' } });
     fireEvent.click(screen.getByText('Submit'));
 
-    expect(await screen.findByText(/was not saved/i)).toBeTruthy();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Couldn’t save this step');
+    expect(input).toHaveValue('x');
+    const retry = screen.getByRole('button', { name: 'Try saving again' });
+    retry.focus();
+    fireEvent.click(retry);
+    expect(retry).toHaveFocus();
+    expect(retry).toHaveAccessibleName('Saving…');
+    expect(retry).toHaveAttribute('aria-disabled', 'true');
+    expect(input).toHaveValue('x');
+    fireEvent.click(retry);
+    expect(logMock).toHaveBeenCalledTimes(2);
+    expect(logMock.mock.calls[1][1]).toEqual(logMock.mock.calls[0][1]);
+    await act(async () => finishRetry({ ok: false, status: 503, data: null }));
+    expect(retry).toHaveFocus();
+    expect(retry).toHaveAccessibleName('Try saving again');
   });
 });
 
@@ -1357,7 +1390,7 @@ describe('typed rung audio', () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       renderDictation();
-      expect(await screen.findByText(/Audio was blocked/i)).toBeTruthy();
+      expect(await screen.findByText(/Couldn’t play the sentence/i)).toBeTruthy();
       expect(playMock()).toHaveBeenCalledTimes(1);
       await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
       expect(playMock()).toHaveBeenCalledTimes(1);
@@ -1389,8 +1422,8 @@ describe('typed rung audio', () => {
       await act(async () => { await vi.advanceTimersByTimeAsync(90_000); });
       expect(playMock()).toHaveBeenCalledTimes(1);
 
-      // Tab is the ask, and the ask un-hushes it.
-      await act(async () => { fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Tab' }); });
+      // F8 is the ask, and the ask un-hushes it.
+      await act(async () => { fireEvent.keyDown(screen.getByRole('textbox'), { key: 'F8' }); });
       await waitFor(() => expect(playMock()).toHaveBeenCalledTimes(2));
     } finally {
       vi.useRealTimers();
@@ -1626,12 +1659,12 @@ describe('the peek', () => {
 
   it('offers a button as well as the key, because the Portal is a touch panel', async () => {
     const input = listen();
-    const peek = screen.getByRole('button', { name: 'Peek' });
+    const peek = screen.getByRole('button', { name: 'Peek at sentence' });
     await act(async () => { fireEvent.click(peek); });
     expect(model(0)).toBe('오');
     // And it says so: a control that only ever reads "Peek" gives a child no
     // way to tell whether the sentence is up because they asked.
-    expect(screen.getByRole('button', { name: 'Hide' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Hide sentence' })).toBeTruthy();
     // Focus goes back to the field, or the keystroke that is supposed to take
     // the peek away lands on the button instead.
     expect(document.activeElement).toBe(input);
@@ -1648,7 +1681,7 @@ describe('the peek', () => {
 
   it('has no peek in copy mode, where the sentence is already on screen', () => {
     rung({ copyPrompt: true });
-    expect(screen.queryByRole('button', { name: 'Peek' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Peek at sentence' })).toBeNull();
   });
 });
 
@@ -1691,7 +1724,7 @@ describe('the reveal', () => {
     // The converse of the test above. On interpretation the model IS the
     // answer, so the thing that shows it cannot be the gentle one.
     rung();
-    expect(screen.queryByRole('button', { name: 'Peek' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Peek at sentence' })).toBeNull();
   });
 
   it('draws no Hint, because the partial half has nothing to say yet', () => {
@@ -1830,8 +1863,8 @@ describe('glyph-paced audio', () => {
     await act(async () => { fireEvent.change(input, { target: { value: '한' } }); });
     expect(playMock()).toHaveBeenCalledTimes(1);
 
-    // Tab is the ask, and the ask brings it back.
-    await act(async () => { fireEvent.keyDown(input, { key: 'Tab' }); });
+    // F8 is the ask, and the ask brings it back.
+    await act(async () => { fireEvent.keyDown(input, { key: 'F8' }); });
     await waitFor(() => expect(playMock()).toHaveBeenCalledTimes(2));
   });
 });
@@ -1840,7 +1873,8 @@ describe('day rollover', () => {
   it('offers the next day once everything is done', async () => {
     dayMock.mockResolvedValue(dayPayload({ queue: [entry(1, 'repetition', true)] }));
     render(<SentenceLadderProgram studyGrant="test-grant" userId="teacher_1" corpusId="glossika-korean" />);
-    expect(await screen.findByRole('status')).toHaveTextContent(/Day 1 complete.*1 steps are saved.*School progress/i);
+    expect(await screen.findByRole('heading', { name: 'Day 1 complete' })).toBeInTheDocument();
+    expect(screen.getByText(/Your step is saved and counts toward today’s School progress/i).closest('[role=status]')).toBeInTheDocument();
   });
 
   it('uses an honest leave affordance during a locked session and one Done after completion', async () => {
@@ -1852,6 +1886,7 @@ describe('day rollover', () => {
         locked onExit={onExit}
       />,
     );
+    await screen.findByRole('heading', { name: 'Day 1' });
     fireEvent.click(await screen.findByText('Leave for now'));
     expect(onExit).toHaveBeenCalledTimes(1);
     expect(screen.queryByText('Done')).toBeNull();
@@ -1883,7 +1918,20 @@ describe('day rollover', () => {
     render(<SentenceLadderProgram studyGrant="test-grant" userId="teacher_1" corpusId="glossika-korean" />);
 
     fireEvent.click(await screen.findByText('Start the next day'));
-    expect(await screen.findByText(/Every sentence in this course is finished/i)).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Course complete' })).toBeInTheDocument();
+    expect(screen.getByText(/Every sentence in this course is finished/i)).toBeInTheDocument();
+  });
+
+  it('opens a previously completed course without offering a new day', async () => {
+    const payload = dayPayload({ queue: [], missingCreditRungs: ['recording'] });
+    payload.data.courseComplete = true;
+    payload.data.rollover = { roll: false, reason: 'before-boundary' };
+    dayMock.mockResolvedValue(payload);
+    render(<SentenceLadderProgram studyGrant="test-grant" userId="teacher_1" corpusId="glossika-korean" />);
+    expect(await screen.findByRole('heading', { name: 'Course complete' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Start the next day' })).toBeNull();
+    expect(screen.queryByRole('progressbar')).toBeNull();
+    expect(rollMock).not.toHaveBeenCalled();
   });
 
   it('offers the next day mid-set on the kiosk once a step is done — outstanding practice is never a wall', async () => {
@@ -1909,7 +1957,7 @@ describe('day rollover', () => {
   it('does not offer the next day before a single step — it would be this day again', async () => {
     dayMock.mockResolvedValue(dayPayload({ queue: [entry(1, 'repetition')] }));
     render(<SentenceLadderProgram studyGrant="test-grant" userId="teacher_1" corpusId="glossika-korean" />);
-    await screen.findByText(/0 of 1 steps/);
+    await screen.findByText('0 of 1 step complete');
     expect(screen.queryByRole('button', { name: 'Start the next day' })).toBeNull();
   });
 
@@ -1955,20 +2003,17 @@ describe('dismissal and dead ends', () => {
     keyboard.present = false;
     const touch = render(<SentenceLadderProgram studyGrant="test-grant" userId="teacher_1" corpusId="glossika-korean" />);
     await screen.findByLabelText(/Type what you hear/i);
-    expect(screen.queryByText(/Tab plays/)).toBeNull();
+    fireEvent.click(await screen.findByRole('button', { name: 'Stop' }));
+    expect(screen.queryByText(/F8 plays/)).toBeNull();
     touch.unmount();
 
     keyboard.present = true;
     window.localStorage.clear();
     render(<SentenceLadderProgram studyGrant="test-grant" userId="teacher_1" corpusId="glossika-korean" />);
     await screen.findByLabelText(/Type what you hear/i);
+    fireEvent.click(await screen.findByRole('button', { name: 'Stop' }));
     // On the control it triggers, and out of that control's accessible name.
-    // Asserted through the hint's own node rather than by asking for the
-    // button BY name: that name is "Play" until the arrival clip has started
-    // and "Play again" after, so a name-based assertion here races the effect
-    // that `findByLabelText` above does not wait for — which is a flake under
-    // a loaded suite and says nothing about where the hint lives.
-    const hint = screen.getByText(/Tab plays/);
+    const hint = await screen.findByText(/F8 plays/);
     expect(hint.closest('button')).toBeTruthy();
     expect(hint.getAttribute('aria-hidden')).toBe('true');
   });
@@ -2062,6 +2107,47 @@ describe('dismissal and dead ends', () => {
     expect(dictation).toBe('English 2');
   });
 
+  it('uses one activity workspace for the rung rail and exercise', async () => {
+    dayMock.mockResolvedValue(dayPayload({ queue: [entry(1, 'repetition')] }));
+    render(<SentenceLadderProgram studyGrant="test-grant" userId="teacher_1" corpusId="glossika-korean" />);
+    const rail = await screen.findByRole('navigation', { name: 'Session modes' });
+    const exercise = screen.getByRole('main');
+    const workspace = rail.closest('.school-activity__content');
+    expect(workspace).toContainElement(exercise);
+    expect(workspace.closest('.school-activity')).toHaveAttribute('data-layout', 'split');
+  });
+
+  it('opens the active history day and loads older recording rows on demand', async () => {
+    dayMock.mockResolvedValue(dayPayload({ queue: [entry(2, 'repetition')], day: 2 }));
+    historyMock.mockResolvedValue({
+      ok: true, status: 200,
+      data: {
+        corpus: { languages: LANGUAGES },
+        days: [
+          { day: 2, items: [{ seq: 2, rung: 'repetition', text: { KR: 'Recent sentence' } }] },
+          { day: 1, items: [{ seq: 1, rung: 'recording', hasAudio: true, text: { KR: 'Archived recording' } }] },
+        ],
+      },
+    });
+    render(<SentenceLadderProgram studyGrant="test-grant" userId="teacher_1" corpusId="glossika-korean" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Review' }));
+    expect(await screen.findByText('Recent sentence')).toBeInTheDocument();
+    const older = screen.getByRole('button', { name: /Day 1/ });
+    expect(older).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByText('Archived recording')).toBeNull();
+    fireEvent.click(older);
+    expect(older).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText('Archived recording')).toBeInTheDocument();
+    expect(screen.queryByText('Recent sentence')).toBeNull();
+    const playRecording = screen.getByRole('button', { name: 'Play recording' });
+    playRecording.focus();
+    fireEvent.click(playRecording);
+    expect(playRecording).toHaveFocus();
+    expect(playRecording).toHaveAttribute('aria-disabled', 'true');
+    expect(await screen.findByText('Could not load this recording.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Retry playback' })).toHaveFocus();
+  });
+
   it('lets the learner retry a failed history load', async () => {
     dayMock.mockResolvedValue(dayPayload({ queue: [entry(1, 'repetition')] }));
     historyMock
@@ -2071,11 +2157,20 @@ describe('dismissal and dead ends', () => {
       });
     render(<SentenceLadderProgram studyGrant="test-grant" userId="teacher_1" corpusId="glossika-korean" />);
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Review' }));
+    const review = await screen.findByRole('button', { name: 'Review' });
+    fireEvent.click(review);
+    expect(screen.getByRole('heading', { name: 'Review sentences' })).toHaveFocus();
     expect(await screen.findByText('Could not load history.')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
-    expect(await screen.findByText('Nothing studied yet.')).toBeTruthy();
+    const retry = screen.getByRole('button', { name: 'Try again' });
+    retry.focus();
+    fireEvent.click(retry);
+    expect(retry).toHaveFocus();
+    expect(retry).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(retry);
+    expect(await screen.findByText('Nothing studied yet.')).toHaveFocus();
     expect(historyMock).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByRole('button', { name: 'Back to study' }));
+    expect(screen.getByRole('button', { name: 'Play', exact: true }).closest('.lang-rung')).toHaveFocus();
   });
 });
 
@@ -2175,8 +2270,8 @@ describe('hands-free', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Review' }).getAttribute('aria-pressed')).toBe('true'));
   });
 
-  it('Enter on the complete panel starts the next day', async () => {
-    dayMock.mockResolvedValue(dayPayload({ queue: [entry(1, 'repetition', true)] }));
+  it.each([[[]], [['dictation']]])('Enter advances the completed exercise set with missing credit rungs %j', async (missingCreditRungs) => {
+    dayMock.mockResolvedValue(dayPayload({ queue: [entry(1, 'repetition', true)], missingCreditRungs }));
     render(<SentenceLadderProgram studyGrant="test-grant" userId="teacher_1" corpusId="glossika-korean" />);
     rollMock.mockResolvedValue({ ok: true, status: 200, data: { rolled: true } });
     await screen.findByRole('button', { name: 'Start the next day' });
@@ -2308,7 +2403,7 @@ describe('speaking the answer', () => {
     // An abandoned half-attempt is what is usually there, and splicing a spoken
     // sentence onto it would produce a sentence nobody said — so it is replaced,
     // and the caption stops being a surprise about it.
-    expect(screen.getByRole('button', { name: 'Say the answer' }).textContent).toContain('instead');
+    expect(screen.getByRole('button', { name: 'Say the answer' }).textContent).toContain('Replaces typed answer');
 
     await speak();
     expect(screen.getByLabelText('Type what it means').value).toBe('it is cold today');
@@ -2328,7 +2423,7 @@ describe('speaking the answer', () => {
     await act(async () => { fireEvent.click(speakButton()); });
     // Recording: a live control that says how to stop, not a second mystery.
     expect(screen.getByRole('button', { name: 'Stop speaking' })).toBeTruthy();
-    expect(document.querySelector('.lang-btn--live')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Stop speaking' })).toHaveClass('lang-rung__mic-live');
 
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Stop speaking' })); });
     // In flight: not a button at all — there is nothing to press — but a status
@@ -2349,26 +2444,18 @@ describe('speaking the answer', () => {
     await speak();
 
     expect(screen.getByRole('alert').textContent).toMatch(/didn’t hear/i);
-    // AND ON THE CONTROL, which is where the child is looking. The notice sits
-    // ~660px away at the top of an 800px panel; a reply only up there reads as
-    // the press having done nothing.
-    const caption = speakButton().querySelector('.lang-btn__key');
-    expect(caption.textContent).toMatch(/didn’t hear/i);
-    expect(caption.className).toContain('is-warn');
+    expect(screen.getByRole('alert').nextElementSibling).toContainElement(speakButton());
     // Their own typing survives a mic that heard nothing.
     expect(screen.getByLabelText('Type what it means').value).toBe('half an answer');
     // And the control is back, not stuck mid-flight.
     expect(speakButton()).toBeTruthy();
   });
 
-  // The reason is a reply to a press, so the next press clears it: a stale
-  // "Didn't hear that" sitting on the button through a good take would say the
-  // take failed when it did not.
-  it('clears the reason off the control on the next take', async () => {
+  it('clears the feedback on the next take', async () => {
     onTranscribe.mockResolvedValueOnce({ ok: true, transcript: '', empty: true });
     rung();
     await speak();
-    expect(speakButton().querySelector('.lang-btn__key').textContent).toMatch(/didn’t hear/i);
+    expect(screen.getByRole('alert')).toHaveTextContent(/didn’t hear/i);
 
     onTranscribe.mockResolvedValueOnce({ ok: true, transcript: 'it is cold today', empty: false });
     await speak();
@@ -2384,6 +2471,24 @@ describe('speaking the answer', () => {
     expect(screen.getByRole('alert').textContent).toMatch(/type it/i);
     expect(speakButton()).toBeTruthy();
     expect(screen.getByLabelText('Type what it means')).toBeTruthy();
+  });
+
+  it('keeps edits made while waiting for a successful transcript', async () => {
+    let settle;
+    onTranscribe.mockReturnValueOnce(new Promise(resolve => { settle = resolve; }));
+    rung();
+    const input = screen.getByLabelText('Type what it means');
+    fireEvent.change(input, { target: { value: 'my draft' } });
+    await act(async () => { fireEvent.click(speakButton()); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Stop speaking' })); });
+    expect(screen.getByRole('button', { name: 'Submit' })).toBeDisabled();
+    fireEvent.change(input, { target: { value: 'my updated answer' } });
+    await act(async () => { settle({ ok: true, transcript: 'an earlier answer' }); });
+
+    expect(input).toHaveValue('my updated answer');
+    expect(screen.getByRole('status')).toHaveTextContent('Kept your typing');
+    expect(screen.getByRole('button', { name: 'Submit' })).toBeEnabled();
+    expect(onComplete).not.toHaveBeenCalled();
   });
 
   it('survives a microphone that will not open, and keeps saying why', async () => {
@@ -2538,7 +2643,7 @@ describe('a spoken answer, end to end', () => {
 });
 
 // HEARING IT AGAIN, AND DOING IT ALL FROM THE KEYBOARD (2026-09-14).
-// Tab always brings the sentence back, Shift+Tab its meaning, a tap on either
+// F8 always brings the sentence back, Shift+F8 its meaning, a tap on either
 // line plays it, the meaning is on screen wherever it is not the answer, and
 // every step can be taken without touching the glass.
 describe('hearing it again, from any rung, by key or by tap', () => {
@@ -2596,24 +2701,24 @@ describe('hearing it again, from any rung, by key or by tap', () => {
       expect(screen.getByRole('button', { name: 'Listen, then record' })).toBeTruthy();
     });
 
-    it('Tab before a take is a listen, and Shift+Tab hears the meaning', async () => {
+    it('F8 before a take is a listen, and Shift+F8 hears the meaning', async () => {
       const played = playsToEnd();
       fakeMic();
       recordingDay();
       program();
       await screen.findByRole('button', { name: 'Listen, then record' });
-      pressKey('Tab');
+      pressKey('F8');
       await waitFor(() => expect(played.map(path)).toEqual(['/audio/glossika-korean/1/KR']));
-      pressKey('Tab', { shiftKey: true });
+      pressKey('F8', { shiftKey: true });
       await waitFor(() => expect(played.map(path).at(-1)).toBe('/audio/glossika-korean/1/EN'));
       expect(navigator.mediaDevices.getUserMedia).not.toHaveBeenCalled();
     });
 
-    // 2026-09-23 owner ruling: Tab is "hear it again" and never destroys.
+    // 2026-09-23 owner ruling: F8 is "hear it again" and never destroys.
     // At a live mic it stops the take, KEEPS it, and plays the sentence then
     // the take. Until then it threw the take away and reopened the mic —
     // three times in 5s on seq 16.
-    it('Tab mid-take keeps the take: it stops, then plays the sentence and the take', async () => {
+    it('F8 mid-take keeps the take: it stops, then plays the sentence and the take', async () => {
       const played = playsToEnd();
       fakeMic();
       recordingDay();
@@ -2626,18 +2731,18 @@ describe('hearing it again, from any rung, by key or by tap', () => {
       await screen.findByRole('button', { name: 'Stop' });
       const before = played.length;
       now += 2000;
-      pressKey('Tab');
+      pressKey('F8');
       clock.mockRestore();
-      await screen.findByRole('button', { name: 'Keep it' });
+      await screen.findByRole('button', { name: 'Save recording' });
       await waitFor(() => expect(played.slice(before).map(path)).toEqual(['/audio/glossika-korean/1/KR', 'blob:take']));
       expect(navigator.mediaDevices.getUserMedia).toHaveBeenCalledTimes(1);
       expect(languageApi.recording).not.toHaveBeenCalled();
     });
 
-    // 2026-09-22: Tab pressed after a finished take, to hear the model against
-    // it, deleted the take and reopened the mic. Once a take exists Tab
+    // 2026-09-22: F8 pressed after a finished take, to hear the model against
+    // it, deleted the take and reopened the mic. Once a take exists F8
     // compares — sentence, then take — and the take survives to be kept.
-    it('Tab after a take plays the sentence then the take, and keeps the take', async () => {
+    it('F8 after a take plays the sentence then the take, and keeps the take', async () => {
       const played = playsToEnd();
       fakeMic();
       recordingDay();
@@ -2650,13 +2755,13 @@ describe('hearing it again, from any rung, by key or by tap', () => {
       now += 2000;
       pressKey(' ');
       clock.mockRestore();
-      await screen.findByRole('button', { name: 'Keep it' });
+      await screen.findByRole('button', { name: 'Save recording' });
       const before = played.length;
 
-      pressKey('Tab');
+      pressKey('F8');
       await waitFor(() => expect(played.slice(before).map(path)).toEqual(['/audio/glossika-korean/1/KR', 'blob:take']));
       expect(navigator.mediaDevices.getUserMedia).toHaveBeenCalledTimes(1);
-      const keep = screen.getByRole('button', { name: 'Keep it' });
+      const keep = screen.getByRole('button', { name: 'Save recording' });
       expect(keep.disabled).toBe(false);
     });
 
@@ -2684,10 +2789,10 @@ describe('hearing it again, from any rung, by key or by tap', () => {
       now += 2000;
       pressKey(' ');
       clock.mockRestore();
-      await screen.findByRole('button', { name: 'Keep it' });
+      await screen.findByRole('button', { name: 'Save recording' });
 
       hang = true;                                   // the compare keeps sounding
-      pressKey('Tab');
+      pressKey('F8');
       await waitFor(() => expect(played.at(-1).src).toBe('/audio/glossika-korean/1/KR'));
       const compareAt = played.length - 1;
       const compare = played[compareAt].el;
@@ -2705,14 +2810,14 @@ describe('hearing it again, from any rung, by key or by tap', () => {
   });
 
   describe('repetition', () => {
-    it('Tab and Shift+Tab hear one line each and credit nothing', async () => {
+    it('F8 and Shift+F8 hear one line each and credit nothing', async () => {
       const played = playsToEnd();
       dayMock.mockResolvedValue(dayPayload({ queue: [entry(1, 'repetition')] }));
       program();
       await screen.findByRole('button', { name: 'Play' });
-      pressKey('Tab');
+      pressKey('F8');
       await waitFor(() => expect(played.map(path)).toEqual(['/audio/glossika-korean/1/KR']));
-      pressKey('Tab', { shiftKey: true });
+      pressKey('F8', { shiftKey: true });
       await waitFor(() => expect(played.map(path).at(-1)).toBe('/audio/glossika-korean/1/EN'));
       fireEvent.click(screen.getByText('English 1'));
       await waitFor(() => expect(played).toHaveLength(3));
@@ -2722,14 +2827,14 @@ describe('hearing it again, from any rung, by key or by tap', () => {
   });
 
   describe('dictation', () => {
-    it('shows the meaning, and Shift+Tab or a tap plays it', async () => {
+    it('shows the meaning, and Shift+F8 or a tap plays it', async () => {
       const played = playsToEnd();
       dayMock.mockResolvedValue(dayPayload({ chain: ['dictation'], queue: [entry(1, 'dictation')] }));
       program();
       const input = await screen.findByLabelText(/Type what you hear/i);
       await waitFor(() => expect(played.map(path)).toContain('/audio/glossika-korean/1/KR'));
       expect(screen.getByText('English 1')).toBeTruthy();
-      fireEvent.keyDown(input, { key: 'Tab', shiftKey: true });
+      fireEvent.keyDown(input, { key: 'F8', shiftKey: true });
       await waitFor(() => expect(played.map(path).at(-1)).toBe('/audio/glossika-korean/1/EN'));
     });
   });
@@ -2819,12 +2924,12 @@ describe('speaking the answer, from the keyboard', () => {
     expect(onComplete).not.toHaveBeenCalled();
   });
 
-  it('Tab mid-take throws the take away unsent, then plays the sentence', async () => {
+  it('F8 mid-take throws the take away unsent, then plays the sentence', async () => {
     const onTranscribe = vi.fn();
     rung({ onTranscribe });
     await act(async () => { fireEvent.keyDown(field(), { key: 'F2' }); });
     const before = window.HTMLMediaElement.prototype.play.mock.calls.length;
-    await act(async () => { fireEvent.keyDown(field(), { key: 'Tab' }); });
+    await act(async () => { fireEvent.keyDown(field(), { key: 'F8' }); });
     expect(onTranscribe).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: 'Say the answer' })).toBeTruthy();
     expect(window.HTMLMediaElement.prototype.play.mock.calls.length).toBeGreaterThan(before);
@@ -2999,7 +3104,7 @@ describe('recording in pieces', () => {
     const pieces = joinTakeMock.mock.calls[0][0];
     expect(await Promise.all(pieces.map((b) => b.text()))).toEqual(['take1', 'take2']);
 
-    await screen.findByRole('button', { name: 'Keep it' });
+    await screen.findByRole('button', { name: 'Save recording' });
     pressKey(' ');
     await waitFor(() => expect(languageApi.recording).toHaveBeenCalledTimes(1));
     expect(languageApi.recording.mock.calls[0][3].type).toBe('audio/wav');
@@ -3071,7 +3176,7 @@ describe('recording in pieces', () => {
     expect(await Promise.all(joinTakeMock.mock.calls[0][0].map((b) => b.text()))).toEqual(['take1', 'take3']);
   });
 
-  it('Tab mid-part keeps that part: its span, then its take, and nothing is lost', async () => {
+  it('F8 mid-part keeps that part: its span, then its take, and nothing is lost', async () => {
     const model = modelPlayer(); fakeMic(); recordingDay(); program();
     await firstPiece(model);
     await screen.findByRole('button', { name: 'Next part' });
@@ -3079,7 +3184,7 @@ describe('recording in pieces', () => {
     await screen.findByRole('button', { name: 'Stop' });
     const before = model.played.length;
     clock.advance(900);
-    pressKey('Tab');                                  // stops and keeps part two's take
+    pressKey('F8');                                  // stops and keeps part two's take
     await screen.findByRole('button', { name: 'Finish' });
     await waitFor(() => expect(model.played.slice(before).map((p) => p.src)).toEqual(['/audio/glossika-korean/1/KR', 'blob:take-2']));
     expect(model.played.slice(before)[0].atMs).toBe(1500);
@@ -3088,12 +3193,12 @@ describe('recording in pieces', () => {
     expect(await Promise.all(joinTakeMock.mock.calls[0][0].map((b) => b.text()))).toEqual(['take1', 'take2']);
   });
 
-  it('Tab in part review compares — its span, then its take — and deletes nothing', async () => {
+  it('F8 in part review compares — its span, then its take — and deletes nothing', async () => {
     const model = modelPlayer(); fakeMic(); recordingDay(); program();
     await firstPiece(model);
     await screen.findByRole('button', { name: 'Next part' });
     const before = model.played.length;
-    pressKey('Tab');
+    pressKey('F8');
     await waitFor(() => expect(model.played.length).toBe(before + 2));
     expect(model.played[before]).toEqual({ src: '/audio/glossika-korean/1/KR', atMs: 0 });
     expect(model.played[before + 1].src).toMatch(/^blob:/);
@@ -3121,15 +3226,15 @@ describe('recording in pieces', () => {
 
   it.each([
     ['Space', () => pressKey(' ')],
-    ['the Record tile', () => fireEvent.click(screen.getByRole('button', { name: 'Listen, then record' }))],
+    ['the retry tile', () => fireEvent.click(screen.getByRole('button', { name: 'Try recording again' }))],
   ])('a blocked part resumes that part from %s, keeping the parts before it', async (_, resume) => {
     const model = modelPlayer(); fakeMic(); recordingDay(); program();
     await firstPiece(model);
     await screen.findByRole('button', { name: 'Next part' });
     refuseNextPlay();
     pressKey(' ');
-    expect(await screen.findByText(/sound didn’t start/i)).toBeTruthy();
-    await screen.findByRole('button', { name: 'Listen, then record' });
+    expect(await screen.findByText(/audio didn’t play/i)).toBeTruthy();
+    await screen.findByRole('button', { name: 'Try recording again' });
     const before = model.played.length;
     resume();
     await sayPiece(900);
@@ -3156,7 +3261,7 @@ describe('recording in pieces', () => {
     const model = modelPlayer(); fakeMic(); recordingDay(); program();
     const { languageLog } = await import("./languageLog.js");
     await joinedTake(model);
-    await screen.findByRole('button', { name: 'Keep it' });
+    await screen.findByRole('button', { name: 'Save recording' });
     const before = model.played.length;
     model.holdNext();
     pressKey('Backspace');
@@ -3177,7 +3282,7 @@ describe('recording in pieces', () => {
     const { languageApi } = await import("./languageApi.js");
     await joinedTake(model, 600, 550);                  // each part a phrase; 1150ms in all
     expect(await screen.findByText(/too quick/i)).toBeInTheDocument();
-    expect(await screen.findByRole('button', { name: 'Keep it' })).toBeDisabled();
+    expect(await screen.findByRole('button', { name: 'Save recording' })).toBeDisabled();
     pressKey(' ');
     await new Promise((r) => setTimeout(r, 0));
     expect(languageApi.recording).not.toHaveBeenCalled();

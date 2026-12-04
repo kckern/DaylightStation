@@ -80,6 +80,24 @@ describe('CheckpointQuizOverlay', () => {
     expect(choiceLabels().sort()).toEqual(['Mars', 'Mercury', 'Saturn', 'Venus']);
   });
 
+  it('owns remote navigation and select until the checkpoint unmounts', async () => {
+    const bus = getActionBus();
+    const behind = vi.fn();
+    bus.subscribe('navigate', behind);
+    bus.subscribe('select', behind);
+    const view = setup();
+    await act(async () => {
+      expect(bus.emit('navigate', { direction: 'down' })).toBe(true);
+    });
+    expect(focused()).toBe(ring()[1]);
+    await act(async () => { expect(bus.emit('select')).toBe(true); });
+    expect(focused()).toHaveAttribute('aria-pressed', 'true');
+    expect(behind).not.toHaveBeenCalled();
+    view.unmount();
+    expect(bus.emit('select')).toBe(false);
+    expect(behind).toHaveBeenCalledTimes(1);
+  });
+
   it('lands the initial focus on an ANSWER, never on "watch it again"', () => {
     setup();
     const nodes = ring();
@@ -232,16 +250,19 @@ describe('CheckpointQuizOverlay', () => {
     setup({ onAnswer });
     const before = choiceLabels();
 
+    await navigate('down');
     await select(); await select();
     await waitFor(() => expect(onAnswer).toHaveBeenCalledTimes(1));
     // A transport failure is not the child's wrong answer: nothing moves under
     // "try that again", and it does not count toward the rewind nudge.
     expect(choiceLabels()).toEqual(before);
     expect(screen.queryByTestId('checkpoint-cleared')).toBeNull();
+    expect(screen.getByRole('alert')).toHaveTextContent('Choose it again to retry');
+    expect(focused()).toBe(ring()[1]);
 
     await select(); await select();
     await waitFor(() => expect(onAnswer).toHaveBeenCalledTimes(2));
-    expect(focused()).toBe(ring()[0]);
+    expect(focused()).toBe(ring()[1]);
   });
 
   // DISCLOSURE: this invariant currently has TWO enforcers — the overlay's own
@@ -253,11 +274,21 @@ describe('CheckpointQuizOverlay', () => {
   it('spends one attempt per confirm, even when select repeats before the reply lands', async () => {
     let release;
     const onAnswer = vi.fn(() => new Promise((r) => { release = () => r({ ok: true, status: 200, correct: false, checkpointCleared: false }); }));
-    setup({ onAnswer });
+    const { props } = setup({ onAnswer });
     await select(); await select();
+    expect(screen.getByRole('status')).toHaveTextContent('Checking your answer');
+    const submitted = focused();
+    const rewind = screen.getByTestId('checkpoint-rewind');
+    expect(rewind).toBeDisabled();
+    await navigate('up');
     await select(); await select();
+    expect(focused()).toBe(submitted);
+    rewind.click();
+    expect(props.onRewind).not.toHaveBeenCalled();
     expect(onAnswer).toHaveBeenCalledTimes(1);
     await act(async () => { release(); });
+    expect(screen.queryByText('Checking your answer…')).toBeNull();
+    expect(rewind).toBeEnabled();
   });
 
   // ── the item types with nothing a d-pad can answer ──────────────────────

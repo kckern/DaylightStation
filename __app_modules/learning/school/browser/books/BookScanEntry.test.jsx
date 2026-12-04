@@ -51,7 +51,7 @@ describe('BookScanEntry real hook', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Open it' }));
     expect(onOpen).not.toHaveBeenCalled();
     expect(screen.getByText(/answers so far won/)).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Yes, open it' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Leave quiz and open book' }));
     expect(onOpen).toHaveBeenCalledTimes(1);
   });
 

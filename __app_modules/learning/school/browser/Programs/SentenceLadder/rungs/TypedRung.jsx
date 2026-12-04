@@ -1,6 +1,7 @@
 import { useSchoolCommandListener } from '../../../portal/useSchoolCommands.js';
 import { SchoolButton } from '../../../portal/SchoolButton.jsx';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import SaveNotice from './SaveNotice.jsx';
 import { useSentenceAudio, clipsFor } from "../useSentenceAudio.js";
 import { languageLog } from "../languageLog.js";
 import { useHangulTyping } from "../../../ime/HangulTypingProvider.jsx";
@@ -39,7 +40,7 @@ import { matchParts } from "../textDiff.js";
  * `selectionStart` on every keystroke, so `display:none` / `visibility:hidden`
  * would strand every half-composed syllable.
  *
- * Tab replays the clip. That was the 2016 shortcut and it matters: a learner
+ * F8 replays the clip. A learner
  * mid-word should not have to leave the field to hear the sentence again. The
  * shortcut is written ON the play control rather than in a hint line of its
  * own — one line of screen, and it says what the control does.
@@ -88,7 +89,7 @@ export const REFUSAL_FLASH_MS = 180;
  *
  * F1, and deliberately NOT Escape: `screens/portal.yml` binds `actions.escape`
  * to `reload` when the screen is idle, so a stuck child pressing it would
- * reload the kiosk out from under themselves. Tab already plays, Space is a
+ * reload the kiosk out from under themselves. F8 already plays, Space is a
  * space (a Korean sentence has them), and the arrows are the caret and end a
  * composition session on purpose. F1 reads as "help" and was unclaimed — and
  * it is paired with a visible button, because the Portal is a touch panel and
@@ -181,35 +182,31 @@ export const MIN_SPEAK_MS = 700;
 /** Start or stop a spoken answer from the keyboard. F1 is the peek, F6 the IME. */
 const SPEAK_KEY = 'F2';
 
-/**
- * The baseline's quiet control: a glyph, the word for anything that asks, and
- * the visible caption — which is where the shortcut is written when there is a
- * keyboard to press it on. Play, Stop and Peek are the same button three
- * times, and written out three times they had already begun to drift.
- */
-function QuietButton({ icon, word, caption, captionTone = null, onClick }) {
+/** Keep the action visible when a shortcut or a status accompanies it. */
+function QuietButton({ icon, word, caption, onClick, disabled, className }) {
   return (
-    <SchoolButton variant="plain" type="button" className="lang-btn lang-btn--quiet" onClick={onClick}>
-      {icon && <Icon name={icon} className="lang-btn__glyph" />}
-      {/* The accessible name, kept off screen: the caption beside it says the
-          shortcut, and a control called "Tab plays" is not called "Play". */}
-      <span className="lang-btn__word">{word}</span>
-      {/* `aria-hidden` throughout: a caption is either a shortcut the screen
-          reader does not need or — when it is a failure reason — already
-          announced by the `role="alert"` notice, and hearing it twice is
-          noise. */}
-      <span
-        className={`lang-btn__key${captionTone ? ` is-${captionTone}` : ''}`}
-        aria-hidden="true"
-      >
-        {caption}
-      </span>
+    <SchoolButton variant="secondary" density="compact" aria-label={word} onClick={onClick} disabled={disabled} className={className}>
+      {icon && <Icon name={icon} className="lang-rung__control-icon" />}
+      <span>{word}</span>
+      {caption && caption !== word && (
+        <span className="lang-rung__utility-note" aria-hidden="true">
+          {caption}
+        </span>
+      )}
     </SchoolButton>
   );
 }
 
+function revealSubmit(submit) {
+  const pane = submit?.closest('.school-activity__content');
+  if (!pane) return;
+  const bottom = pane.getBoundingClientRect().top + pane.clientHeight;
+  const overflow = submit.getBoundingClientRect().bottom + 4 - bottom;
+  if (overflow > 0) pane.scrollTop += overflow;
+}
+
 export default function TypedRung({
-  entry, audioUrl, nextEntry, onComplete, saving, showShortcuts = false,
+  entry, audioUrl, nextEntry, onComplete, saving, saveIssue, showShortcuts = false,
   idleReplayMs = DEFAULT_IDLE_REPLAY_MS,
   /**
    * Turn a spoken take into text: `(blob) => Promise<{ok, transcript, empty}>`.
@@ -263,7 +260,7 @@ export default function TypedRung({
   // Stop means QUIET, not "quiet for thirty seconds". A learner who silences
   // the sentence has told us the audio is in their way; bringing it back on a
   // timer would re-impose exactly the thing they just refused, which is the
-  // loop again in slower clothes. Cleared by any explicit ask — Tab, or the
+  // loop again in slower clothes. Cleared by any explicit ask — F8, or the
   // Play button — so resuming costs one key and never needs explaining.
   const [hushed, setHushed] = useState(false);
   /**
@@ -284,31 +281,11 @@ export default function TypedRung({
   const [peeking, setPeeking] = useState(false);
   // The reveal, and it only ever goes one way. See REVEAL_WORD above.
   const [revealed, setRevealed] = useState(false);
-  /**
-   * The spoken answer, as three visibly different states: `idle`, `recording`,
-   * `sending`. Three, not two, because the round trip is a model call — a
-   * control that looked the same for four seconds would read as broken to a
-   * child at a panel with no pointer and no other way to ask what is happening.
-   */
   const [speaking, setSpeaking] = useState('idle');
-  /**
-   * What went wrong with the last take, said in TWO places because they answer
-   * two different questions.
-   *
-   * `notice` is the full sentence in the screen's one notice region at the top:
-   * what happened and that typing is still the way through.
-   *
-   * `caption` is three or four words ON THE CONTROL, and it is the half that
-   * matters most. The Speak button is bottom-right and the notice region is
-   * ~660px away at the top of an 800px panel; a child presses a button and
-   * looks at the button. A reply that only appears at the far end of the screen
-   * reads exactly like the press doing nothing — the same failure the refused
-   * keystroke's flash exists to prevent, one control over.
-   *
-   * Every failure here is survivable — the field never goes away — so both
-   * halves are an explanation, never a dead end.
-   */
   const [speakNote, setSpeakNote] = useState(null);
+  const speechBusy = useRef(false);
+  const inputRevision = useRef(0);
+  const speechRevision = useRef(0);
   /**
    * Whether what is in the field came from the learner's voice.
    *
@@ -320,6 +297,7 @@ export default function TypedRung({
    */
   const [spokenFrom, setSpokenFrom] = useState(null);
   const inputRef = useRef(null);
+  const speechActionsRef = useRef(null);
   // The one control left standing after a reveal takes the focus the field
   // gives up, so a learner on a bonded keyboard can still press Enter rather
   // than being stranded with focus on a removed element.
@@ -338,6 +316,7 @@ export default function TypedRung({
   // produces are skipped, so the strip, the copy-mode gate and the glyph-paced
   // replay all line up on the same columns (`typeableText`).
   const targetText = typeableText(entry.text?.[promptLang] ?? '');
+  const copyIncomplete = isCopying && targetText !== '' && value.trim().normalize() !== targetText.trim().normalize();
 
   /**
    * How much of the model the strip is allowed to draw. Copy mode traces a
@@ -447,29 +426,30 @@ export default function TypedRung({
   // their input. Keep only the per-entry enter log and the audio-stop cleanup.
   useEffect(() => {
     languageLog.rung('enter', { rung: entry.rung, seq: entry.seq });
-    // Hands on the keys from the first frame: the tap that brought the child
-    // here left focus on a ladder rung or a Next button, and typing there
-    // goes nowhere. Focus the field so the first keystroke is the first letter.
-    inputRef.current?.focus?.({ preventScroll: true });
+    // Keep the focused answer and its submit action together in the scrolling
+    // exercise pane. Dictation uses a hidden input and does not need the reveal.
+    const input = inputRef.current;
+    input?.focus({ preventScroll: true });
+    if (!isDictation) revealSubmit(commitRef.current);
     return () => stop();
-  }, [entry.seq, entry.rung, stop]);
+  }, [entry.seq, entry.rung, isDictation, stop]);
 
   useEffect(() => {
     if (!nextEntry) return;
     preload((nextEntry.prompt || []).map((p) => audioUrl(nextEntry.seq, p.language)));
   }, [nextEntry, audioUrl, preload]);
 
-  const play = useCallback(() => {
+  const play = useCallback(({ refocus = true } = {}) => {
+    if (speechBusy.current) return;
     setPlayed(true);
     // Asking for the sentence is what un-hushes it.
     setHushed(false);
     // Emphatically NOT `{ loop: true }`. Repeating until submit turned support
     // into a siren for anyone typing slowly, and there was no control on the
-    // rung that could stop it. One pass; Play again, Tab, or the idle replay
+    // rung that could stop it. One pass; Play again, F8, or the idle replay
     // brings it back when the learner wants it.
     playSequence(clipsFor(entry, audioUrl), { loop: false });
-    // Return focus so the learner can keep typing without a second tap.
-    window.setTimeout(() => inputRef.current?.focus(), 0);
+    if (refocus) window.setTimeout(() => inputRef.current?.focus(), 0);
   }, [entry, audioUrl, playSequence]);
 
   // The sentence plays because the learner ARRIVED, not because they started
@@ -523,14 +503,14 @@ export default function TypedRung({
     inputRef.current?.focus();
   }, [stop, entry.rung, entry.seq]);
 
-  /** Hear the meaning once, on request — Shift+Tab, or a tap on the line. */
-  const hearMeaning = useCallback(() => {
-    if (!meaningLang || speaking === 'recording') return;
+  /** Hear the meaning once, on request — Shift+F8, or a tap on the line. */
+  const hearMeaning = useCallback(({ refocus = true } = {}) => {
+    if (!meaningLang || speechBusy.current) return;
     setHushed(false);
     languageLog.rung('hear', { rung: entry.rung, seq: entry.seq, language: meaningLang });
     playSequence([{ url: audioUrl(entry.seq, meaningLang), language: meaningLang }], { loop: false });
-    window.setTimeout(() => inputRef.current?.focus(), 0);
-  }, [meaningLang, speaking, entry.rung, entry.seq, audioUrl, playSequence]);
+    if (refocus) window.setTimeout(() => inputRef.current?.focus(), 0);
+  }, [meaningLang, entry.rung, entry.seq, audioUrl, playSequence]);
 
   /**
    * Show the sentence, or put it away again.
@@ -571,6 +551,7 @@ export default function TypedRung({
    * without the learner having seen what they asked for.
    */
   const doReveal = useCallback(() => {
+    if (speechBusy.current) return;
     setRevealed(true);
     setPeeking(false);
     languageLog.rung('reveal', {
@@ -597,9 +578,12 @@ export default function TypedRung({
    */
   const speakTimer = useRef(null);
   const alive = useRef(true);
-  useEffect(() => () => {
-    alive.current = false;
-    window.clearTimeout(speakTimer.current);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+      window.clearTimeout(speakTimer.current);
+    };
   }, []);
 
   const onTake = useCallback(async ({ blob, durationMs }) => {
@@ -610,17 +594,26 @@ export default function TypedRung({
     if (durationMs < minSpeakMs) {
       // Not sent: nothing was said, and the provider would refuse it anyway.
       setSpeaking('idle');
+      speechBusy.current = false;
       languageLog.capture('speak-too-short', { rung: entry.rung, seq: entry.seq, durationMs });
       setSpeakNote({
-        notice: 'That was too quick — start, say the whole answer, then stop. Or type it.',
-        caption: 'Too quick',
+        title: 'That was too quick',
+        detail: 'Say the whole answer before stopping, or type it instead.',
       });
       return;
     }
     setSpeaking('sending');
-    const result = await onTranscribe?.(blob);
+    let result;
+    try { result = await onTranscribe?.(blob); }
+    catch { result = { ok: false, status: 0 }; }
     if (!alive.current) return;
+    speechBusy.current = false;
     setSpeaking('idle');
+
+    if (inputRevision.current !== speechRevision.current) {
+      setSpeakNote({ title: 'Kept your typing', detail: 'You edited your answer while speaking or waiting.', kind: 'status' });
+      return;
+    }
 
     if (!result?.ok) {
       languageLog.captureError('transcribe-failed', {
@@ -629,7 +622,7 @@ export default function TypedRung({
       // NOT A DEAD END. The field is still there and still the way through, so
       // the note says both things a stuck child needs: it can be tried again,
       // and it does not have to be.
-      setSpeakNote({ notice: 'That didn’t get written down — have another go, or type it.', caption: 'Didn’t get written down' });
+      setSpeakNote({ title: 'Couldn’t write down your answer', detail: 'Say the answer again or type it instead.' });
       return;
     }
     const transcript = String(result.transcript ?? '').trim();
@@ -637,7 +630,7 @@ export default function TypedRung({
       languageLog.capture('speak-unheard', { rung: entry.rung, seq: entry.seq });
       // Their own typing is untouched. A mic that heard nothing is no reason
       // to throw away what they had already written.
-      setSpeakNote({ notice: 'We didn’t hear that — have another go, or type it.', caption: 'Didn’t hear that' });
+      setSpeakNote({ title: 'We didn’t hear that', detail: 'Say the answer again or type it instead.' });
       return;
     }
 
@@ -665,11 +658,17 @@ export default function TypedRung({
       rung: entry.rung, seq: entry.seq, error: err?.message,
     });
     setSpeaking('idle');
+    speechBusy.current = false;
     // PRESENT-AND-EXPLAINING, unlike a device with no microphone at all, where
     // the control is never drawn. The device said it had one, so the control
     // was honestly offered and the failure is a permission a second try may
     // yet get — and typing is still right there either way.
-    setSpeakNote({ notice: 'The microphone didn’t open — have another go, or type it.', caption: 'Mic didn’t open' });
+    setSpeakNote({
+      title: err?.name === 'NotAllowedError' ? 'Microphone access is blocked' : 'Couldn’t open the microphone',
+      detail: err?.name === 'NotAllowedError' ? 'Allow microphone access in the browser, or type your answer.'
+        : 'Check the microphone and try again, or type your answer.',
+      retainedDetail: err?.name === 'NotAllowedError' ? 'Submit what you typed, or allow microphone access to try speaking again.' : null,
+    });
   }, [entry.rung, entry.seq]);
 
   const { start: startSpeaking, stop: stopSpeaking, cancel: cancelSpeaking } = useVoiceCapture({
@@ -680,12 +679,17 @@ export default function TypedRung({
   const abandonSpeaking = useCallback(() => {
     window.clearTimeout(speakTimer.current);
     cancelSpeaking();
+    speechBusy.current = false;
     setSpeaking('idle');
     languageLog.capture('speak-cancelled', { rung: entry.rung, seq: entry.seq });
   }, [cancelSpeaking, entry.rung, entry.seq]);
 
   const speak = useCallback(async () => {
+    if (speechBusy.current) return;
+    speechBusy.current = true;
+    speechRevision.current = inputRevision.current;
     setSpeakNote(null);
+    setSpeaking('opening');
     // Nothing may be sounding into an open microphone. The prompt playing over
     // the take is the one way to get the model to transcribe the sentence back
     // at us rather than the child.
@@ -729,7 +733,14 @@ export default function TypedRung({
   }, [idleReplayMs, playing, submitted, saving, blocked, hushed, revealed, checked, speaking, value, play, entry.rung, entry.seq]);
 
   const submit = useCallback((via = 'touch') => {
-    if (saving || committedRef.current) return;
+    if (saving || copyIncomplete || committedRef.current || speechBusy.current) return;
+    const save = async (attempt) => {
+      const result = await onComplete(attempt);
+      if (result?.ok === false) {
+        committedRef.current = false;
+        setSubmitted(false);
+      }
+    };
     /**
      * TWO ROWS, ONE BUTTON. A revealed sentence is committed through the same
      * path as an answered one — same guard against a double press, same stop,
@@ -745,7 +756,7 @@ export default function TypedRung({
       setSubmitted(true);
       stop();
       languageLog.rung('complete', { rung: entry.rung, seq: entry.seq, revealed: true });
-      onComplete({ seq: entry.seq, rung: entry.rung, revealed: true });
+      void save({ seq: entry.seq, rung: entry.rung, revealed: true });
       return;
     }
     // CHECK FIRST, on interpretation: freeze the answer, show the model beside
@@ -775,45 +786,34 @@ export default function TypedRung({
      */
     const method = (checked ? checked.inputMode === 'voice' : Boolean(spokenFrom)) ? 'spoken' : 'typed';
     languageLog.rung('complete', { rung: entry.rung, seq: entry.seq, method });
-    onComplete({
+    void save({
       seq: entry.seq, rung: entry.rung, given, method,
     });
-  }, [value, saving, revealed, checked, isDictation, spokenFrom, stop, entry, onComplete]);
+  }, [value, saving, copyIncomplete, revealed, checked, isDictation, spokenFrom, stop, entry, onComplete]);
 
-  /**
-   * THE PANEL'S KEYS, while an answer is being checked (the field is gone, so
-   * its handler is too): Space or Enter goes on — commits what they wrote —
-   * and Tab plays the sentence again. Nothing here can change the answer.
-   */
   useSchoolCommandListener((e) => {
-if (!checked || submitted) return undefined;
-
-      if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
-      if (e.key === 'Tab') { e.preventDefault(); play(); return; }
-      // A focused control keeps its own keys (the shell's rule) — except the
-      // commit button, whose Space/Enter IS "go on".
-      const owner = e.target?.closest?.('button, input, select, textarea, a[href], [contenteditable="true"]');
-      if (owner && owner !== commitRef.current) return;
-      if (e.key === ' ' || e.key === 'Enter') {
-        e.preventDefault();
-        submit(e.key === ' ' ? 'key:Space' : 'key:Enter');
-      }
-
-}, { allowInInput: true });
-
-  const onKeyDown = useCallback((e) => {
-    if (e.key === 'Tab') {
+    if (e.key === 'F8') {
+      if (e.shiftKey && !meaningLang) return;
       e.preventDefault();
-      // Nothing may sound into an open microphone: a take in progress is thrown
-      // away first, unsent.
-      if (speaking === 'recording') abandonSpeaking();
-      if (e.shiftKey) {
-        hearMeaning();
-        return;
-      }
-      play();
+      // Playback must never spill into a live transcription take.
+      if (speaking === 'recording' || speaking === 'opening') abandonSpeaking();
+      if (e.shiftKey) hearMeaning({ refocus: false });
+      else play({ refocus: false });
       return;
     }
+    if (!checked || submitted) return;
+    // Once the field is replaced by the comparison, the stage can advance
+    // from the background without overriding a focused control.
+    const owner = e.target?.closest?.('button, input, select, textarea, a[href], [contenteditable="true"]');
+    if (owner && owner !== commitRef.current) return;
+    if (e.key === ' ' || e.key === 'Enter') {
+      e.preventDefault();
+      submit(e.key === ' ' ? 'key:Space' : 'key:Enter');
+    }
+  }, { allowInInput: true });
+
+  const onKeyDown = useCallback((e) => {
+    if (e.nativeEvent.isComposing || e.keyCode === 229 || e.altKey || e.ctrlKey || e.metaKey) return;
     if (canSpeak && e.key === SPEAK_KEY) {
       e.preventDefault();
       if (speaking === 'idle') speak();
@@ -833,24 +833,43 @@ if (!checked || submitted) return undefined;
       // Enter while speaking finishes the take, rather than handing in whatever
       // the field held before it; and nothing is handed in mid-transcription.
       if (speaking === 'recording') { stopSpeaking(); return; }
-      if (speaking === 'sending') return;
+      if (speaking !== 'idle') return;
       submit('key:Enter');
     }
-  }, [play, submit, canPeek, togglePeek, canSpeak, speaking, speak, stopSpeaking, abandonSpeaking, hearMeaning]);
+  }, [submit, canPeek, togglePeek, canSpeak, speaking, speak, stopSpeaking]);
 
   const label = isCopying ? 'Copy the sentence' : isDictation ? 'Type what you hear' : 'Type what it means';
 
-  return (
-    <div className={`lang-rung lang-rung--${entry.rung}`}>
-      {blocked && (
-        <p className="lang-rung__notice" role="alert">Audio was blocked — tap Play again.</p>
-      )}
-      {/* Every way speaking can fail says the same two things: it can be tried
-          again, and it does not have to be. The field is never taken away, so
-          there is no state this notice can leave a child stranded in. */}
-      {speakNote && <p className="lang-rung__notice" role="alert">{speakNote.notice}</p>}
+  useLayoutEffect(() => {
+    const input = inputRef.current;
+    if (blocked && !isDictation && input && input.ownerDocument.activeElement === input) revealSubmit(commitRef.current);
+  }, [blocked, isDictation]);
 
-      {/* The drill, taking the height the baseline leaves it. */}
+  useLayoutEffect(() => {
+    if (!checked && !revealed) return;
+    const button = commitRef.current;
+    const viewport = button?.closest('.school-activity__content');
+    const rung = button?.closest('.lang-rung');
+    if (!viewport || !rung || button.getBoundingClientRect().bottom <= viewport.getBoundingClientRect().bottom) return;
+    viewport.scrollTop += rung.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
+  }, [checked, revealed, saveIssue]);
+
+  useLayoutEffect(() => {
+    if (!speakNote && speaking === 'idle') return;
+    if (speakNote && document.activeElement === document.body) inputRef.current?.focus({ preventScroll: true });
+    const actions = speechActionsRef.current;
+    const viewport = actions?.closest('.school-activity__content');
+    if (!viewport) return;
+    const bottom = actions.getBoundingClientRect().bottom;
+    const limit = viewport.getBoundingClientRect().bottom;
+    if (bottom > limit - 8) viewport.scrollTop += bottom - limit + 8;
+  }, [speakNote, speaking]);
+
+  return (
+    <div className={`lang-rung lang-rung--${entry.rung}`} data-speaking={speakNote ? 'feedback' : speaking !== 'idle' ? speaking : undefined}
+      data-save-issue={saveIssue ? 'true' : undefined} data-answer-feedback={checked || revealed ? 'true' : undefined}
+      data-dictation-model={isDictation ? reveal : undefined}>
+      {/* The prompt, answer and actions share the same workspace. */}
       <div className="lang-rung__stage">
         {/* Dictation gets the two column-aligned rows; interpretation gets the
             whole target sentence and a visible field, because there is no
@@ -859,8 +878,11 @@ if (!checked || submitted) return undefined;
         {isDictation
           ? (
             <>
+              <label className="lang-rung__label lang-rung__dictation-label" htmlFor={`lang-input-${entry.seq}`}>
+                {label}
+              </label>
               {/* The meaning, small, above the strip — reinforcement, heard only
-                  when asked for (a tap, or Shift+Tab). */}
+                  when asked for (a tap, or Shift+F8). */}
               {meaningText && (
                 <SchoolButton variant="plain" type="button" tabIndex={-1} className="lang-rung__say lang-rung__source" onClick={hearMeaning}>
                   {meaningText}
@@ -871,14 +893,14 @@ if (!checked || submitted) return undefined;
                   refused" — which is about the keyboard, not about the sentence —
                   is carried here and styled through to the live column. Keyed on
                   the refusal count so a repeat inside the window still moves; see
-                  `refusals` above. A tap on it hears the sentence again. */}
+                  `refusals` above. A tap on the writing area focuses the field. */}
               <div
                 key={`strip-${refusals}`}
                 className={`lang-rung__strip${refusing ? ' is-refused' : ''}`}
                 role="presentation"
-                onClick={play}
+                onClick={() => inputRef.current?.focus({ preventScroll: true })}
               >
-                <GlyphStrip columns={columns} caret={!saving && !submitted} />
+                <GlyphStrip columns={columns} groupWords={reveal !== 'none'} caret={!saving && !submitted} />
               </div>
             </>
           )
@@ -887,6 +909,19 @@ if (!checked || submitted) return undefined;
               {targetText}
             </SchoolButton>
           )}
+
+        {blocked && speaking === 'idle' && !speakNote && (
+          <p className="lang-rung__audio-notice" role="alert">Couldn’t play the sentence.</p>
+        )}
+        <div className="lang-rung__cues" role="group" aria-label="Sentence cues">
+          {(!isDictation || !playing) && <QuietButton icon="play" word={played ? 'Play again' : 'Play'}
+            caption={showShortcuts ? 'F8 plays' : null} onClick={play} disabled={speaking !== 'idle'} />}
+          {playing && <QuietButton icon="stop" word="Stop" onClick={stopPlayback} />}
+          {canReveal && <QuietButton word={REVEAL_WORD} onClick={doReveal} disabled={speaking !== 'idle'} />}
+          {canPeek && (
+            <QuietButton word={peeking ? 'Hide sentence' : 'Peek at sentence'} caption={showShortcuts ? 'F1' : null} onClick={togglePeek} />
+          )}
+        </div>
 
         {/* THE ANSWER, IN PLACE OF THE FIELD — not above it. Rendering both put
             a dead grey input, still holding half an answer, directly under the
@@ -903,33 +938,31 @@ if (!checked || submitted) return undefined;
             : <span key={k}>{p.text}</span>));
           return (
             <div className="lang-check" role="group" aria-label="Check your work">
-              <p className="lang-check__title">Check your work</p>
-              <p className="lang-check__label">{checked.inputMode === 'voice' ? 'You said' : 'You typed'}</p>
-              <p className="lang-check__text" data-testid="check-given">{lit(parts.given)}</p>
-              <p className="lang-check__label">The answer</p>
-              <p className="lang-check__text" data-testid="check-answer">{lit(parts.answer)}</p>
-              <p className="lang-check__note">The matching parts are lit up. Close is good — see what is different.</p>
+              {!saveIssue && <p className="lang-check__title">Check your work</p>}
+              <div className="lang-check__responses">
+                <div className="lang-check__response">
+                  <p className="lang-check__label">{checked.inputMode === 'voice' ? 'You said' : 'You typed'}</p>
+                  <p className="lang-check__text" data-testid="check-given">{saveIssue ? checked.given : lit(parts.given)}</p>
+                </div>
+                {!saveIssue && <div className="lang-check__response">
+                  <p className="lang-check__label">Model answer</p>
+                  <p className="lang-check__text" data-testid="check-answer">{lit(parts.answer)}</p>
+                </div>}
+              </div>
+              {!saveIssue && <p className="lang-check__note">Matching words are highlighted.</p>}
             </div>
           );
         })() : revealed ? (
           <div className="lang-rung__answer">
+            <p className="lang-check__label">Model answer</p>
             <p className="lang-rung__answer-text">{answerText}</p>
             <p className="lang-rung__answer-note">
-              Shown, not answered — this one goes down as shown.
+              This step will be recorded as shown.
             </p>
           </div>
         ) : (
           <>
-          {/* Kept on the dictation rung for the accessible name only: the strip is
-              `role="presentation"` duplication of this field, so the field is still
-              the labelled control, but a visible caption above two rows that already
-              say "model here, your answer here" is the stack this screen shed. */}
-          <label
-            className={`lang-rung__label${isDictation ? ' is-offscreen' : ''}`}
-            htmlFor={`lang-input-${entry.seq}`}
-          >
-            {label}
-          </label>
+          {!isDictation && <label className="lang-rung__label" htmlFor={`lang-input-${entry.seq}`}>{label}</label>}
           <input
             id={`lang-input-${entry.seq}`}
             ref={inputRef}
@@ -945,6 +978,7 @@ if (!checked || submitted) return undefined;
             spellCheck={false}
             value={value}
             onChange={(e) => {
+              inputRevision.current += 1;
               // Nothing starts playing here any more. This line is where the loop
               // was armed — the first keystroke began audio that then ran until
               // submit — so the one job a keystroke has now is to be a keystroke.
@@ -969,126 +1003,54 @@ if (!checked || submitted) return undefined;
           />
           </>
         )}
-      </div>
-
-      {/* The baseline: what sounds, on the left with its shortcut written on
-          it, and the way forward on the right. Audio is NOT a column — a 90px
-          disc owning the vertical centre of the screen made the loudest thing
-          on a typing rung the thing the learner needs least often. */}
-      <div className="lang-rung__baseline">
-        <div className="lang-rung__cues">
-          {/* The shortcut is written on the caption ONLY where those keys
-              exist: a touch panel may have a Hangul IME on its on-screen
-              keyboard and no Tab key at all, and instructions for absent
-              hardware are worse than no instructions. */}
-          <QuietButton
-            icon="play"
-            word={played ? 'Play again' : 'Play'}
-            caption={showShortcuts ? 'Tab plays' : (played ? 'Play again' : 'Play')}
-            onClick={play}
-          />
-          {/* The way out of the sound. While the clip looped there was no such
-              control anywhere on this rung: the only escape was to finish
-              typing. It appears only while something is actually sounding, so
-              the row never offers a Stop with nothing to stop. */}
-          {playing && (
-            <QuietButton icon="pause" word="Stop" caption="Stop" onClick={stopPlayback} />
-          )}
-          {/* THE PEEK, AND ITS BUTTON. The key alone would be unreachable on
-              the Portal, which is a panel with a keyboard only sometimes
-              bonded to it — and this rung's whole audience is the child typing
-              blind. No glyph: the icon set has nothing that reads as "show me"
-              at a glance, and a wrong picture is worse than a plain word. */}
-          {/* THE REVEAL, and it is not the peek — see REVEAL_WORD. It sits in
-              the quiet row rather than beside Submit: the way forward on this
-              screen is answering, and the way out should take a deliberate
-              reach across to the other side of the baseline. No glyph and no
-              shortcut caption, because there is no key. */}
-          {canReveal && (
-            <QuietButton word={REVEAL_WORD} caption={REVEAL_WORD} onClick={doReveal} />
-          )}
-          {canPeek && (
-            <QuietButton
-              word={peeking ? 'Hide' : 'Peek'}
-              /* The caption turns over with the state for the same reason
-                 "Play" becomes "Play again": a control that reads the same
-                 either way leaves a child no way to tell whether the sentence
-                 is up because they asked for it. */
-              caption={showShortcuts
-                ? (peeking ? 'F1 hides' : 'F1 peeks')
-                : (peeking ? 'Hide' : 'Peek')}
-              onClick={togglePeek}
-            />
-          )}
-        </div>
-        {/* THE WAY FORWARD, and the two ways of getting there. Speaking sits
-            with Submit rather than in the quiet cue row on the left: it is a
-            way of ANSWERING, not a way of hearing the sentence again, and a
-            child reaching for it is reaching for the same side of the screen
-            they reach for to hand the answer in. */}
-        <div className="lang-rung__commit">
+        {speakNote && (
+          <div className="lang-rung__speech-note" role={speakNote.kind === 'status' ? 'status' : 'alert'} data-tone={speakNote.kind}>
+            <strong>{speakNote.title}</strong>
+            <p>{speakNote.kind !== 'status' && value.trim()
+              ? speakNote.retainedDetail ?? 'Your typed answer is still here. Submit it or try speaking again.'
+              : speakNote.detail}</p>
+          </div>
+        )}
+        <SaveNotice issue={saveIssue} saving={saving} detail="Your work is still here." />
+        <div className="lang-rung__commit" ref={speechActionsRef}>
           {canSpeak && speaking === 'idle' && (
-            /* NO GLYPH, for the reason the peek has none: the icon set has
-               nothing that reads as "say it" at this size. `record` is a tape
-               reel and it is the RECORDING rung's start tile — borrowed here it
-               would promise that this take is kept, which is the one thing it
-               is not. A wrong picture is worse than a plain word. */
             <QuietButton
               word={SPEAK_WORD}
-              /* WHAT JUST HAPPENED BEATS WHAT TO DO NEXT. After a failed take
-                 the caption carries the short reason, because this is where the
-                 child is looking; the full sentence and the way out are in the
-                 notice above, and the next press clears it.
-
-                 Otherwise: "instead" is a warning, not decoration — the
-                 transcript REPLACES the field, and a child who has half an
-                 answer typed should know that before they press it, not
-                 after. */
-              caption={speakNote
-                ? speakNote.caption
-                : `${showShortcuts ? 'F2 speaks' : 'Speak'}${value.trim() ? ' instead' : ''}`}
-              captionTone={speakNote ? 'warn' : null}
+              className="lang-rung__speak"
+              caption={!speakNote && value.trim() ? 'Replaces typed answer' : showShortcuts ? 'F2' : null}
               onClick={speak}
             />
           )}
+          {canSpeak && speaking === 'opening' && (
+            <>
+              <span className="lang-rung__status" role="status">Opening microphone…</span>
+              <QuietButton word="Cancel" onClick={abandonSpeaking} />
+            </>
+          )}
           {canSpeak && speaking === 'recording' && (
-            <SchoolButton variant="plain"
-              type="button"
-              className="lang-btn lang-btn--quiet lang-btn--live"
-              onClick={stopSpeaking}
-            >
-              <Icon name="stop" className="lang-btn__glyph" />
-              <span className="lang-btn__word">{SPEAK_STOP_WORD}</span>
-              <span className="lang-btn__key" aria-hidden="true">{showShortcuts ? 'F2 or Enter stops' : 'Stop'}</span>
+            <SchoolButton variant="secondary" className="lang-rung__mic-live" keyHint={showShortcuts ? 'F2' : null} onClick={stopSpeaking}>
+              <Icon name="stop" className="lang-rung__control-icon" />
+              {SPEAK_STOP_WORD}
             </SchoolButton>
           )}
-          {/* IN FLIGHT, and deliberately not a button. The round trip is a
-              model call taking seconds; there is nothing useful to press, and
-              a control that looked identical to the one just pressed would
-              read as broken to a child at a panel with no pointer. A status
-              that says what is being waited on, moving while it waits — the
-              same shape the recording rung's sounding phases use. */}
           {canSpeak && speaking === 'sending' && (
-            <span className="lang-btn lang-btn--quiet is-working" role="status">
-              <span className="lang-btn__key">Writing it down…</span>
-            </span>
+            <span className="lang-rung__status" role="status">Writing it down…</span>
           )}
-          <SchoolButton variant="plain"
-            type="button"
+          <SchoolButton
             ref={commitRef}
-            className="lang-btn lang-btn--primary"
+            data-save-retry={saveIssue ? true : undefined}
+            density="compact"
+            aria-disabled={saveIssue && saving ? true : undefined}
+            aria-busy={saveIssue && saving ? true : undefined}
             onClick={() => submit('touch')}
-            disabled={(!revealed && !checked && !value.trim()) || saving}
+            disabled={(!revealed && !checked && !value.trim()) || copyIncomplete || (!saveIssue && saving) || speaking !== 'idle'}
           >
-            {/* "Submit" is a word for work being handed in. After a reveal there
-                is nothing to hand in, so the button says what actually happens
-                next. */}
-            {saving ? 'Saving…' : (revealed || checked) ? 'Continue' : 'Submit'}
+            {saving ? 'Saving…' : saveIssue ? 'Try saving again' : (revealed || checked) ? 'Continue' : 'Submit'}
           </SchoolButton>
         </div>
       </div>
       {showShortcuts && meaningText && (
-        <p className="lang-rung__keys" aria-hidden="true">Shift+Tab: hear the meaning</p>
+        <p className="lang-rung__keys" aria-hidden="true">Shift+F8: hear the meaning</p>
       )}
     </div>
   );

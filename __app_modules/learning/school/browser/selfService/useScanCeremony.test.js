@@ -202,7 +202,8 @@ describe('useScanCeremony', () => {
     expect(result.current.current).toMatchObject({
       tone: 'error',
       title: 'Not finished yet',
-      detail: 'Row 45 is still empty. Then scan again.',
+      detail: 'Fill in row 45.',
+      nextStep: 'Then scan again.',
     });
   });
 
@@ -215,7 +216,7 @@ describe('useScanCeremony', () => {
       });
     });
     expect(result.current.current.detail).toBe(
-      'Rows 45 and 46 are still empty. Row 44 has more than one answer marked — erase the extra. Then scan again.',
+      'Fill in rows 45 and 46. Erase extra marks in row 44.',
     );
   });
 
@@ -227,7 +228,7 @@ describe('useScanCeremony', () => {
       deliver({ topic: 'omr', event: 'scan-rows-incomplete', testId: '4071314' });
     });
     expect(result.current.current).toMatchObject({ tone: 'error', title: 'Not finished yet' });
-    expect(result.current.current.detail).toBe('Then scan again.');
+    expect(result.current.current.nextStep).toBe('Then scan again.');
   });
 
   it('names the sheet and the empty row when a re-fed card is still unfinished (2026-09-15)', () => {
@@ -263,7 +264,7 @@ describe('useScanCeremony', () => {
       deliver({ topic: 'omr', event: 'scan-rows-incomplete', testId: '5278294', title: 'South Dakota', blankRows: [33], ambiguousRows: [] });
     });
     expect(result.current.current).toMatchObject({ tone: 'error', title: 'Not finished yet' });
-    expect(result.current.current.detail).toBe('South Dakota: Row 33 is still empty. Then scan again.');
+    expect(result.current.current.detail).toBe('South Dakota: Fill in row 33.');
   });
 
   it('maps scan-not-recorded to an error ceremony so a re-fed sheet is never met with silence', () => {

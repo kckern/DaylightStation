@@ -298,12 +298,6 @@ export const documentReceiptTheme = Object.freeze({
     // well past the `scoreMode: 'items'` ceiling of 10 this path draws for.
     markStrokeWidth: 3,
     markInset: 7,
-    // The aggregate-score BOX count. Despite the name it no longer has
-    // anything to do with the progress bars below the panel: those draw one
-    // tick per lesson (`segments === total`), because a tick that stands for
-    // "a tenth of the way" cannot line up with a fill computed as
-    // `completed / total`.
-    progressSegments: 10,
   },
 });
 

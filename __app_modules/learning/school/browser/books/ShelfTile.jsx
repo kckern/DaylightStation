@@ -81,9 +81,7 @@ export default function ShelfTile({ item, onSelect = null, incompatibleMetric = 
         {times > 1 && (
           <span className="school-books-tile__times" aria-label={`${times} times`}>×{times}</span>
         )}
-        {/* PROGRESS RIDES ON THE ART. The card has no text column any more, so
-            a book being read shows how far along it is as a bar across the foot
-            of its own cover rather than as a caption beneath it. */}
+        {/* Keep the progress bar attached to its cover. */}
         {showBar && (
           <span className="school-books-tile__bar" role="progressbar"
             aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent} aria-label={`${percent}% read`}>
@@ -94,18 +92,14 @@ export default function ShelfTile({ item, onSelect = null, incompatibleMetric = 
           <span className="school-books-tile__tag">{`doesn't count toward ${METRIC_WORDS[incompatibleMetric] ?? incompatibleMetric}`}</span>
         )}
       </span>
-      {/* The text column owns its own vertical rhythm. It used to share a
-          fixed four-row grid with the cover, one row of which was reserved for
-          a progress bar a finished book never has — which is what sliced every
-          second title line through the x-height. */}
+      {item.coverUrl && (
+        <span className="school-books-tile__text">
+          <span className="school-books-tile__title">{title}</span>
+        </span>
+      )}
     </>
   );
 
-  // THE COVER IS THE CARD. The title used to sit under the art in up to three
-  // wrapped lines — on a shelf of picture books, three lines of chrome per cell
-  // and a grid that was mostly text. A book is recognised by its cover; the
-  // words move to the panel a tap opens, and survive here as the accessible
-  // name and the tooltip, so nothing is lost to a screen reader or a mouse.
   const classes = `school-books-tile${onHistory ? ' school-books-tile--history' : ''}`;
   if (!onSelect) {
     return <div className={`${classes} school-books-tile--still`} title={title}>{body}</div>;

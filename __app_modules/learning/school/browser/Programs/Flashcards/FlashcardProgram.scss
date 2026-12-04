@@ -1,18 +1,54 @@
-// Portal design system: the deck sits on the School surface and its buttons are
-// the shared .ds-touch controls. Only layout lives here; colour comes from the
-// --school-* / --ds-* tokens, so the card reads like the rest of the Portal.
-.flashcard-program { max-width: 760px; margin: 0 auto; padding: 24px; color: var(--school-fg); }
-.flashcard-program header, .flashcard-program nav, .flashcard-program__controls, .flashcard-program__ratings { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
-.flashcard-program header { justify-content: space-between; } .flashcard-program header p { margin: 0; text-transform: uppercase; font-size: .75rem; letter-spacing: .08em; color: var(--school-muted); }
-.flashcard-program button { min-height: 48px; }
-.flashcard-program nav { margin: 20px 0; }
-.flashcard-program nav .ds-touch, .flashcard-program__controls .ds-touch, .flashcard-program__ratings .ds-touch, .flashcard-program__card .ds-touch { background: var(--school-surface); border-color: var(--school-border); }
-.flashcard-program nav .is-active, .flashcard-program .flashcard-program__primary { background: var(--school-accent); border-color: var(--school-accent); color: var(--school-accent-ink); }
-.flashcard-program__progress, .flashcard-program__summary { color: var(--school-muted); }
-.flashcard-program__card { min-height: 280px; border: 2px solid var(--school-border); border-radius: 22px; padding: 32px; display: grid; place-content: center; gap: 18px; background: var(--school-surface); font-size: clamp(1.15rem, 3vw, 1.6rem); }
-.flashcard-program__card img, .flashcard-program__card video { max-width: 100%; max-height: 360px; object-fit: contain; } .flashcard-program__ratings { margin-top: 18px; justify-content: space-between; }
-// "again" and "easy" keep their meaning as the design system's sort edges.
-.flashcard-program__ratings .ds-touch:first-child { border-color: var(--ds-danger); } .flashcard-program__ratings .ds-touch:last-child { border-color: var(--ds-success); }
-.flashcard-program__complete { color: var(--ds-success); font-weight: 700; }
-.flashcard-program__card .is-correct { border-color: var(--ds-success); }.flashcard-program__card .is-wrong { border-color: var(--ds-danger); }
-@media (max-width: 600px) { .flashcard-program { padding: 16px; }.flashcard-program button { min-height: 56px; }.flashcard-program__card { min-height: 320px; padding: 22px; } }
+.flashcard-workspace { container: flashcard-workspace / inline-size; }
+
+.flashcard-program {
+  display: grid;
+  gap: 1rem;
+  width: min(100%, 48rem);
+  margin-inline: auto;
+  color: var(--school-fg);
+  overflow-wrap: anywhere;
+
+  header, nav, &__card-actions, &__options, &__ratings {
+    display: flex; gap: 0.65rem; align-items: center; flex-wrap: wrap;
+  }
+
+  header { justify-content: space-between; }
+  h2, p { margin: 0; }
+  nav { padding-bottom: 0.75rem; border-bottom: 1px solid var(--school-border); }
+  button[aria-pressed='true'] { background: var(--ds-surface-alt); border-color: var(--ds-accent); }
+  > .ds-touch { justify-self: start; }
+  &__progress, &__summary { color: var(--school-muted); }
+  &__controls { display: grid; gap: 0.75rem; }
+  &__card-actions .ds-touch { transition-property: transform; }
+  &__rating-panel { display: grid; gap: 0.65rem; }
+  &__cue { color: var(--school-muted); font-size: 0.95rem; }
+  &__ratings .ds-touch { text-transform: capitalize; }
+  &__card {
+    box-sizing: border-box;
+    min-height: clamp(10rem, 30cqi, 17.5rem);
+    padding: clamp(1rem, 4cqi, 2rem);
+    display: grid; place-content: center; gap: 1rem;
+    border: 1px solid var(--school-border);
+    border-radius: 1rem;
+    background: var(--school-surface);
+    font-size: clamp(1.15rem, 3cqi, 1.6rem);
+  }
+
+  &__card :is(img, video, audio, input) { max-width: 100%; }
+  &__card :is(img, video) { max-height: 22.5rem; object-fit: contain; }
+  &__choices, &__test { display: grid; gap: 0.65rem; }
+  &__test { max-width: 32rem; }
+  &__test > .ds-touch { justify-self: start; }
+  &__test fieldset { margin: 0; min-width: 0; border: 1px solid var(--school-border); border-radius: 0.65rem; }
+  &__test fieldset label { display: flex; align-items: center; gap: 0.5rem; min-height: 2.75rem; }
+  &__field {
+    display: grid; gap: 0.35rem;
+    input {
+      box-sizing: border-box; width: 100%; min-width: 0; min-height: 2.75rem;
+      padding-inline: 0.75rem; border: 1px solid var(--ds-border); border-radius: 0.65rem;
+      background: var(--ds-background); color: var(--ds-text-high); font: inherit;
+    }
+  }
+  &__test &__field { width: 8rem; max-width: 100%; }
+  &__complete { color: var(--ds-success); font-weight: 700; }
+}

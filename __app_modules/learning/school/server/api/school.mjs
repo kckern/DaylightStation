@@ -324,7 +324,7 @@ export function createSchoolRouter({
   router.get('/print/pending', wrap((req, res) => {
     res.json(printService ? printService.listPending() : []);
   }));
-  // A learner's own asks (pending + denied) — the kid-facing outcome view.
+  // A learner's print requests and their outcomes.
   router.get('/print/requests', wrap((req, res) => {
     if (!printService || !req.query.userId) return res.json([]);
     res.json(printService.listRequestsFor(req.query.userId));

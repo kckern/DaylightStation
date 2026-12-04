@@ -50,7 +50,7 @@ const scan = async (value = ISBN) => {
   await act(async () => { scanner.args.onDecode(value); });
 };
 const face = (name) => screen.getByRole('button', { name: new RegExp(`^${name}`) });
-const summary = () => screen.getByRole('status').textContent;
+const summary = () => screen.getByRole('status', { name: 'Reading log results' }).textContent;
 const sheet = () => <LogBookSheet open onClose={vi.fn()} />;
 
 beforeEach(() => {
@@ -88,6 +88,16 @@ describe('LogBookSheet — scan', () => {
     expect(screen.getByText(/camera isn’t available/i)).toBeTruthy();
     expect(screen.getByLabelText('ISBN')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Type the number' })).toBeNull();
+  });
+
+  it.each(['Type the number', 'Close'])('preserves the keyboard path when permission is denied with focus on %s', (name) => {
+    const { rerender } = render(sheet());
+    screen.getByRole('button', { name }).focus();
+    scanner.cameraState = 'denied';
+    rerender(sheet());
+    expect(document.activeElement).toBe(name === 'Close'
+      ? screen.getByRole('button', { name })
+      : screen.getByLabelText('ISBN'));
   });
 
   it('takes a typed number only when it is a book number', async () => {
@@ -265,7 +275,7 @@ describe('LogBookSheet — save', () => {
     expect(learnerId).toBe('learner_c');
     expect(body).toEqual({ isbn: ISBN, progressMode: 'check', where: 'finished', by: 'test-user' });
     expect(typeof key).toBe('string');
-    await waitFor(() => expect(summary()).toBe('Learner C ✓ saved'), { timeout: 3000 });
+    await waitFor(() => expect(summary()).toBe('Logged for Learner C ✓ saved'), { timeout: 3000 });
     expect(face('Learner C').getAttribute('aria-label')).toBe('Learner C, saved');
   });
 
@@ -399,7 +409,7 @@ describe('LogBookSheet — partial failure and retry', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Retry Learner A' }));
     await waitFor(() => expect(teacherWorkspaceApi.addReadingForLearner).toHaveBeenCalledTimes(1));
     expect(teacherWorkspaceApi.addReadingForLearner.mock.calls[0]).toEqual(['learner_a', firstBody, firstKey]);
-    await waitFor(() => expect(summary()).toBe('Learner A ✓ saved · Learner C ✓ saved'), { timeout: 3000 });
+    await waitFor(() => expect(summary()).toBe('Logged for Learner A ✓ saved · Learner C ✓ saved'), { timeout: 3000 });
   });
 
   it('Save again after a failure resends only the children not yet saved', async () => {
@@ -625,7 +635,7 @@ describe('LogBookSheet — a save waiting on the teacher picker', () => {
 
     profile.currentTeacher = { id: 'test-user', name: 'test-user' };
     rerender(sheet());
-    await waitFor(() => expect(summary()).toBe('Learner C ✓ saved'), { timeout: 3000 });
+    await waitFor(() => expect(summary()).toBe('Logged for Learner C ✓ saved'), { timeout: 3000 });
     expect(teacherWorkspaceApi.addReadingForLearner).toHaveBeenCalledTimes(1);
     // The summary lands a render before the save's busy flag clears.
     await waitFor(() => expect(screen.getByRole('button', { name: 'Close' }).disabled).toBe(false));

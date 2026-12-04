@@ -1,3 +1,4 @@
+import { SchoolActivityFrame } from '../portal/SchoolActivityFrame.jsx';
 import { SchoolButton } from '../portal/SchoolButton.jsx';
 /**
  * CheckpointQuizOverlay — the thing a child actually sees when a lesson stops.
@@ -106,7 +107,7 @@ import MultipleChoiceItem from "../quiz/items/MultipleChoiceItem.jsx";
 import ShortAnswerItem from "../quiz/items/ShortAnswerItem.jsx";
 import ClozeItem from "../quiz/items/ClozeItem.jsx";
 import MatchingItem from "../quiz/items/MatchingItem.jsx";
-import { useScreenAction } from "../../../../../__capabilities/screen-host/browser/input.mjs";
+import { getActionBus, useScreenAction } from "../../../../../__capabilities/screen-host/browser/input.mjs";
 import getLogger from "../../../../../frontend/src/lib/logging/Logger.js";
 import "./CheckpointQuizOverlay.scss";
 
@@ -206,6 +207,8 @@ export default function CheckpointQuizOverlay({
   const [focusIndex, setFocusIndex] = useState(0);
   const [phase, setPhase] = useState('asking');       // asking | cleared
   const [escapeBlocked, setEscapeBlocked] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [unrecorded, setUnrecorded] = useState(false);
 
   const rootRef = useRef(null);
   const inFlightRef = useRef(false);
@@ -308,13 +311,19 @@ export default function CheckpointQuizOverlay({
     // (`in-flight`) would otherwise be mistaken for a wrong answer and would
     // reshuffle the card under the child's own confirm.
     if (inFlightRef.current) return;
+    const submittedChoice = ringNodes().findIndex(node => node.getAttribute('aria-pressed') === 'true');
     inFlightRef.current = true;
+    setSubmitting(true);
+    setUnrecorded(false);
     setEscapeBlocked(false);
     let reply = null;
     try {
       reply = await onAnswer?.(checkpoint.id, item.id, given);
+    } catch {
+      reply = { ok: false, status: 0, reason: 'request-failed' };
     } finally {
       inFlightRef.current = false;
+      setSubmitting(false);
     }
 
     if (reply?.checkpointCleared) {
@@ -365,17 +374,17 @@ export default function CheckpointQuizOverlay({
 
     // Refused, unreachable, or ungradable. NOT a wrong answer: the child may
     // have been right and nothing recorded it, so it costs no attempt, moves no
-    // option, and never counts toward the rewind nudge. The session hook has
-    // already raised the notice that says what to do.
+    // option, and never counts toward the rewind nudge.
     logger.warn('school.lesson.checkpoint.overlay-unrecorded', {
       checkpointId: checkpoint.id, itemId: item.id,
       status: reply?.status ?? null, reason: reply?.reason ?? reply?.status ?? null,
     });
-    setFocusIndex(dpadAnswerable ? 0 : Math.max(ringNodes().length - 1, 0));
+    setUnrecorded(true);
+    setFocusIndex(dpadAnswerable ? Math.max(submittedChoice, 0) : Math.max(ringNodes().length - 1, 0));
   }, [checkpoint, dpadAnswerable, item, itemIndex, logger, onAnswer, ringNodes, total, wrongCount]);
 
   const takeRewind = useCallback(() => {
-    if (phaseRef.current !== 'asking') return;
+    if (phaseRef.current !== 'asking' || inFlightRef.current) return;
     logger.info('school.lesson.checkpoint.overlay-rewind', {
       checkpointId: checkpoint?.id ?? null, itemId: item?.id ?? null, afterWrong: wrongCount,
     });
@@ -386,7 +395,7 @@ export default function CheckpointQuizOverlay({
   // ── input: one bus, so a remote and a gamepad are the same code path ─────
 
   const handleNavigate = useCallback((payload) => {
-    if (phaseRef.current !== 'asking') return;
+    if (phaseRef.current !== 'asking' || inFlightRef.current) return;
     const direction = payload?.direction;
     // up/left and down/right BOTH move the single vertical ring: a child
     // pushing a stick sideways at a list of answers means "next one", and a
@@ -402,7 +411,7 @@ export default function CheckpointQuizOverlay({
   }, [ringNodes]);
 
   const handleSelect = useCallback(() => {
-    if (phaseRef.current !== 'asking') return;
+    if (phaseRef.current !== 'asking' || inFlightRef.current) return;
     const nodes = ringNodes();
     const node = nodes[Math.min(Math.max(focusIndexRef.current, 0), nodes.length - 1)];
     if (!node) return;
@@ -424,8 +433,15 @@ export default function CheckpointQuizOverlay({
     setEscapeBlocked(true);
   }, [checkpoint, logger, onEscape]);
 
-  useScreenAction('navigate', handleNavigate);
-  useScreenAction('select', handleSelect);
+  const checkpointVisible = Boolean(checkpoint);
+  useEffect(() => {
+    if (!checkpointVisible) return undefined;
+    return getActionBus().capture(['navigate', 'select'], (action, payload) => {
+      if (action === 'navigate') handleNavigate(payload);
+      else handleSelect();
+      return true;
+    });
+  }, [checkpointVisible, handleNavigate, handleSelect]);
   useScreenAction('escape', phase === 'asking' ? handleEscape : null);
 
   if (!checkpoint) return null;
@@ -433,73 +449,78 @@ export default function CheckpointQuizOverlay({
   if (phase === 'cleared') {
     return (
       <div className="checkpoint-quiz checkpoint-quiz--cleared" data-testid="checkpoint-quiz">
-        <div className="checkpoint-quiz__card">
-          <p className="checkpoint-quiz__tick" data-testid="checkpoint-cleared" aria-live="polite">
+        <SchoolActivityFrame layout="focus" className="checkpoint-quiz__frame">
+          <p className="checkpoint-quiz__tick" data-testid="checkpoint-cleared" role="status">
             <span aria-hidden="true">✓</span> Got it
           </p>
-        </div>
+        </SchoolActivityFrame>
       </div>
     );
   }
 
   return (
-    <div className="checkpoint-quiz" data-testid="checkpoint-quiz" ref={rootRef}>
-      <div className="checkpoint-quiz__card">
-        <div className="checkpoint-quiz__head">
-          <span className="checkpoint-quiz__eyebrow">Quick question</span>
+    <div className="checkpoint-quiz" data-testid="checkpoint-quiz" data-submitting={submitting ? 'true' : undefined} ref={rootRef}>
+      <SchoolActivityFrame
+        layout="focus"
+        className="checkpoint-quiz__frame"
+        header={<header className="checkpoint-quiz__head">
+          <h2>Quick question</h2>
           {total > 1 && (
             <span className="checkpoint-quiz__progress" data-testid="checkpoint-progress">
               {Math.min(itemIndex + 1, total)} of {total}
             </span>
           )}
           {learnerName && <span className="checkpoint-quiz__who">{learnerName}</span>}
-        </div>
-
-        {notice && (
-          <p className={`checkpoint-quiz__notice checkpoint-quiz__notice--${notice.tone ?? 'warn'}`}
-            data-testid="checkpoint-notice" aria-live="assertive">
-            <strong>{notice.title}</strong>
-            {notice.detail ? ` ${notice.detail}` : ''}
-          </p>
-        )}
-
-        {item ? (
-          <>
-            <ItemComponent key={`${item.id}:${nonce}`} item={presented} onSubmit={submit} verdict={null} />
-            {dpadAnswerable && (
-              <p className="checkpoint-quiz__hint">Press OK to pick, then OK again to answer.</p>
-            )}
-          </>
-        ) : (
-          <div className="checkpoint-quiz__fault" data-testid="checkpoint-fault">
-            <p className="checkpoint-quiz__prompt">This question didn&rsquo;t load.</p>
-            <p className="checkpoint-quiz__hint">Watch that part again, and tell a grown-up.</p>
-          </div>
-        )}
-
-        {/* The escape from a question you cannot answer. Structurally last and
-            never reshuffled (decision 2), present for every item type
-            (decision 3), and ONE press — a child who is stuck must not have to
-            work out a two-step gesture to get help. */}
-        <div className="checkpoint-quiz__rewind-zone">
-          <SchoolButton variant="plain"
-            type="button"
+        </header>}
+        feedback={submitting && !dpadAnswerable ? <p className="checkpoint-quiz__pending">Checking your answer…</p> : null}
+        actions={<div className="checkpoint-quiz__rewind-zone">
+          <SchoolButton variant="secondary"
             className="checkpoint-quiz__rewind"
             data-checkpoint-rewind="true"
             data-testid="checkpoint-rewind"
+            disabled={submitting}
             onClick={takeRewind}
           >
             <span className="checkpoint-quiz__rewind-glyph" aria-hidden="true">↺</span>
             Watch that part again
           </SchoolButton>
-        </div>
+          {escapeBlocked && (
+            <p className="checkpoint-quiz__blocked" data-testid="checkpoint-escape-blocked" aria-live="polite">
+              Answer the question, or choose &ldquo;Watch that part again&rdquo;.
+            </p>
+          )}
+        </div>}
+      >
+        <section className="checkpoint-quiz__question" aria-busy={submitting && !dpadAnswerable}>
+          {!submitting && notice && (
+            <div className={`checkpoint-quiz__notice checkpoint-quiz__notice--${notice.tone ?? 'warn'}`}
+              data-testid="checkpoint-notice" role="alert">
+              <strong>{notice.title}</strong>
+              {notice.detail && <span>{notice.detail}</span>}
+            </div>
+          )}
+          {!submitting && !notice && unrecorded && (
+            <p className="checkpoint-quiz__notice checkpoint-quiz__notice--error" role="alert">
+              That answer didn’t send. Choose it again to retry.
+            </p>
+          )}
 
-        {escapeBlocked && (
-          <p className="checkpoint-quiz__blocked" data-testid="checkpoint-escape-blocked" aria-live="polite">
-            Answer the question, or choose &ldquo;Watch that part again&rdquo;.
-          </p>
-        )}
-      </div>
+          {item ? (
+            <>
+              <ItemComponent key={`${item.id}:${nonce}`} item={presented} onSubmit={submit} verdict={null} pending={submitting}
+                instruction="Select an answer, then select it again to confirm." confirmLabel="selected, confirm again" />
+              {['short_answer', 'cloze'].includes(item.type) && (
+                <p className="checkpoint-quiz__hint">Type your answer if you have a keyboard, or watch that part again.</p>
+              )}
+            </>
+          ) : (
+            <div className="checkpoint-quiz__fault" data-testid="checkpoint-fault">
+              <p className="checkpoint-quiz__prompt">This question didn&rsquo;t load.</p>
+              <p className="checkpoint-quiz__hint">Watch that part again, and tell a grown-up.</p>
+            </div>
+          )}
+        </section>
+      </SchoolActivityFrame>
     </div>
   );
 }

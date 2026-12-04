@@ -123,6 +123,42 @@ const renderRung = (props = {}) => render(
   <RecordingRung entry={ENTRY} audioUrl={audioUrl} cueUrl="/cue/record" onComplete={vi.fn()} saving={false} {...props} />,
 );
 
+it('shows the full action before opening the recording workflow', () => {
+  renderRung();
+  expect(screen.getByRole('button', { name: 'Listen, then record' })).toHaveTextContent('Listen, then record');
+});
+
+it('explains blocked microphone access and offers recording retry and device recovery', async () => {
+  navigator.mediaDevices.getUserMedia.mockRejectedValueOnce(new DOMException('Blocked', 'NotAllowedError'));
+  const onDisableMicrophone = vi.fn();
+  renderRung({ onDisableMicrophone });
+  fireEvent.click(screen.getByRole('button', { name: 'Listen, then record' }));
+  await waitFor(() => expect(heldModel).not.toBeNull());
+  await act(async () => { heldModel.onended?.(); });
+  expect(await screen.findByRole('alert')).toHaveTextContent('Microphone access is blocked');
+  expect(screen.getByRole('button', { name: 'Try recording again' })).toBeEnabled();
+  fireEvent.click(screen.getByRole('button', { name: 'Skip recording on this device' }));
+  expect(onDisableMicrophone).toHaveBeenCalledOnce();
+});
+
+it('reports a failed listen without opening the microphone', async () => {
+  window.HTMLMediaElement.prototype.play.mockRejectedValueOnce(new Error('Audio refused'));
+  renderRung();
+  fireEvent.click(screen.getByRole('button', { name: 'Hear it again' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Audio didn’t play');
+  expect(navigator.mediaDevices.getUserMedia).not.toHaveBeenCalled();
+});
+
+it('keeps the microphone closed when the recording prompt cannot load', async () => {
+  renderRung();
+  fireEvent.click(screen.getByRole('button', { name: 'Listen, then record' }));
+  await waitFor(() => expect(heldModel).not.toBeNull());
+  await act(async () => { heldModel.onerror?.(); });
+  expect(await screen.findByRole('alert')).toHaveTextContent('Audio didn’t play');
+  expect(screen.getByRole('button', { name: 'Try recording again' })).toBeEnabled();
+  expect(navigator.mediaDevices.getUserMedia).not.toHaveBeenCalled();
+});
+
 /** Start, let the model play to `atMs`, cut with →. Leaves the mic open on piece 0. */
 async function cutAt(atMs) {
   await screen.findByRole('button', { name: 'Listen, then record' });
@@ -210,11 +246,11 @@ describe('recording rung — capture log', () => {
     expect(lastLine('piece-redo')).toMatchObject({ seq: 16, piece: 0, via: 'touch', phase: 'review' });
     await screen.findByRole('button', { name: 'Stop' });
     speak({ voiced: 1200 });
-    pressKey('Tab');
-    // Tab at a live mic is "hear it again" (2026-09-23): the take stops and is kept.
-    expect(lastLine('hear')).toMatchObject({ seq: 16, piece: 0, via: 'key:Tab', phase: 'recording' });
+    pressKey('F8');
+    // F8 at a live mic is "hear it again" (2026-09-23): the take stops and is kept.
+    expect(lastLine('hear')).toMatchObject({ seq: 16, piece: 0, via: 'key:F8', phase: 'recording' });
     await screen.findByRole('button', { name: 'Next part' });
-    expect(lastLine('piece-stop')).toMatchObject({ via: 'key:Tab', phase: 'recording' });
+    expect(lastLine('piece-stop')).toMatchObject({ via: 'key:F8', phase: 'recording' });
     pressKey('Backspace');
     expect(lastLine('piece-redo')).toMatchObject({ via: 'key:Backspace', phase: 'review' });
   });
@@ -235,7 +271,7 @@ describe('recording rung — capture log', () => {
     });
     await screen.findByRole('button', { name: 'Finish' });
     pressKey(' ');
-    await screen.findByRole('button', { name: 'Keep it' });
+    await screen.findByRole('button', { name: 'Save recording' });
     expect(lastLine('stitched')).toMatchObject({
       seq: 16, pieces: 2, via: 'key:Space', phase: 'review', voicedMs: 2500, silentMs: 900,
     });
@@ -258,9 +294,9 @@ describe('recording rung — capture log', () => {
     expect(lastLine('stop')).toMatchObject({
       seq: 16, via: 'touch', phase: 'recording', voicedMs: 2000, silentMs: 500, endSilentMs: 500,
     });
-    await screen.findByRole('button', { name: 'Keep it' });
-    pressKey('Tab');
-    expect(lastLine('compare')).toMatchObject({ via: 'key:Tab', phase: 'review' });
+    await screen.findByRole('button', { name: 'Save recording' });
+    pressKey('F8');
+    expect(lastLine('compare')).toMatchObject({ via: 'key:F8', phase: 'review' });
     await waitFor(() => expect(lastLine('playback')).toMatchObject({ what: 'compare', outcome: 'ended' }));
   });
 
@@ -300,10 +336,10 @@ describe('recording rung — capture log', () => {
   it('the take plays to its end: every key is held until it does (owner ruling 2026-11-20)', async () => {
     const takeEl = await hangingTake();
     now += 300;
-    for (const key of [' ', ' ', 'Enter', 'Tab', 'Backspace', 'ArrowLeft']) pressKey(key);
+    for (const key of [' ', ' ', 'Enter', 'F8', 'Backspace', 'ArrowLeft']) pressKey(key);
     // Still playing, nothing stopped, no review offered, one held line.
     expect(screen.getByRole('status', { name: 'Playing your recording' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Keep it' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Save recording' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Hear it again' })).toBeNull();
     expect(lines('playback').filter((l) => l.what === 'take')).toEqual([]);
     expect(lines('playback-held')).toEqual([expect.objectContaining({ seq: 16, via: 'key:Space', phase: 'playback' })]);
@@ -311,7 +347,7 @@ describe('recording rung — capture log', () => {
     now += 1200;
     act(() => takeEl().onended());
     expect(lastLine('playback')).toMatchObject({ what: 'take', outcome: 'ended', ms: 1500 });
-    await screen.findByRole('button', { name: 'Keep it' });
+    await screen.findByRole('button', { name: 'Save recording' });
   });
 
   it('a take player that never reports an end lifts the freeze after the take\'s length', async () => {
@@ -328,7 +364,7 @@ describe('recording rung — capture log', () => {
       expect(watchdog).toBeTruthy();
       act(() => watchdog.fn());
       expect(lastLine('playback')).toMatchObject({ what: 'take', outcome: 'timeout' });
-      await screen.findByRole('button', { name: 'Keep it' });
+      await screen.findByRole('button', { name: 'Save recording' });
     } finally {
       spy.mockRestore();
     }
@@ -336,7 +372,7 @@ describe('recording rung — capture log', () => {
 });
 
 /**
- * THE CHUNKED FLOW (owner ruling 2026-09-23): Space pauses to chunk; Tab never
+ * THE CHUNKED FLOW (owner ruling 2026-09-23): Space pauses to chunk; F8 never
  * destroys; ← starts over; Backspace redoes the chunk; Enter is done; silence
  * after speech stops the mic.
  */
@@ -381,28 +417,28 @@ describe('recording rung — chunks', () => {
     expect(spanPlays(3611)).toHaveLength(1);
   });
 
-  it('Tab while recording keeps the take — it stops, and plays the span then the take', async () => {
+  it('F8 while recording keeps the take — it stops, and plays the span then the take', async () => {
     renderRung();
     await pauseAt(3611);
     speak({ voiced: 1200 });
-    pressKey('Tab');
+    pressKey('F8');
     await screen.findByRole('button', { name: 'Next part' });
     expect(lines('replay-restart')).toHaveLength(0);
-    expect(lastLine('piece-stop')).toMatchObject({ piece: 0, via: 'key:Tab', phase: 'recording' });
+    expect(lastLine('piece-stop')).toMatchObject({ piece: 0, via: 'key:F8', phase: 'recording' });
     await waitFor(() => expect(lastLine('playback')).toMatchObject({ what: 'compare', piece: 0 }));
     expect(played.some((p) => p.src.startsWith('blob:'))).toBe(true);
   });
 
-  it('Tab in any phase never throws a take away', async () => {
+  it('F8 in any phase never throws a take away', async () => {
     renderRung();
     await pauseAt(3611);
     await say();
     await screen.findByRole('button', { name: 'Next part' });
-    pressKey('Tab');                                    // review: compare
+    pressKey('F8');                                    // review: compare
     pressKey(' ');                                      // on to piece 1
     await screen.findByRole('button', { name: 'Stop' });
     speak({ voiced: 1200 });
-    pressKey('Tab');                                    // recording: stop + keep
+    pressKey('F8');                                    // recording: stop + keep
     await screen.findByRole('button', { name: 'Finish' });
     expect(lines('piece-stop')).toHaveLength(2);
     expect(lines('replay-restart')).toHaveLength(0);
@@ -447,7 +483,7 @@ describe('recording rung — chunks', () => {
     pressKey('Enter');
     await waitFor(() => expect(joinTakeMock).toHaveBeenCalled());
     expect(joinTakeMock.mock.calls[0][0]).toHaveLength(1);
-    await screen.findByRole('button', { name: 'Keep it' });
+    await screen.findByRole('button', { name: 'Save recording' });
     expect(lastLine('stitched')).toMatchObject({ pieces: 1, partial: true, via: 'key:Enter' });
   });
 
@@ -484,7 +520,7 @@ describe('recording rung — chunks', () => {
   });
 
   // The owner's seq-16 sitting, replayed: a cut, two short second pieces and
-  // their redos, then Tab pressed three times in 5s "to hear it again", then a
+  // their redos, then F8 pressed three times in 5s "to hear it again", then a
   // long silent tail. It used to wipe the take three times and run 16.5s.
   it('the seq-16 sitting no longer loops', async () => {
     renderRung();
@@ -501,12 +537,12 @@ describe('recording rung — chunks', () => {
     await screen.findByRole('button', { name: 'Finish' });
     pressKey('Backspace');
     await screen.findByRole('button', { name: 'Stop' });
-    // Tab ×3 in 5s: the first stops and keeps the take, the others compare.
+    // F8 ×3 in 5s: the first stops and keeps the take, the others compare.
     speak({ voiced: 1500 });
-    pressKey('Tab');
+    pressKey('F8');
     await screen.findByRole('button', { name: 'Finish' });
-    now += 1500; pressKey('Tab');
-    now += 1500; pressKey('Tab');
+    now += 1500; pressKey('F8');
+    now += 1500; pressKey('F8');
     expect(lines('replay-restart')).toHaveLength(0);
     expect(lines('piece-stop')).toHaveLength(4);
     // Redo once more and trail off: the mic stops itself after 3s of silence.
@@ -516,7 +552,7 @@ describe('recording rung — chunks', () => {
     await screen.findByRole('button', { name: 'Finish' });
     expect(lastLine('piece-stop').durationMs).toBeLessThan(6000);
     pressKey(' ');
-    await screen.findByRole('button', { name: 'Keep it' });
+    await screen.findByRole('button', { name: 'Save recording' });
     expect(lastLine('stitched')).toMatchObject({ pieces: 2 });
     expect(lastLine('stitched').partial).toBeFalsy();
   });
@@ -551,7 +587,7 @@ describe('recording rung — review fixes (2026-09-23)', () => {
       speak({ voiced: 1500 });
       const before = unbind.mock.calls.length;
       pressKey(' ');
-      await screen.findByRole('button', { name: 'Keep it' });
+      await screen.findByRole('button', { name: 'Save recording' });
       expect(unbind.mock.calls.length).toBeGreaterThan(before);
       expect(lastLine('playback')).toMatchObject({ what: 'take', outcome: 'blocked' });
     } finally {
@@ -559,7 +595,7 @@ describe('recording rung — review fixes (2026-09-23)', () => {
     }
   });
 
-  it('in chunk mode Shift+Tab plays the WHOLE sentence, and destroys nothing', async () => {
+  it('in chunk mode Shift+F8 plays the WHOLE sentence, and destroys nothing', async () => {
     renderRung({ showShortcuts: true });
     await screen.findByRole('button', { name: 'Listen, then record' });
     pressKey(' ');
@@ -570,9 +606,9 @@ describe('recording rung — review fixes (2026-09-23)', () => {
     speak({ voiced: 1200 });
     pressKey(' ');
     await screen.findByRole('button', { name: 'Next part' });
-    expect(screen.getByText('Shift+Tab: whole sentence')).toBeTruthy();
+    expect(screen.getByText('Shift+F8: whole sentence')).toBeTruthy();
     const before = played.length;
-    fireEvent.keyDown(document.body, { key: 'Tab', shiftKey: true });
+    fireEvent.keyDown(document.body, { key: 'F8', shiftKey: true });
     await waitFor(() => expect(played.slice(before)).toEqual([{ src: '/audio/16/KR', atMs: 0 }]));
     expect(screen.getByRole('button', { name: 'Next part' })).toBeTruthy();
     expect(lines('piece-stop')).toHaveLength(1);

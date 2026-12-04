@@ -1,12 +1,48 @@
-// Card ladder v3 (spec §6). Colours and motion only via --ds-* (school pack,
-// inherited from SchoolSurfaceProvider). Sizes are relative to the fixed
-// stage, which is the target screen's resolution scaled to fit — never the viewport.
-// Buttons are the design-system TouchButton; no button CSS lives here.
+// Card Ladder uses the School activity frame for its scrollable workspace.
+.school-activity.wl-workspace { padding: 0; container-type: inline-size; }
+.wl-workspace > .school-activity__actions { justify-content: center; padding: 0 1rem 1rem; }
+.wl-response-retry {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.55rem 1rem;
+  box-sizing: border-box;
+  width: min(100%, 42rem);
+  padding: 0.65rem 0.85rem;
+  border: 1px solid var(--ds-border);
+  border-inline-start: 3px solid var(--ds-warning);
+  border-radius: 12px;
+  background: var(--ds-surface);
+  color: var(--ds-text-high);
 
-.wl-stage-frame { position: relative; width: 100%; height: 100%; min-width: 0; min-height: 0; flex: 1 1 auto; display: flex; align-items: center; justify-content: center; background: var(--ds-background); overflow: hidden; }
-.wl-stage { flex: none; transform-origin: center center; background: var(--ds-background); color: var(--ds-text-high); overflow: hidden; }
-
-.wl { position: relative; display: grid; grid-template-rows: auto auto 1fr; width: 100%; height: 100%; outline: none; }
+  p { margin: 0.15rem 0 0; color: var(--ds-text-mid); }
+  &__copy { flex: 1 1 15rem; min-width: 0; overflow-wrap: anywhere; }
+  &__answer b { color: var(--ds-text-high); }
+  .ds-touch {
+    inline-size: 9rem;
+    max-inline-size: 100%;
+    min-height: max(44px, var(--ds-control-touch-target));
+  }
+}
+.wl-choices .ds-touch.is-unsaved {
+  opacity: 1;
+  outline: 2px solid var(--ds-warning);
+  outline-offset: 2px;
+}
+.wl[data-response-failure='true'] {
+  .wl-main { padding-block: 0.5rem; }
+  .wl-item { gap: 0.65rem; }
+  .wl-prompt { height: clamp(5rem, 18cqi, 9rem); }
+  .wl-choices { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .wl-choices .ds-touch { min-height: 3rem; padding: 0.35rem 0.5rem; }
+  .wl-choices .ds-touch__key { display: none; }
+}
+.wl {
+  position: relative; display: grid;
+  grid-template-rows: auto auto minmax(min-content, 1fr) auto;
+  min-height: 100%; outline: none;
+}
 .wl-test-banner {
   position: absolute; top: 0; left: 50%; transform: translateX(-50%); z-index: 2;
   padding: 0.25rem 1rem; border-radius: 0 0 10px 10px;
@@ -80,8 +116,10 @@
   to { opacity: 1; transform: none; }
 }
 
-.wl-main { display: flex; align-items: center; justify-content: center; min-height: 0; padding: 0 1.5rem 1.5rem; }
-.wl-item { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1.25rem; width: 100%; height: 100%; min-height: 0; }
+.wl-main { display: flex; align-items: center; justify-content: center; min-width: 0; padding: 0 1.5rem 1.5rem; }
+.wl-main--handoff { flex-direction: column; gap: 1.25rem; }
+.wl-instruction { margin: 0; font-size: 1.125rem; color: var(--ds-text-mid); }
+.wl-item { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1.25rem; width: 100%; min-width: 0; }
 
 // The card is the 3D stage: `perspective` here, the surface turns inside it.
 // Two sides back to back, each carrying the border/background (a hidden
@@ -95,7 +133,7 @@
 .wl-card {
   --wl-flip-duration: calc(var(--ds-motion-reveal) * 1.25);
   position: relative; display: block;
-  width: min(760px, 100%); flex: 1 1 auto; min-height: 0; max-height: 440px; padding: 0;
+  width: min(760px, 100%); flex: none; height: clamp(13rem, 34cqi, 24rem); padding: 0;
   border: 0; border-radius: 20px; background: none; color: inherit;
   font: inherit; cursor: pointer; perspective: 1400px;
   &:focus-visible { outline: 3px solid var(--ds-accent); outline-offset: 3px; }
@@ -128,6 +166,38 @@
 .wl-card__picture { max-width: 100%; max-height: 100%; min-height: 0; object-fit: contain; border-radius: 12px; justify-self: center; }
 .wl-card__gloss { display: flex; align-items: center; justify-content: center; width: 100%; min-height: 3.5rem; }
 .wl-card__pron { margin: 0; font-size: 1.25rem; color: var(--ds-text-mid); }
+
+.wl-item.wl-flashcard { gap: 0.65rem; }
+.wl-flashcard > .wl-card {
+  width: min(100%, 36rem);
+  min-height: 0;
+  height: clamp(8rem, 37vh, 18rem);
+}
+.wl-flashcard .wl-card__side { padding: clamp(0.65rem, 2cqi, 1.25rem); }
+.wl-flashcard .wl-card__face { gap: 0.4rem; }
+.wl-flashcard .wl-card__face--back.has-picture { grid-template-rows: minmax(0, 1fr) auto; }
+.wl-flashcard .wl-card__picture { width: 100%; height: 100%; }
+.wl-flashcard .wl-card__face--back.has-picture:has(.wl-card__pron) { grid-template-rows: minmax(0, 1fr) auto auto; }
+.wl-flashcard .wl-card__gloss { height: clamp(2.75rem, 9vh, 4.5rem); min-height: 0; }
+.wl-flashcard .wl-card__pron { font-size: 0.95rem; color: var(--ds-text-mid); }
+.wl-flashcard .wl-controls { gap: 0.5rem; }
+.wl-flashcard .wl-controls:empty { display: none; }
+.wl-flashcard .ds-touch[data-density='compact'] { min-height: 44px; }
+.wl-flashcard__sort {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.5rem;
+  width: min(100%, 26rem);
+}
+.wl-flashcard__utilities { border-block-start: 1px solid var(--ds-border); }
+@media (max-height: 600px) {
+  .wl-flashcard > .wl-card { height: clamp(7rem, 28vh, 10rem); }
+  .wl-flashcard .wl-card__gloss { height: 2.5rem; }
+  .wl--flashcard .wl-header .ds-touch { min-height: 44px; min-width: 0; padding: 0.35rem 0.75rem; font-size: 1rem; }
+  .wl--flashcard .wl-hint:not(:has(.wl-hint__text)) { height: 0; }
+  .wl--flashcard .wl-main { padding-block: 0.5rem; }
+  .wl--flashcard .wl-header__round { display: none; }
+  .wl--flashcard[data-response-failure='true'] .wl-flashcard > .wl-card { height: clamp(7rem, 26vh, 9rem); }
+  .wl-item.wl-flashcard { gap: 0.5rem; }
+}
 
 .wl-prompt { display: flex; align-items: center; justify-content: center; width: min(760px, 100%); height: 220px; flex: none; }
 .wl-cue-picture { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 12px; }
@@ -165,12 +235,7 @@
   > .ds-touch__key { align-self: center; }
 }
 .wl-choices .ds-touch--choice { height: 88px; }
-.wl-match__column .ds-touch--choice {
-  height: 72px;
-  // The pinned row leaves the label 44px (72 − 24 padding − 4 border); the
-  // generic 56px picture cap would spill into the padding.
-  .wl-match__picture { max-height: 100%; }
-}
+
 
 .wl-choices {
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; width: min(900px, 100%);
@@ -178,55 +243,66 @@
   .is-chosen { outline: 4px dashed var(--ds-warning); outline-offset: 2px; }
 }
 
-// The result panel (items/ResultPanel.jsx): a large card under the prompt
-// that stays until Next. Warm, never red, for a miss; the success token for a
-// right answer. Enters on the shared DS keyframes, transform/opacity only
-// (wrong: ds-sheet-up on --ds-motion-base; right: ds-pop-in, a touch longer).
 .wl-result {
-  display: flex; flex-direction: column; align-items: center; gap: 0.5rem;
-  width: min(760px, 100%); padding: 0.75rem 1.5rem 1rem;
-  border-radius: 20px; border: 3px solid var(--ds-warning); background: var(--ds-surface);
+  display: grid;
+  gap: 0.45rem;
+  width: min(100%, 36rem);
+  box-sizing: border-box;
+  padding: clamp(0.6rem, 2cqi, 1rem);
+  border: 1px solid var(--ds-border);
+  border-inline-start: 3px solid var(--ds-warning);
+  border-radius: 12px;
+  background: var(--ds-surface);
   animation: ds-sheet-up var(--ds-motion-base) var(--ds-motion-easing);
-  &--right {
-    border-color: var(--ds-success);
-    animation: ds-pop-in calc(var(--ds-motion-reveal) * 0.9) var(--ds-motion-easing);
-    .wl-result__heading { color: var(--ds-success); }
-  }
-  // Owner, 2026-11-20: green right, YELLOW a spelling slip (encouraged, still
-  // corrected, not credit), RED a real miss.
-  &--wrong {
-    border-color: var(--ds-danger);
-    .wl-result__heading { color: var(--ds-danger); }
-  }
+  &--right, &--wrong, &--revealed { border-inline-start-color: var(--wl-verdict-color); }
+  &--right { --wl-verdict-color: var(--ds-success); }
+  &--wrong { --wl-verdict-color: var(--ds-danger); }
+  &--revealed { --wl-verdict-color: var(--ds-text-mid); }
 }
-.wl-result__heading { margin: 0; font-size: 2rem; color: var(--ds-warning); }
-.wl-result__row { display: flex; align-items: center; justify-content: center; gap: 1rem; width: 100%; margin: 0; }
-.wl-result__label { flex: none; font-size: 1.25rem; color: var(--ds-text-mid); }
-.wl-result__typed { font-size: 1.75rem; color: var(--ds-text-low); }
-.wl-result__answer { display: flex; align-items: center; justify-content: center; flex: 1 1 0; min-width: 0; height: 88px; color: var(--ds-text-high); }
-.wl-result__listen { flex: none; }
-.wl-result__note { margin: 0; font-size: 1.125rem; color: var(--ds-text-mid); }
-// A choice item with its verdict up: the prompt gives the panel its room.
-.wl-choice:has(.wl-result) .wl-prompt { height: 120px; }
+.wl-result__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.35rem 0.75rem; }
+.wl-result__heading { margin: 0; font-size: clamp(1.15rem, 3cqi, 1.6rem); color: var(--wl-verdict-color, var(--ds-warning)); }
+.wl-result__comparison { display: grid; gap: 0.5rem; }
+.wl-result__comparison[data-paired='true'] { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.wl-result__row { display: grid; align-content: start; gap: 0.15rem; min-width: 0; }
+.wl-result__row--answer:not(:only-child) { padding-inline-start: 0.6rem; border-inline-start: 1px solid var(--ds-border); }
+.wl-result__label, .wl-result__note { color: var(--ds-text-mid); font-size: 0.95rem; }
+.wl-result__typed { font-size: clamp(1rem, 3cqi, 1.5rem); color: var(--ds-text-mid); white-space: pre-wrap; overflow-wrap: anywhere; }
+.wl-result__answer { font-size: clamp(1.4rem, 4cqi, 2.1rem); line-height: 1.2; font-weight: 650; color: var(--ds-text-high); overflow-wrap: anywhere; }
+.wl-result__note { margin: 0; overflow-wrap: anywhere; }
+.wl:has(.wl-result) .wl-hint:not(:has(.wl-hint__text)) { height: 0; min-height: 0; }
+@media (max-height: 600px) {
+  .wl:has(.wl-result) .wl-header .ds-touch {
+    min-height: 44px; min-width: 0; padding: 0.35rem 0.75rem; font-size: 1rem;
+  }
+  .wl:has(.wl-result) .wl-header__round { display: none; }
+}
+.wl-result .ds-touch[data-density='compact'], .wl-item:has(.wl-result) .wl-drill__forward { min-height: 44px; }
+.wl-item:has(.wl-result) { gap: 0.6rem; }
+.wl-item:has(.wl-result) > .wl-prompt { height: clamp(3.5rem, 13vh, 7rem); }
+.wl-choice:has(.wl-result) .wl-choices {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.45rem;
+  width: min(100%, 36rem);
+  .ds-touch { min-height: 44px; height: 52px; padding: 0.2rem 0.5rem; opacity: 0.65; }
+  .is-answer, .is-chosen { opacity: 1; outline-width: 2px; outline-offset: 0; }
+}
 @media (prefers-reduced-motion: reduce) {
-  .wl-result, .wl-result--right { animation: none; }
+  .wl-result { animation: none; }
 }
 
 .wl-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 1rem; }
 .wl-controls--minor { gap: 0.75rem; opacity: 0.9; }
 
-// The on-screen keypad toggle: a last resort, not an option — a small
-// icon-only button pinned to the item's bottom-left, clear of the centred
-// keypad (≤920px on a 1280px stage). Hidden once a keyboard is known.
-.wl-typed { position: relative; }
+.wl-typed__answer-row {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: center;
+  width: min(100%, 54rem); gap: 0.625rem;
+}
 .wl-typed__keypad-toggle {
-  position: absolute; left: 0; bottom: 0;
-  min-width: 56px; width: 56px; min-height: 56px; height: 56px; padding: 0;
-  border-radius: 999px; opacity: 0.75;
-  svg { width: 24px; height: 24px; }
+  flex: none; min-width: 0; max-width: 100%;
+  svg { width: 1.25rem; height: 1.25rem; }
 }
 .wl-typed__field {
-  width: min(640px, 100%); min-height: 80px; padding: 0.5rem 1rem;
+  box-sizing: border-box; flex: 1 1 20rem; min-width: 0; max-width: 40rem; min-height: 64px; padding: 0.5rem 1rem;
   font-size: 2.5rem; text-align: center;
   border-radius: 14px; border: 2px solid var(--ds-border); background: var(--ds-surface); color: var(--ds-text-high);
   &:focus { outline: 3px solid var(--ds-accent); }
@@ -234,91 +310,119 @@
 }
 
 .wl-verdict { margin: 0; font-size: 1.5rem; text-align: center; }
+.wl-say > .wl-prompt:not(:has(.has-picture)) { height: clamp(5rem, 15cqi, 10rem); }
+.wl-say .ds-touch--primary {
+  min-width: 7rem;
+  background: color-mix(in srgb, var(--ds-accent) 15%, var(--ds-surface));
+  color: var(--ds-text-high);
+}
+.wl-say .lang-voice {
+  width: min(100%, 34rem);
+  height: 4rem;
+  flex: none;
+}
+.wl-say .lang-voice__canvas { display: block; width: 100%; height: 100%; }
+.wl-say .ds-touch.wl-say__stop {
+  border-color: var(--ds-danger);
+  background: color-mix(in srgb, var(--ds-danger) 16%, var(--ds-surface));
+}
+.wl-say__status {
+  margin: 0;
+  font-size: 1rem;
+  text-align: center;
+  color: var(--ds-text-mid);
+  &[data-state='failed'] { color: var(--ds-warning); }
+}
 .wl-say__notice { margin: 0; font-size: 1.25rem; text-align: center; color: var(--ds-warning); }
 // The day-done moment (2026-09-30). One memorable thing — a word card that
 // cheers in the learner's language and turns to English — and everything else
-// quiet: one line of what they did, ONE big Done, the other choices small.
-// The card reuses the flashcard flip (.wl-card*), sized down: it is a moment,
-// not a word to study. The cheer is the one place the success colour is spent.
-.wl-item.wl-summary { gap: 1.5rem; }
-.wl-card.wl-summary__card {
-  flex: none; width: min(560px, 100%); height: 240px; max-height: none; cursor: default;
-  .wl-card__side { border-color: var(--ds-success); border-width: 3px; }
+// The celebration shares the result surface with the learner's next action.
+.wl-summary__cheer {
+  margin: 0;
+  display: flex; flex-wrap: wrap; gap: 0.25rem 0.75rem;
+  font-size: clamp(1.45rem, 4cqi, 2.1rem); font-weight: 750; color: var(--ds-success);
 }
-.wl-summary__face { justify-content: center; }
-.wl-summary__cheer { margin: 0; font-size: 4.5rem; font-weight: 800; line-height: 1.1; color: var(--ds-success); text-align: center; }
-.wl-summary__tally { margin: 0; font-size: 1.75rem; color: var(--ds-text-high); }
-.wl-summary .wl-summary__held { margin: 0; font-size: 1.25rem; color: var(--ds-accent); font-weight: 600; }
-// The call to action: wider and taller than any other control on the screen,
-// so there is no question which one ends the day.
-.ds-touch.wl-summary__done { min-width: 320px; min-height: 80px; font-size: 1.75rem; }
+.wl-summary__tally, .wl-summary .wl-summary__held { margin: 0; font-size: 1rem; color: var(--ds-text-mid); }
 
-// The result the cheer settles into (2026-11-30). ONE opaque block, sized by
-// its content and centred: what counted, what climbed, the one way on. Rows
-// that have nothing to say are not drawn, so the block never holds an empty
-// cell. Budget at 1280x800: the header (~140px) leaves ~600px; the block with
-// a full cap row is ~440px. The climb row is ONE row of
-// fixed-width caps (MAX_CAPS cells), so it never leaves a ragged half row.
+.wl--summary .wl-header .ds-touch {
+  min-height: 44px; min-width: 0; padding: 0.35rem 0.75rem; font-size: 1rem;
+}
+.wl--summary .wl-header__round, .wl--summary .wl-trail { display: none; }
+.wl--summary .wl-hint:not(:has(.wl-hint__text)) { height: 0; }
+.wl--summary .wl-main--handoff { justify-content: flex-start; padding-block-start: 0.65rem; }
 .wl-dayresult__block {
-  display: flex; flex-direction: column; align-items: center; gap: 1.1rem;
-  width: min(860px, 100%); padding: 1.75rem 2.25rem 1.5rem;
-  background: var(--ds-surface); border: 3px solid var(--ds-success); border-radius: 24px;
-  .wl-controls--minor { opacity: 1; }
+  display: grid; gap: 0.75rem;
+  box-sizing: border-box; width: min(50rem, 100%); padding: clamp(0.75rem, 3cqi, 1.5rem);
+  background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: 16px;
 }
-.wl-dayresult__head { display: flex; align-items: baseline; justify-content: space-between; gap: 1.5rem; width: 100%; }
+.wl-dayresult__head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem 1rem; }
 .wl-dayresult__counts {
-  display: inline-flex; align-items: center; gap: 0.5rem; margin: 0;
-  font-size: 2.25rem; font-weight: 800; color: var(--ds-success);
+  display: inline-flex; align-items: center; gap: 0.35rem; margin: 0;
+  font-size: clamp(1.1rem, 3cqi, 1.35rem); font-weight: 750; color: var(--ds-text-high);
 }
-.wl-dayresult__counts-tick { display: inline-flex; font-size: 1.1em; }
-.wl-dayresult__time {
-  margin: 0; font-size: 1.25rem; color: var(--ds-text-mid); white-space: nowrap;
-  strong { font-size: 1.75rem; color: var(--ds-text-high); }
+.wl-dayresult__counts-tick { display: inline-flex; color: var(--ds-success); }
+.wl-dayresult__time { margin: 0; font-size: 1rem; color: var(--ds-text-mid); }
+.wl-dayresult__time strong { color: var(--ds-text-high); }
+.wl-dayresult__next, .wl-dayresult__extras { display: flex; flex-wrap: wrap; gap: 0.45rem 0.75rem; align-items: center; }
+.wl-dayresult__extras { padding-block-start: 0.65rem; border-block-start: 1px solid var(--ds-border); }
+.wl-dayresult__action-label {
+  display: grid;
+  place-items: center;
+  > span { grid-area: 1 / 1; }
 }
-.wl-dayresult .wl-summary__tally { align-self: flex-start; font-size: 1.5rem; }
-.wl-dayresult__climb { display: flex; flex-direction: column; gap: 0.5rem; width: 100%; }
-.wl-dayresult__label { margin: 0; font-size: 1rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--ds-text-low); }
-.wl-dayresult__caps { display: flex; flex-wrap: nowrap; justify-content: flex-start; gap: 0.6rem; margin: 0; padding: 0; list-style: none; }
-// A key cap: the trail's tick under the card's face, one per rung climbed.
+.wl-dayresult__extras [aria-busy='true'] {
+  .wl-dayresult__action-name, .ds-touch__key { visibility: hidden; }
+}
+.wl-dayresult .ds-touch[data-density='compact'] { min-height: 44px; max-width: 100%; overflow-wrap: anywhere; }
+.wl-dayresult__climb { display: grid; gap: 0.45rem; }
+.wl-dayresult__label { margin: 0; font-size: 0.95rem; font-weight: 700; color: var(--ds-text-mid); }
+.wl-dayresult__caps { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0; padding: 0; list-style: none; }
 .wl-dayresult__cap {
-  display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.2rem;
-  flex: none; width: 6.25rem; height: 5.25rem; box-sizing: border-box; padding: 0.35rem 0.5rem;
-  background: var(--ds-background); border: 2px solid var(--ds-border); border-bottom-width: 5px; border-radius: 12px;
+  display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.5rem;
+  max-width: 100%; box-sizing: border-box; padding: 0.3rem 0.55rem;
+  background: var(--ds-background); border: 1px solid var(--ds-border); border-radius: 8px;
 }
-.wl-dayresult__term { font-size: 1.75rem; font-weight: 700; line-height: 1.1; color: var(--ds-text-high); }
-.wl-dayresult__ticks { display: inline-flex; align-items: center; gap: 0.1rem; font-size: 0.95rem; }
-.wl-dayresult__more-ticks { margin-left: 0.2rem; font-weight: 700; color: var(--ds-success); }
-.wl-dayresult__cap--more { justify-content: center; font-size: 1.25rem; font-weight: 700; color: var(--ds-text-mid); }
-.wl-dayresult__all-done { margin: 0; font-size: 1.375rem; font-weight: 700; color: var(--ds-success); }
+.wl-dayresult__term { font-size: 1.1rem; font-weight: 650; color: var(--ds-text-high); overflow-wrap: anywhere; }
+.wl-dayresult__steps { font-size: 0.85rem; color: var(--ds-text-mid); }
+.wl-dayresult__cap--more { font-size: 0.95rem; font-weight: 700; color: var(--ds-text-mid); }
+.wl-dayresult__all-done { margin: 0; font-size: 1rem; font-weight: 650; color: var(--ds-text-mid); }
 
 // --- Start screen: the launch card -----------------------------------------
-// Poster (2:3) left, copy right, centred in the stage. Sized from the stage's
-// own box (percentages of wl-main), never the viewport and never fixed px.
+// Poster and lesson details sit side by side when the workspace has room.
 .wl-item.wl-start {
-  display: grid; grid-template-columns: auto minmax(0, 34rem); grid-template-rows: minmax(0, 1fr);
-  align-items: center; justify-content: center; gap: 3rem;
+  display: grid;
+  grid-template-columns: auto minmax(0, 36rem);
+  align-items: center;
+  justify-content: center;
+  gap: clamp(1rem, 4cqi, 2.5rem);
 }
-// Height is a share of the stage's main area (a definite grid row), width follows from 2:3.
+.wl--launch .wl-header .ds-touch {
+  min-height: 44px; min-width: 0; padding: 0.35rem 0.75rem; font-size: 1rem;
+}
+.wl--launch .wl-header__round, .wl--launch .wl-trail, .wl--launch .wl-header__time { display: none; }
+.wl--launch .wl-hint:not(:has(.wl-hint__text)) { height: 0; min-height: 0; }
 .wl-start__poster {
   display: flex; align-items: center; justify-content: center; box-sizing: border-box;
-  height: 82%; width: auto; aspect-ratio: 2 / 3; object-fit: cover; object-position: center top;
+  width: clamp(7rem, 18cqi, 14rem); aspect-ratio: 2 / 3; object-fit: cover; object-position: center top;
   border: 1px solid var(--ds-border); border-radius: 16px; background: var(--ds-surface);
   align-self: center;
 }
 // No poster (or one that failed): a calm, blank panel with a small mark — never a substitute image.
 .wl-start__poster--placeholder {
-  color: var(--ds-text-low); font-size: 3rem;
+  color: var(--ds-text-mid); font-size: clamp(2.75rem, 7cqi, 5rem);
   background:
     radial-gradient(circle at 30% 22%, color-mix(in srgb, var(--ds-accent) 22%, transparent), transparent 45%),
     var(--ds-surface);
-  .school-icon { display: inline-flex; opacity: 0.6; }
+  .school-icon { display: inline-flex; opacity: 1; }
 }
-.wl-start__copy { display: flex; flex-direction: column; align-items: flex-start; gap: 1rem; min-width: 0; }
-.wl-start__course { margin: 0; font-size: 3rem; line-height: 1.05; font-weight: 800; color: var(--ds-text-high); word-break: keep-all; text-wrap: balance; }
-.wl-start__unit { margin: 0; font-size: 1.75rem; font-weight: 700; color: var(--ds-text-mid); text-wrap: balance; }
-.wl-start__today { margin: 0; font-size: 1.375rem; color: var(--ds-text-mid); }
-.wl-start__progress { display: grid; gap: 0.4rem; width: 100%; }
-.wl-start__progress-label { font-size: 1.125rem; color: var(--ds-text-low); }
+.wl-start__copy { display: grid; gap: 0.85rem; min-width: 0; }
+.wl-start__header { display: grid; gap: 0.3rem; min-width: 0; }
+.wl-start__course { margin: 0; font-size: clamp(1.5rem, 4cqi, 2.65rem); line-height: 1.08; font-weight: 800; color: var(--ds-text-high); overflow-wrap: anywhere; }
+.wl-start__unit { margin: 0; font-size: 1rem; font-weight: 650; color: var(--ds-text-mid); overflow-wrap: anywhere; }
+.wl-start__today { margin: 0; font-size: 1rem; color: var(--ds-text-mid); }
+.wl-start__progress { display: grid; gap: 0.35rem; width: 100%; padding-block-start: 0.65rem; border-block-start: 1px solid var(--ds-border); }
+.wl-start__progress-label { font-size: 0.95rem; color: var(--ds-text-mid); }
+.wl-start .ds-touch[data-density='compact'] { min-height: 44px; max-width: 100%; overflow-wrap: anywhere; }
 // Two segments side by side: mastered (solid) then recognised (lighter).
 .wl-start__progress-track {
   display: flex; height: 10px; border-radius: 5px; background: var(--ds-surface); overflow: hidden;
@@ -326,52 +430,66 @@
 }
 .wl-start__progress-mastered { background: var(--ds-accent); }
 .wl-start__progress-recognised { background: color-mix(in srgb, var(--ds-accent) 40%, transparent); }
-.wl-start__action { margin-top: 0.75rem; }
 .wl-loading { font-size: 1.5rem; color: var(--ds-text-mid); }
-.wl-error p { margin: 0; font-size: 1.5rem; text-align: center; }
+.wl.wl--open-error { grid-template-rows: minmax(min-content, 1fr) auto; }
+.wl--open-error:has(.wl-test-banner) .wl-main { padding-block-start: 2.5rem; }
+.wl-open-state__card {
+  box-sizing: border-box;
+  width: min(100%, 30rem);
+  display: grid;
+  gap: 0.85rem;
+  padding: clamp(0.85rem, 3cqi, 1.5rem);
+  border: 1px solid var(--ds-border);
+  border-radius: 14px;
+  background: var(--ds-surface);
+}
+.wl-open-state__card h2 { margin: 0; font-size: clamp(1.35rem, 4cqi, 1.85rem); }
+.wl-open-state__card p { margin: 0; color: var(--ds-text-mid); }
+.wl-open-state__notice { display: grid; gap: 0.4rem; }
+.wl-open-state__actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.wl-open-state__actions .ds-touch[data-density='compact'] { min-height: 44px; }
+.wl-open-state__connection { min-block-size: 2lh; }
+.wl-open-state__retry[aria-disabled='true'] { cursor: progress; }
 
 .wl-fit { display: block; max-width: 100%; text-align: center; line-height: 1.15; word-break: keep-all; overflow-wrap: normal; hyphens: none; }
 .wl-fit--clamped { overflow-wrap: anywhere; }
 
-// --- Keypad-open layout (Task 6 fix round 1) ----------------------------
-// The stage is a fixed 1280×800 (CardLadderStage scales it to fit, but the
-// LAYOUT itself has to fit at that resolution with no scroll). With the
-// on-screen keypad open, a typed item stacks five things top to bottom —
-// header, prompt, field, controls, keypad — and the default `.wl-prompt`
-// (220px, sized for a picture cue) is too tall to leave room for the last
-// one. Budget at 800px tall, keypad-open:
-//   wl-header                   ~104px  (padding + trail row + sub-line + time bar)
-//   wl-hint (reserved row)        28px
-//     + test banner              ~24px  (test sittings only: header padding-top 2.5rem)
-//   wl-main bottom padding        24px
-//   wl-item gaps (3 × 0.75rem)    36px
-//   wl-prompt (shrunk)           100px
-//   wl-typed__field               90px  (min-height 80px + padding)
-//   wl-controls                   64px  (one row of TouchButtons)
-//   wl-keypad (shrunk keys)      ~277px (3× 60px rows + Enter 60px + padding/border/gaps)
-//   ------------------------------------
-//   total                       ~723px live / ~747px in a test sitting —
-//   ~50px of margin at 800px even with the test banner (the step-trail header
-//   of 2026-09-23 spent ~58px of the old ~110px margin).
-.wl-item.wl-typed--keypad { gap: 0.75rem; }
-.wl-typed--keypad .wl-prompt { height: 100px; }
-// Still well above the 56px touch-target floor; only shrunk from the
-// default 64px to buy back the last bit of the budget above.
+.wl-item.wl-typed { gap: 0.7rem; }
+.wl-typed .wl-typed__copy-prompt { gap: 0.5rem; width: min(100%, 34rem); }
+.wl-typed__copy-term { display: grid; place-items: center; min-width: 0; flex: 1 1 0; height: 100%; }
+.wl-typed .wl-controls { gap: 0.5rem; }
+.wl-typed .wl-controls:empty { display: none; }
+.wl-typed .ds-touch[data-density='compact'] { min-height: 44px; }
+.wl-typed__field { font-size: clamp(1.5rem, 5cqi, 2.5rem); }
+.wl-typed--keypad .wl-typed__field { min-height: 48px; padding-block: 0.25rem; }
+.wl-item.wl-typed--keypad { gap: 0.45rem; }
+.wl-typed--keypad .wl-prompt { height: clamp(3.5rem, 14vh, 6rem); }
 .wl-typed--keypad .wl-keypad {
   gap: 0.35rem;
   padding: 0.5rem;
   .wl-keypad__row { gap: 0.3rem; }
-  .wl-keypad__key, .wl-keypad__shift, .wl-keypad__backspace, .wl-keypad__enter {
-    min-height: 60px;
+  .wl-keypad__key, .wl-keypad__enter, .wl-keypad__give-up { min-height: 56px; }
+}
+
+@media (max-height: 600px) {
+  .wl:has(.wl-typed) .wl-header .ds-touch {
+    min-height: 44px; min-width: 0; padding: 0.35rem 0.75rem; font-size: 1rem;
+  }
+  .wl:has(.wl-typed) .wl-header__time, .wl:has(.wl-typed):not(:has(.wl-drill--dictation)) .wl-header__round { display: none; }
+  .wl:has(.wl-typed) .wl-hint__text { font-size: 0.9rem; }
+  .wl:has(.wl-typed--keypad) .wl-header > .wl-trail { display: none; }
+  .wl:has(.wl-typed--keypad) .wl-hint { display: none; }
+  .wl-typed--keypad .wl-keypad__row--bottom > .ds-touch { padding-block: 0.2rem; }
+  .wl:has(.wl-typed) .wl-hint:not(:has(.wl-hint__text)) { height: 0; min-height: 0; }
+  .wl-typed .wl-typed__field { min-height: 48px; padding-block: 0.25rem; }
+  .wl:has(.wl-typed) .wl-main { padding-block: 0.4rem; }
+  .wl-typed--keypad .wl-keypad {
+    .wl-keypad__key, .wl-keypad__enter, .wl-keypad__give-up { min-height: 44px; }
   }
 }
 
 // --- Drill, match, tiles, listen, offer, menu, My words (Plan 2 task 8) ---
-// Budget at 1280×800: wl-header ~104px + hint row 28px + wl-main bottom
-// padding 24px leaves ~644px. A drill adds its own ~52px header row, so every step below keeps
-// its default layout under ~590px (a 4-pair drill match: 4×72 + gaps + Next ≈ 420px).
-
-.wl-drill { display: grid; grid-template-rows: auto minmax(0, 1fr); width: 100%; height: 100%; min-height: 0; gap: 0.5rem; }
+.wl-drill { display: grid; grid-template: auto minmax(min-content, 1fr) / minmax(0, 1fr); width: 100%; min-width: 0; min-height: 0; gap: 0.5rem; }
 .wl-drill__header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; width: min(900px, 100%); justify-self: center; }
 .wl-drill__title { margin: 0; font-size: 1.5rem; color: var(--ds-text-mid); }
 .wl-drill__steps { display: flex; align-items: center; gap: 0.75rem; margin: 0; font-size: 1.125rem; color: var(--ds-text-low); }
@@ -383,55 +501,287 @@
 }
 .wl-drill__body { min-height: 0; display: flex; }
 
-.wl-look__card { cursor: default; flex-direction: column; gap: 1rem; }
+.wl-item.wl-offer, .wl-item.wl-look { gap: 0.75rem; }
+.wl-offer .wl-prompt { height: clamp(4rem, 14cqi, 8rem); }
+.wl-offer .wl-offer__title { font-size: clamp(1.45rem, 4cqi, 2rem); }
+.wl-offer .wl-controls, .wl-look .wl-controls { gap: 0.5rem; }
+.wl-offer .ds-touch[data-density='compact'], .wl-drill .ds-touch[data-density='compact'] { min-height: 44px; }
+.wl-drill__forward.ds-touch {
+  background: color-mix(in srgb, var(--ds-accent) 15%, var(--ds-surface));
+  color: var(--ds-text-high);
+}
+.wl-look__card {
+  display: flex;
+  justify-content: center;
+  cursor: default;
+  flex-direction: column;
+  gap: 0.75rem;
+  height: auto;
+  min-height: 7rem;
+  padding: 0.75rem;
+  box-sizing: border-box;
+  border: 1px solid var(--ds-border);
+  background: var(--ds-surface);
+}
 .wl-look__card.has-picture { display: grid; grid-template-rows: minmax(0, 1fr) auto; justify-items: center; }
-.wl-look__words { display: flex; flex-direction: column; align-items: center; gap: 0.5rem; width: 100%; }
+.wl-look__card .wl-card__picture { max-height: clamp(3rem, 18vh, 10rem); }
+.wl-look__words { display: grid; justify-items: center; gap: 0.25rem; width: 100%; }
+.wl-look__term, .wl-look__meaning { display: grid; place-items: center; width: 100%; }
+.wl-look__term { height: clamp(3rem, 8vh, 5rem); }
+.wl-look__meaning { height: clamp(2.25rem, 5vh, 3rem); color: var(--ds-text-mid); }
+@media (max-height: 600px) {
+  .wl-look__card.has-picture { grid-template: auto / minmax(3rem, 1fr) minmax(0, 2fr); }
+  .wl-look__card .wl-card__picture { max-height: 5rem; }
+}
 
-.wl-match { gap: 1rem; }
-.wl-match__board { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.5rem; width: min(960px, 100%); min-height: 0; }
+.wl-item.wl-match { gap: 0.75rem; }
+.wl-match__instruction, .wl-offer__steps { margin: 0; text-align: center; color: var(--ds-text-mid); }
+.wl-match__status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.15rem 0.75rem;
+  width: min(44rem, 100%);
+}
+.wl-match__count, .wl-match__scroll-note { color: var(--ds-text-mid); font-size: 0.9rem; }
+.wl-match__scroll-note { margin-inline-start: auto; }
+.wl-match__instruction[data-retry='true'] { color: var(--ds-warning); }
+.wl-match__board { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem; width: min(44rem, 100%); }
 .wl-match__column {
-  display: flex; flex-direction: column; gap: 0.625rem; min-height: 0;
-  .ds-touch--choice { min-height: 72px; }
-  .is-selected { outline: 4px solid var(--ds-accent); outline-offset: 2px; }
-  .is-matched { outline: 4px solid var(--ds-success); outline-offset: 2px; opacity: 0.75; }
-  .is-wrong { outline: 4px solid var(--ds-danger); outline-offset: 2px; }
+  display: grid; gap: 0.375rem; min-width: 0; align-content: start;
+  h3 { margin: 0; font-size: 0.95rem; }
+  .ds-touch--choice { height: 52px; min-height: 52px; min-width: 0; padding: 0.2rem 0.45rem; gap: 0.4rem; }
+  .ds-touch--choice:has(.wl-match__picture) { padding-block: 0; }
+  .is-selected { border-color: var(--ds-accent); background: color-mix(in srgb, var(--ds-accent) 15%, var(--ds-surface)); }
+  .is-matched, .is-wrong { padding-inline-start: 1.65rem; }
+  .is-matched { color: var(--ds-text-mid); opacity: 1; }
+  .is-wrong { border-color: var(--ds-warning); }
+  .is-matched .wl-match__mark { color: var(--ds-success); }
+  .is-wrong .wl-match__mark { color: var(--ds-warning); }
 }
-.wl-match__picture { display: block; max-height: 56px; max-width: 100%; margin: 0 auto; object-fit: contain; border-radius: 8px; }
+.wl-match__mark { position: absolute; inset-inline-start: 0.45rem; inset-block-start: 50%; transform: translateY(-50%); font-size: 1rem; }
+.wl--match:has(.wl-match--long) {
+  height: 100%;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  .wl-main { min-height: 0; align-items: stretch; padding-block: 0.45rem; }
+  .wl-drill { grid-template-rows: auto minmax(0, 1fr); }
+  .wl-hint:not(:has(.wl-hint__text)) { height: 0; min-height: 0; }
+}
+.wl-item.wl-match--long { min-height: 0; justify-content: flex-start; gap: 0.45rem; }
+.wl-match--long .wl-match__board {
+  box-sizing: border-box;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: var(--ds-text-mid) var(--ds-surface);
+  padding: 0 0.25rem 0.25rem;
+  &:focus-visible { outline: var(--ds-focus-width) solid var(--ds-accent); }
+}
+.wl-match--long .wl-match__column h3 {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  padding: 0.15rem 0;
+  background: var(--ds-background);
+}
+.wl-match--long .wl-drill__forward { flex: none; }
+.wl-match__text { font-size: clamp(1rem, 3.2cqi, 1.4rem); line-height: 1.15; overflow-wrap: anywhere; }
+.wl-match__picture { display: block; min-width: 0; width: 100%; height: 100%; object-fit: contain; }
+.wl-match .wl-drill__forward { min-height: 44px; }
 
+.wl-item.wl-tiles { gap: 0.65rem; }
+.wl-tiles > .wl-prompt:not(:has(.has-picture)) { height: clamp(3.5rem, 12vh, 7rem); }
+.wl-tiles__response { display: grid; gap: 0.3rem; width: min(38rem, 100%); }
+.wl-tiles__response h3 { margin: 0; font-size: 0.95rem; color: var(--ds-text-mid); }
 .wl-tiles__answer, .wl-tiles__pool {
-  display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0.75rem; width: min(900px, 100%);
-  .ds-touch--choice { width: auto; min-width: 88px; font-size: 2rem; }
-  .is-used { opacity: 0.35; }
+  display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; box-sizing: border-box;
+  .ds-touch[data-density='compact'] { min-height: 44px; min-width: 44px; font-size: 1.125rem; padding: 0.3rem 0.55rem; }
 }
+.wl-tiles__pool { width: min(38rem, 100%); }
 .wl-tiles__answer {
-  min-height: 96px; padding: 0.25rem; border-radius: 14px; border: 2px dashed var(--ds-border); background: var(--ds-surface);
+  min-height: 3.25rem; padding: 0.25rem 0.4rem; border-radius: 10px;
+  border: 1px solid var(--ds-border); background: var(--ds-surface);
+  color: var(--ds-text-mid);
+  .ds-touch { background: var(--ds-surface-alt); }
+}
+.wl-tiles__kept { padding-inline: 0.35rem; color: var(--ds-text-high); font-size: 1.25rem; }
+.wl-tiles__verdict {
+  margin: 0;
+  color: var(--ds-warning);
+  &[data-correct='true'] { color: var(--ds-success); }
+  strong { color: var(--ds-text-high); }
+}
+.wl-tiles:has(> .wl-drill__forward) .wl-tiles__verdict strong {
+  display: block;
+  text-align: center;
+  font-size: clamp(2.1rem, 5cqi, 3.5rem);
+  line-height: 1.2;
+}
+.wl-tiles .wl-controls { gap: 0.5rem; }
+@media (max-height: 600px) {
+  .wl--tiles .wl-header__round, .wl--tiles .wl-drill__title { display: none; }
+  .wl--tiles .wl-hint:not(:has(.wl-hint__text)) { height: 0; }
+  .wl--tiles .wl-main { padding-block: 0.5rem; }
 }
 
-.wl-listen__count { margin: 0; font-size: 1.25rem; color: var(--ds-text-low); }
+.wl-item.wl-listen { gap: 0.65rem; }
+.wl-listen__player {
+  display: grid;
+  gap: 0.65rem;
+  box-sizing: border-box;
+  width: min(100%, 34rem);
+  padding: clamp(0.75rem, 2cqi, 1.25rem);
+  border: 1px solid var(--ds-border);
+  border-radius: 14px;
+  background: var(--ds-surface);
+}
+.wl-listen__status {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.3rem 0.75rem;
+  font-size: 0.95rem;
+  color: var(--ds-text-mid);
+  &[data-unavailable='true'] > :first-child { color: var(--ds-warning); }
+}
+.wl-listen__player > .wl-prompt { height: clamp(4.25rem, 16vh, 8rem); }
+.wl-listen__note { margin: 0; color: var(--ds-text-mid); text-align: center; }
+.wl--listen .wl-hint:not(:has(.wl-hint__text)) { height: 0; }
+.wl-listen .wl-controls { gap: 0.5rem; }
+.wl-listen .ds-touch[data-density='compact'] { min-height: 44px; }
+
 
 .wl-offer__title, .wl-menu__title, .wl-words__title { margin: 0; font-size: 2rem; text-align: center; color: var(--ds-text-high); }
 
+.wl-item.wl-menu {
+  width: min(100%, 48rem);
+  align-items: stretch;
+  gap: 1rem;
+}
+.wl--menu .wl-header {
+  grid-template-columns: 1fr;
+  .wl-header__exit { justify-self: start; min-height: 44px; min-width: 0; padding: 0.35rem 0.75rem; font-size: 1rem; }
+  .wl-trail, .wl-header__right, .wl-header__round, .wl-header__time { display: none; }
+}
+.wl--menu .wl-hint:not(:has(.wl-hint__text)) { height: 0; }
+.wl--menu .wl-main--handoff { justify-content: flex-start; padding-block-start: 1rem; }
+.wl-menu__heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; }
+.wl-menu .wl-menu__title { text-align: start; font-size: clamp(1.5rem, 4cqi, 2rem); }
 .wl-menu__grid {
-  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1rem; width: min(1000px, 100%);
-  .ds-touch { width: 100%; min-height: 88px; font-size: 1.5rem; }
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.5rem;
+  align-items: start;
+  .ds-touch { width: 100%; background: var(--ds-surface); }
 }
-.wl-menu__grid--two { grid-template-columns: repeat(2, minmax(0, 1fr)); width: min(700px, 100%); }
-// A variant not open yet (Write Without help before any word is ready): the button, dimmed, and why.
-.wl-menu__locked { display: grid; gap: 0.5rem; justify-items: center; }
-.wl-menu__note { margin: 0; font-size: 1.125rem; text-align: center; color: var(--ds-text-low); }
+.wl-menu__grid--two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.wl-menu__utilities, .wl-menu__footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding-block-start: 0.75rem;
+  border-block-start: 1px solid var(--ds-border);
+}
+.wl-menu__footer { justify-content: flex-end; }
+.wl-menu__locked { display: grid; gap: 0.4rem; align-content: start; }
+.wl-menu__note, .wl-menu__status { margin: 0; font-size: 1rem; color: var(--ds-text-mid); }
+.wl-menu__status--error { color: var(--ds-warning); }
+.wl-menu .ds-touch[aria-disabled="true"], .wl-words .ds-touch[aria-disabled="true"] {
+  color: var(--ds-text-mid);
+  cursor: progress;
+}
+.wl-menu .ds-touch[data-density='compact'] {
+  min-height: 44px;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 
-.wl-words { justify-content: flex-start; gap: 1rem; }
-.wl-words__grid {
-  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.75rem; align-content: start;
-  width: min(1100px, 100%); flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 0.25rem;
+.wl--menu:has(.wl-words) {
+  height: 100%;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  .wl-main { min-height: 0; }
 }
+.wl-item.wl-words {
+  align-items: stretch;
+  justify-content: flex-start;
+  flex: 1 1 auto;
+  min-height: 0;
+  gap: 0.75rem;
+  width: min(100%, 60rem);
+}
+.wl-words__heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  .wl-words__title { text-align: start; font-size: clamp(1.35rem, 4cqi, 2rem); }
+}
+.wl-words .ds-touch[data-density='compact'] { min-height: 44px; }
+.wl-words .wl-words__launch {
+  background: color-mix(in srgb, var(--ds-accent) 15%, var(--ds-surface));
+  color: var(--ds-text-high);
+}
+.wl-words__grid {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: max-content; gap: 0.5rem; align-content: start;
+  box-sizing: border-box; width: 100%; min-height: 0; list-style: none; margin: 0; padding: 0.35rem;
+  overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable;
+  &:focus-visible { outline: var(--ds-focus-width) solid var(--ds-accent); }
+  > li { min-width: 0; }
+  > li > button { width: 100%; min-height: 100%; min-width: 0; }
+}
+.wl-words__actions {
+  width: min(100%, 20rem); display: grid; grid-template-columns: minmax(0, 1fr) max-content;
+  align-items: start; gap: 0.5rem;
+}
+.wl-words__actions > p { align-self: center; min-width: 0; }
+.wl-words__selection, .wl-words__keys { margin: 0; color: var(--ds-text-mid); }
+.wl-words__touch-help { display: none; }
+@media (hover: none) and (pointer: coarse) {
+  .wl-words__keyboard-help { display: none; }
+  .wl-words__touch-help { display: inline; }
+}
+.wl-words__keys { font-size: 0.85rem; }
+.wl-words__state { display: grid; justify-items: start; gap: 0.75rem; }
 .wl-words__word {
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.25rem;
   min-height: 88px; padding: 0.5rem; border-radius: 14px; border: 2px solid var(--ds-border); background: var(--ds-surface);
-  &.is-selected { outline: 4px solid var(--ds-accent); outline-offset: 2px; }
-  &.is-cursor { border-color: var(--ds-accent); }
+  text-align: center; overflow-wrap: anywhere;
+  &.is-cursor:focus-visible { border-color: var(--ds-text-mid); }
+  &.is-selected {
+    border-color: var(--ds-accent);
+    background: color-mix(in srgb, var(--ds-accent) 15%, var(--ds-surface));
+    &::after {
+      content: '';
+      position: absolute;
+      inset-block-start: 0.5rem;
+      inset-inline-end: 0.6rem;
+      width: 0.4rem;
+      height: 0.7rem;
+      border: solid var(--ds-accent);
+      border-width: 0 2px 2px 0;
+      transform: rotate(45deg);
+    }
+  }
   .ds-touch__label { display: flex; flex-direction: column; align-items: center; gap: 0.25rem; }
 }
+.wl-words__grid.wl-words__grid--browse {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  .wl-words__word {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    min-height: 0;
+    padding: 0.6rem 0.75rem;
+    text-align: start;
+  }
+  .wl-words__chips { justify-content: flex-end; gap: 0.25rem; }
+}
+.wl-words__word > .wl-words__label { display: grid; min-width: 0; gap: 0.1rem; }
+.wl-words__label > .wl-words__term { line-height: 1.2; }
 .wl-words__term { font-size: 1.75rem; color: var(--ds-text-high); }
 .wl-words__gloss { font-size: 1.125rem; color: var(--ds-text-mid); }
 .wl-words__chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.375rem; }
@@ -450,10 +800,14 @@
 
 // ── Weekly dictation (spec 2026-11-06; UX audit placements + run shape) ──
 // Start card: the drill sits beside Start; a ready/fix line sits above them.
-.wl-start__action { display: flex; gap: 0.75rem; flex-wrap: wrap; }
-.wl-start__dictation { margin: 0; font-size: 1.25rem; font-weight: 700; color: var(--ds-success); }
+.wl-start__action { display: flex; gap: 0.45rem; flex-wrap: wrap; }
+.wl-start .wl-assessment > .ds-touch--primary {
+  background: color-mix(in srgb, var(--ds-accent) 15%, var(--ds-surface));
+  color: var(--ds-text-high);
+}
+.wl-start__dictation { margin: 0; font-size: 1rem; color: var(--ds-text-mid); }
 // Day-done card: the drill is the big button above Done; "ready" is a line.
-.wl-summary__dictation { margin: 0; font-size: 1.25rem; font-weight: 700; color: var(--ds-success); }
+.wl-summary__dictation { margin: 0; font-size: 1rem; color: var(--ds-text-mid); }
 // Header: one dot per word of the week in place of the round steps.
 .wl-trail--dictation { display: flex; gap: 0.5rem; align-items: center; list-style: none; margin: 0; padding: 0; }
 .wl-dictation-dot {
@@ -463,7 +817,185 @@
 }
 .wl-verdict--dictation { font-size: 1.5rem; font-weight: 700; text-align: center; }
 // The ending.
-.wl-dictation-ready { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1rem; text-align: center; }
-.wl-dictation-ready__title { margin: 0; font-size: 2.75rem; font-weight: 800; color: var(--ds-success); }
-.wl-dictation-ready__line { margin: 0; font-size: 1.25rem; color: var(--ds-text-mid); }
-.wl-dictation-ready__ids { margin: 0; font-size: 1rem; color: var(--ds-text-low); }
+.wl--dictation-end .wl-header .ds-touch {
+  min-height: 44px; min-width: 0; padding: 0.35rem 0.75rem; font-size: 1rem;
+}
+.wl--dictation-end .wl-trail, .wl--dictation-end .wl-header__round { display: none; }
+.wl--dictation-end .wl-hint:not(:has(.wl-hint__text)) { height: 0; }
+.wl-dictation-ready__card {
+  box-sizing: border-box;
+  width: min(100%, 33rem);
+  display: grid;
+  gap: 0.75rem;
+  padding: clamp(0.85rem, 3cqi, 1.5rem);
+  background: var(--ds-surface);
+  border: 1px solid var(--ds-border);
+  border-radius: 14px;
+}
+.wl-dictation-ready__title {
+  margin: 0;
+  font-size: clamp(1.45rem, 5cqi, 2rem);
+  font-weight: 750;
+  &[data-ready='true'] { color: var(--ds-success); }
+}
+.wl-dictation-ready__line { margin: 0; font-size: 1rem; color: var(--ds-text-mid); }
+.wl-dictation-ready__waiting {
+  padding-block-start: 0.65rem;
+  border-block-start: 1px solid var(--ds-border);
+  color: var(--ds-text-mid);
+  p, ul { margin: 0; }
+  ul { padding-inline-start: 1.25rem; margin-block-start: 0.25rem; }
+}
+.wl-dictation-ready__actions { display: grid; justify-items: start; gap: 0.5rem; }
+.wl-dictation-ready__actions .ds-touch[data-density='compact'] { min-height: 44px; }
+
+
+
+@container (max-width: 44rem) {
+  .wl-main { padding: 0.75rem 1rem 1rem; }
+  .wl-header { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); padding-inline: 1rem; }
+  .wl-header__exit { grid-column: 1; grid-row: 1; justify-self: start; }
+  .wl-header__right { grid-column: 2; grid-row: 1; }
+  .wl-header > .wl-trail, .wl-header__round { grid-column: 1 / -1; }
+  .wl-header__round { font-size: 1rem; }
+  .wl-drill__dots { display: none; }
+  .wl-drill__header { flex-wrap: wrap; gap: 0.35rem 0.75rem; }
+  .wl-header__piles { font-size: 1rem; white-space: normal; }
+  .wl-hint { height: auto; min-height: 1.75rem; padding-inline: 1rem; }
+  .wl-hint__text { white-space: normal; }
+  .wl-item.wl-start { grid-template-columns: auto minmax(0, 1fr); justify-items: start; gap: 0.75rem; }
+  .wl-start__copy { display: contents; }
+  .wl-start__copy > :not(.wl-start__header) { grid-column: 1 / -1; }
+  .wl-start__poster { width: clamp(3rem, 12cqi, 5rem); }
+  .wl-start__poster--placeholder { font-size: 1.6rem; }
+  .wl-start__course { font-size: clamp(1.35rem, 6cqi, 2rem); }
+  .wl-prompt { height: clamp(8rem, 30cqi, 13.75rem); }
+  .wl-menu__grid, .wl-words__grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .wl-typed--keypad .wl-keypad { padding: 0.3rem; }
+  .wl-typed--keypad .wl-keypad__row { gap: 0.18rem; }
+  .wl-keypad__row > .ds-touch { flex: 1 1 0; min-width: 0; width: auto; padding-inline: 0.1rem; }
+  .wl-typed .wl-typed__answer-row { flex-wrap: nowrap; gap: 0.4rem; }
+  .wl-typed .wl-typed__field { flex: 1 1 auto; min-width: 0; width: 0; }
+  .wl-typed--keypad .ds-touch__key { display: none; }
+  .wl-keypad__close { right: 0; }
+}
+
+@media (max-height: 600px) {
+  .wl-say { gap: 0.65rem; }
+  .wl-say > .wl-prompt { height: clamp(4rem, 20vh, 7rem); }
+  .wl-say .lang-voice { height: 3rem; min-height: 0; }
+}
+
+@container (max-width: 30rem) {
+  .wl-item.wl-menu, .wl-item.wl-words { gap: 0.65rem; }
+  .wl-choice:has(.wl-result) .wl-choices .ds-touch { height: 44px; }
+  .wl-item:has(.wl-result) .ds-touch__key { display: none; }
+  .wl-words .ds-touch__key, .wl-offer .ds-touch__key, .wl-look .ds-touch__key { display: none; }
+  .wl-words__grid.wl-words__grid--browse { grid-template-columns: minmax(0, 1fr); }
+  .wl-words__grid--browse .wl-chip { white-space: nowrap; font-size: 0.85rem; padding-inline: 0.4rem; }
+  .wl-words__grid--browse .wl-chip__star { width: 0.65em; height: 0.65em; }
+  .wl-words__word .wl-words__term { font-size: 1.35rem; }
+  .wl-words__word .wl-words__gloss { font-size: 1rem; }
+  .wl--menu .wl-main--handoff { padding-block-start: 0.65rem; }
+  .wl-menu__utilities { padding-block-start: 0.5rem; }
+  .wl-menu__locked { display: contents; }
+  .wl-menu__locked .wl-menu__note { grid-column: 1 / -1; }
+
+  .wl--drill .wl-header__exit {
+    min-height: 44px; min-width: 0; padding: 0.35rem 0.75rem; font-size: 1rem;
+  }
+  .wl--drill .wl-header__round, .wl--drill .wl-trail { display: none; }
+  .wl--drill .wl-hint:not(:has(.wl-hint__text)) { height: 0; }
+  .wl-say { gap: 0.65rem; }
+  .wl-say > .wl-prompt:not(:has(.has-picture)) { height: clamp(3.5rem, 22cqi, 7rem); }
+  .wl-say .lang-voice { height: 3rem; min-height: 0; }
+  .wl-say .wl-controls { gap: 0.5rem; }
+  .wl-say .ds-touch { min-width: 0; min-height: 44px; padding: 0.45rem 0.65rem; font-size: 1rem; gap: 0.3rem; }
+  .wl-say .ds-touch--primary { min-width: 6rem; }
+  .wl-say .ds-touch__key, .wl-menu .ds-touch__key { display: none; }
+
+  .wl-choices { grid-template-columns: minmax(0, 1fr); gap: 0.5rem; }
+  .wl-match__board { gap: 0.5rem; }
+  .wl-match .ds-touch__key, .wl-tiles .ds-touch__key, .wl--listen .ds-touch__key, .wl-flashcard .ds-touch__key { display: none; }
+  .wl--listen .wl-header__round { display: none; }
+  .wl--listen .wl-header .ds-touch {
+    min-height: 44px; min-width: 0; padding: 0.35rem 0.75rem; font-size: 1rem;
+  }
+  .wl-item.wl-tiles { gap: 0.45rem; }
+  .wl--match .wl-hint:not(:has(.wl-hint__text)) { height: 0; }
+  .wl--match .wl-header__exit { min-height: 44px; min-width: 0; padding: 0.35rem 0.75rem; font-size: 1rem; }
+  .wl--match .wl-header__round { display: none; }
+  .wl-match__column .ds-touch--choice { height: 44px; min-height: 44px; }
+  .wl-dayresult .ds-touch__key, .wl-dictation-ready .ds-touch__key, .wl-start .ds-touch__key, .wl-open-state .ds-touch__key { display: none; }
+  .wl-item.wl-start { row-gap: 0.5rem; }
+  .wl-start__progress { padding-block-start: 0.45rem; }
+  .wl-start .wl-assessment { padding: 0.65rem; gap: 0.5rem; }
+  .wl-start .wl-assessment__details { flex-basis: 9rem; gap: 0.2rem; }
+  .wl-start .wl-assessment h2 { font-size: 1rem; }
+  .wl-start .wl-assessment p { font-size: 0.9rem; }
+  .wl-start .wl-assessment > .ds-touch[data-density='compact'] { padding-inline: 0.55rem; }
+  .wl-start:has(.wl-assessment) .wl-start__action { gap: 0.3rem; }
+  .wl-start:has(.wl-assessment) .wl-start__action .ds-touch[data-density='compact'] {
+    padding-inline: 0.45rem;
+    font-size: 0.85rem;
+  }
+  .wl-dayresult__block { gap: 0.5rem; }
+  .wl-dayresult__head { gap: 0.25rem 0.5rem; }
+  .wl-dayresult__extras { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.35rem; }
+  .wl-dayresult__extras .ds-touch { min-width: 0; padding-inline: 0.35rem; }
+}
+
+
+@media (pointer: coarse) and (hover: none) {
+  .wl .ds-touch__key { display: none; }
+}
+
+// Keep the answer instruction near a text or audio cue without shrinking artwork.
+.wl-typed:not(.wl-typed--keypad) > .wl-prompt:not(:has(.has-picture)) {
+  height: clamp(8rem, 16cqi, 10rem);
+}
+.wl-typed:not(.wl-typed--keypad):has(.wl-result) > .wl-prompt:not(:has(.has-picture)) { height: clamp(3.5rem, 13vh, 6rem); }
+
+@media (max-height: 600px) {
+  .wl--drill[data-response-failure='true'] {
+    .wl-main { padding-block: 0.35rem; }
+    .wl-drill__title, .wl-drill__steps { font-size: 1rem; }
+    .wl-typed:not(.wl-typed--keypad) > .wl-prompt:not(:has(.has-picture)) { height: 4rem; }
+    .wl-typed__field { min-height: 44px; padding-block: 0.25rem; font-size: 1.65rem; }
+    .wl-controls:empty { display: none; }
+  }
+}
+
+@container (max-width: 25rem) {
+  .wl-start:has(.wl-assessment) .wl-start__action {
+    display: grid;
+    grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+    width: 100%;
+  }
+  .wl-start:has(.wl-assessment) .wl-start__action .ds-touch {
+    justify-self: start;
+    white-space: normal;
+  }
+}
+
+@media (max-height: 600px) {
+  .wl-typed:not(.wl-typed--keypad) > .wl-prompt:not(:has(.has-picture)) { height: clamp(3.5rem, 13vh, 6rem); }
+}
+.wl-review-return {
+  display: grid; justify-items: start; gap: 0.65rem;
+  width: min(100%, 34rem); margin: auto; padding: 0.5rem;
+  box-sizing: border-box; min-width: 0;
+  h2 { margin: 0; font-size: clamp(1.25rem, 4cqi, 1.85rem); }
+  h2:focus-visible { outline: var(--ds-focus-width) solid var(--ds-accent); outline-offset: 2px; }
+  > .ds-touch { min-height: 44px; }
+}
+
+@media (max-height: 600px) {
+  .wl[data-response-failure='true']:has(.wl-choice) {
+    .wl-header .ds-touch { min-height: 44px; min-width: 0; padding: 0.35rem 0.75rem; font-size: 1rem; }
+    .wl-header__round { display: none; }
+    .wl-choice > .wl-prompt { height: clamp(3.5rem, 12vh, 5rem); }
+    .wl-choices { gap: 0.45rem; }
+    .wl-choices .ds-touch--choice { height: 44px; min-height: 44px; font-size: clamp(1rem, 4cqi, 1.5rem); }
+  }
+}

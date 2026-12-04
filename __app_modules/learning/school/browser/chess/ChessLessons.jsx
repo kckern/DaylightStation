@@ -1,3 +1,4 @@
+import { SchoolActivityFrame } from '../portal/SchoolActivityFrame.jsx';
 import { SchoolButton } from '../portal/SchoolButton.jsx';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { describeGame, createGame, legalDestinations, playMove } from "../../../../../__capabilities/gaming/portable/rulesets/chess/index.mjs";
@@ -17,6 +18,15 @@ import "./ChessLessons.scss";
 
 const OPPONENT_DELAY_MS = 600;
 
+function unitAvailability(lessons) {
+  const outlines = lessons.filter(lesson => lessonStatus(lesson) === 'outline').length;
+  const written = lessons.length - outlines;
+  const counts = [];
+  if (written > 0) counts.push(`${written} written`);
+  if (outlines > 0) counts.push(`${outlines} ${outlines === 1 ? 'outline' : 'outlines'}`);
+  return counts.join(' · ');
+}
+
 function UnitList({ onOpen }) {
   const progress = curriculumProgress();
   return (
@@ -33,12 +43,12 @@ function UnitList({ onOpen }) {
       <ol className="chess-lessons__unit-grid">
         {CHESS_UNITS.map((unit, index) => (
           <li key={unit.id}>
-            <SchoolButton variant="plain" type="button" className="chess-lessons__unit" onClick={() => onOpen(unit.id)}>
+            <SchoolButton variant="secondary" type="button" className="chess-lessons__unit" onClick={() => onOpen(unit.id)}>
               {/* The units are a sequence — each one assumes the one before it. */}
               <span className="chess-lessons__unit-index">{String(index + 1).padStart(2, '0')}</span>
               <span className="chess-lessons__unit-title">{unit.title}</span>
               <span className="chess-lessons__unit-summary">{unit.summary}</span>
-              <span className="chess-lessons__unit-count">{unit.lessons.length} lessons</span>
+              <span className="chess-lessons__unit-count">{unitAvailability(unit.lessons)}</span>
             </SchoolButton>
           </li>
         ))}
@@ -50,15 +60,15 @@ function UnitList({ onOpen }) {
 function LessonList({ unit, onOpen, onBack }) {
   return (
     <div className="chess-lessons__lessons">
-      <SchoolButton variant="plain" type="button" className="chess-lessons__back" onClick={onBack}>← All units</SchoolButton>
+      <SchoolButton variant="plain" density="compact" type="button" className="chess-lessons__back" onClick={onBack}>← All units</SchoolButton>
       <h1 className="chess-lessons__title">{unit.title}</h1>
       <p className="chess-lessons__blurb">{unit.summary}</p>
       <ul className="chess-lessons__lesson-list">
         {unit.lessons.map((lesson) => (
           <li key={lesson.id}>
-            <SchoolButton variant="plain" type="button" className="chess-lessons__lesson" onClick={() => onOpen(lesson.id)}>
-              <span className={`chess-lessons__kind chess-lessons__kind--${lesson.kind}`}>
-                {LESSON_KINDS[lesson.kind]?.label ?? lesson.kind}
+            <SchoolButton variant="secondary" type="button" className="chess-lessons__lesson" onClick={() => onOpen(lesson.id)}>
+              <span className="chess-lessons__kind">
+                {lessonStatus(lesson) === 'outline' ? 'Explore board' : (LESSON_KINDS[lesson.kind]?.label ?? lesson.kind)}
               </span>
               <span className="chess-lessons__lesson-title">{lesson.title}</span>
               <span className="chess-lessons__lesson-summary">{lesson.summary}</span>
@@ -121,36 +131,39 @@ function LessonBoard({ lesson, onBack }) {
   return (
     <div className="chess-lessons__lesson-view">
       <div className="chess-lessons__lesson-head">
-        <SchoolButton variant="plain" type="button" className="chess-lessons__back" onClick={onBack}>← {lesson.unitTitle}</SchoolButton>
+        <SchoolButton variant="plain" density="compact" type="button" className="chess-lessons__back" onClick={onBack}>← {lesson.unitTitle}</SchoolButton>
         <h1 className="chess-lessons__title">{lesson.title}</h1>
         <p className="chess-lessons__blurb">{lesson.summary}</p>
         {lessonStatus(lesson) === 'outline' && (
           <p className="chess-lessons__outline-note">
-            The teaching for this lesson is not written yet. The board below is live —
-            move both sides and explore the position.
+            This lesson is an outline. {isPlay ? 'Play the position against the computer.' : 'Move both sides to explore the position.'}
           </p>
         )}
+      </div>
+      <div className="chess-lessons__board-slot">
+        <ChessBoard
+          fen={game.fen}
+          status={status}
+          selected={selected}
+          destinations={destinations}
+          onSelect={onSelect}
+          className="chess-lessons__board"
+        />
+      </div>
+      <div className="chess-lessons__board-details">
         <p className="chess-lessons__outcome" role="status">{outcome}</p>
         <dl className="chess-lessons__facts">
           <div><dt>Selected</dt><dd>{selected ?? '—'}</dd></div>
           <div><dt>Moves played</dt><dd>{game.moves.length}</dd></div>
         </dl>
-        <SchoolButton variant="plain"
+        <SchoolButton variant="secondary"
+          density="compact"
           type="button"
-          className="chess-lessons__reset"
           onClick={() => { setGame(createGame({ fen: lesson.fen })); setSelected(null); }}
         >
           Start over
         </SchoolButton>
       </div>
-      <ChessBoard
-        fen={game.fen}
-        status={status}
-        selected={selected}
-        destinations={destinations}
-        onSelect={onSelect}
-        className="chess-lessons__board"
-      />
     </div>
   );
 }
@@ -163,12 +176,14 @@ export default function ChessLessons() {
   const lesson = lessonId ? findLesson(lessonId) : null;
 
   return (
-    <div className="chess-lessons">
-      {lesson
-        ? <LessonBoard lesson={lesson} onBack={() => setLessonId(null)} />
-        : unit
-          ? <LessonList unit={unit} onOpen={setLessonId} onBack={() => setUnitId(null)} />
-          : <UnitList onOpen={setUnitId} />}
-    </div>
+    <SchoolActivityFrame className="chess-lessons-workspace">
+      <div className="chess-lessons">
+        {lesson
+          ? <LessonBoard lesson={lesson} onBack={() => setLessonId(null)} />
+          : unit
+            ? <LessonList unit={unit} onOpen={setLessonId} onBack={() => setUnitId(null)} />
+            : <UnitList onOpen={setUnitId} />}
+      </div>
+    </SchoolActivityFrame>
   );
 }

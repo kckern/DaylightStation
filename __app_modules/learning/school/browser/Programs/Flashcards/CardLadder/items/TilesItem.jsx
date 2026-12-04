@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import { TouchButton } from "../../../../../../../../frontend/src/lib/ui/index.js";
+import { useEffect, useId, useRef, useState } from 'react';
+import { SchoolButton } from "../../../../portal/SchoolButton.jsx";
 import { playClip } from "../cardLadderAudio.js";
 import { useCardLadderKeys } from "../useCardLadderKeys.js";
 import { cardLadderLog } from "../cardLadderLog.js";
@@ -20,7 +20,7 @@ import AnchorCue, { anchorCueAudio } from "./AnchorCue.jsx";
  * with the word, held like a third miss — never tap random tiles to get past
  * it (owner, 2026-11-03).
  */
-export default function TilesItem({ item, langs, resolveAssetUrl, onRespond, result = null, pending = false, onContinue, busy = false }) {
+export default function TilesItem({ item, langs, resolveAssetUrl, onRespond, result = null, pending = false, onContinue, busy = false, saveFailed = false }) {
   const tiles = item.tiles ?? [];
   const [answer, setAnswer] = useState([]); // indexes into `tiles` (syllables can repeat)
   const glossAudio = item.assets?.glossAudio ? resolveAssetUrl(item.assets.glossAudio) : null;
@@ -30,12 +30,13 @@ export default function TilesItem({ item, langs, resolveAssetUrl, onRespond, res
   // A retry starts from an empty row.
   useEffect(() => { if (result && result.correct === false && !pending) setAnswer([]); }, [result, pending]);
 
-  const locked = busy || pending;
+  const locked = busy || pending || saveFailed;
   // For showme.used `ms`: time since this item appeared.
   const shownAtRef = useRef(Date.now());
   useEffect(() => { shownAtRef.current = Date.now(); }, [item.id]);
   const add = (index) => { if (!locked && !answer.includes(index)) setAnswer((a) => [...a, index]); };
   const remove = (at) => { if (!locked) setAnswer((a) => a.filter((_, i) => i !== at)); };
+  const answerLabel = useId();
   const check = () => { if (!locked && answer.length) onRespond({ tiles: answer.map((i) => tiles[i]) }); };
   const dontKnow = () => {
     if (locked) return;
@@ -43,9 +44,9 @@ export default function TilesItem({ item, langs, resolveAssetUrl, onRespond, res
     onRespond({ tiles: [] });
   };
 
-  // Tab = hear the audio cue again (only when there is one).
+  // F2 = hear the audio cue again (only when there is one).
   const cueClip = anchorCueAudio(item, resolveAssetUrl);
-  const hearKeys = cueClip ? { tab: () => playClip(cueClip, 'gloss') } : {};
+  const hearKeys = cueClip ? { f2: () => playClip(cueClip, 'gloss') } : {};
   useCardLadderKeys(pending
     ? { ' ': onContinue, enter: onContinue, ...hearKeys }
     : {
@@ -58,40 +59,55 @@ export default function TilesItem({ item, langs, resolveAssetUrl, onRespond, res
 
   return (
     <section className="wl-item wl-tiles" aria-label="Spell it">
+      <h2 className="wl-instruction">Spell the word</h2>
       <div className="wl-prompt">
         <AnchorCue item={item} resolveAssetUrl={resolveAssetUrl} lang={langs.anchor} />
       </div>
-      <div className="wl-tiles__answer" role="group" aria-label="Your answer" lang={langs.target}>
-        {answer.map((index, at) => (
-          <TouchButton key={`${index}`} variant="choice" lang={langs.target} disabled={locked} onClick={() => remove(at)}>{tiles[index]}</TouchButton>
-        ))}
-      </div>
-      <div className="wl-tiles__pool" role="group" aria-label="Tiles">
-        {tiles.map((tile, i) => (
-          <TouchButton
-            key={`${tile}-${i}`}
-            variant="choice"
-            keyHint={String(i + 1)}
-            lang={langs.target}
-            className={answer.includes(i) ? 'is-used' : ''}
-            disabled={locked || answer.includes(i)}
-            onClick={() => add(i)}
-          >
-            {tile}
-          </TouchButton>
-        ))}
-      </div>
-      <div className="wl-controls">
-        {result && (
-          <p className="wl-verdict" role="status">
-            {result.correct ? 'Right!' : result.dontKnow ? '' : 'Not quite.'}
-            {!result.correct && result.answer && <>{result.dontKnow ? '' : ' '}It&apos;s <span lang={langs.target}>{result.answer}</span></>}
-          </p>
-        )}
-        {!pending && <TouchButton variant="secondary" keyHint="\\" disabled={busy} onClick={dontKnow}>Don&apos;t know</TouchButton>}
-        {!pending && <TouchButton variant="primary" keyHint="Enter" disabled={busy || !answer.length} onClick={check}>Check</TouchButton>}
-        {pending && <TouchButton variant="primary" keyHint="Space" onClick={onContinue}>Next</TouchButton>}
-      </div>
+      {result && (
+        <p className="wl-tiles__verdict" data-correct={result.correct} role="status">
+          {result.correct && 'Right!'}
+          {!result.correct && !result.answer && 'Not quite. Choose tiles and try again.'}
+          {!result.correct && result.answer && (pending
+            ? <><span>The word is</span> <strong lang={langs.target}>{result.answer}</strong></>
+            : <>Build <strong lang={langs.target}>{result.answer}</strong> with the tiles.</>)}
+        </p>
+      )}
+      {((!pending && !saveFailed) || answer.length > 0) && (
+        <div className="wl-tiles__response" role="group" aria-labelledby={answerLabel}>
+          <h3 id={answerLabel}>Your answer</h3>
+          <div className="wl-tiles__answer">
+            {answer.length === 0 && <span>Choose tiles below</span>}
+            {locked && answer.length > 0 && (
+              <span className="wl-tiles__kept" lang={langs.target}>{answer.map((index) => tiles[index]).join('')}</span>
+            )}
+            {!locked && answer.map((index, at) => (
+              <SchoolButton key={index} variant="secondary" density="compact"
+                aria-label={`Remove ${tiles[index]}`} onClick={() => remove(at)}>
+                <span lang={langs.target}>{tiles[index]}</span> <span aria-hidden="true">×</span>
+              </SchoolButton>
+            ))}
+          </div>
+        </div>
+      )}
+      {!pending && !saveFailed && (
+        <div className="wl-tiles__pool" role="group" aria-label="Tiles">
+          {tiles.map((tile, i) => (
+            <SchoolButton key={`${tile}-${i}`} variant="secondary" density="compact"
+              keyHint={String(i + 1)} lang={langs.target}
+              className={answer.includes(i) ? 'is-used' : ''}
+              disabled={locked || answer.includes(i)} onClick={() => add(i)}>
+              {tile}
+            </SchoolButton>
+          ))}
+        </div>
+      )}
+      {!pending && !saveFailed && (
+        <div className="wl-controls">
+          <SchoolButton variant="secondary" density="compact" keyHint={'\\'} disabled={busy} onClick={dontKnow}>Don&apos;t know</SchoolButton>
+          <SchoolButton className="wl-drill__forward" density="compact" keyHint="Enter" disabled={busy || !answer.length} onClick={check}>Check</SchoolButton>
+        </div>
+      )}
+      {pending && <SchoolButton className="wl-drill__forward" density="compact" keyHint="Space" onClick={onContinue}>Next</SchoolButton>}
     </section>
   );
 }

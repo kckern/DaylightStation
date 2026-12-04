@@ -73,9 +73,25 @@ describe('MatchItem', () => {
     }
     expect(onRespond).not.toHaveBeenCalled();
     expect(spy).toHaveBeenCalledWith(expect.objectContaining({ misses: 1, pairs: 4 }));
+    expect(within(right).getAllByRole('button').map((button) => button.querySelector('.wl-fit').textContent))
+      .toEqual(board.pairs.map((pair) => pair.right.text));
     fireEvent.click(screen.getByRole('button', { name: /next/i }));
     expect(onRespond).toHaveBeenCalledTimes(1);
     expect(onRespond).toHaveBeenCalledWith({ done: true });
+  });
+
+  it('keeps the word selected after a miss so the learner can try another meaning', () => {
+    render(<MatchItem item={matchItem} langs={langs} resolveAssetUrl={id} onRespond={vi.fn()} />);
+    const words = screen.getByRole('group', { name: 'Words' });
+    const meanings = screen.getByRole('group', { name: 'Meanings' });
+    const word = within(words).getByRole('button', { name: '가위' });
+    fireEvent.click(word);
+    fireEvent.click(within(meanings).getByRole('button', { name: 'Book' }));
+    expect(word).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('status')).toHaveTextContent('Try another meaning');
+    fireEvent.click(within(meanings).getByRole('button', { name: 'Scissors' }));
+    expect(word).toBeDisabled();
+    expect(screen.getByRole('status')).toHaveTextContent('Choose a word');
   });
 
   it('keyboard only: a digit picks a word, the next digit picks its meaning — a 4-pair board completes', () => {
@@ -84,11 +100,12 @@ describe('MatchItem', () => {
     const hints = (name) => within(screen.getByRole('group', { name })).getAllByRole('button')
       .map((b) => b.querySelector('.ds-touch__key')?.textContent);
     expect(hints('Words')).toEqual(['1', '2', '3', '4']);
-    expect(hints('Meanings')).toEqual(['1', '2', '3', '4']);
+    expect(hints('Meanings')).toEqual([undefined, undefined, undefined, undefined]);
     const meanings = rightColumn();
     board.pairs.forEach((pair, i) => {
       fireEvent.keyDown(window, { key: String(i + 1), code: `Digit${i + 1}` });
       expect(within(screen.getByRole('group', { name: 'Words' })).getAllByRole('button')[i]).toHaveAttribute('aria-pressed', 'true');
+      expect(hints('Meanings')[meanings.indexOf(pair.right.text)]).toBe(String(meanings.indexOf(pair.right.text) + 1));
       const row = meanings.indexOf(pair.right.text) + 1;
       fireEvent.keyDown(window, { key: String(row), code: `Digit${row}` });
     });
@@ -209,6 +226,18 @@ describe('MenuItem', () => {
     expect(screen.getByRole('button', { name: /done/i })).toBeInTheDocument();
   });
 
+  it.each([
+    ['My words', 'My words'],
+    ['Say', 'Say'],
+    ['Flashcards', 'Flashcards — which side first?'],
+  ])('focuses the %s setup and returns focus to its opener', (action, title) => {
+    render(<MenuItem {...menuProps(menuApi())} />);
+    fireEvent.click(screen.getByRole('button', { name: action }));
+    expect(screen.getByRole('heading', { name: title })).toHaveFocus();
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect(screen.getByRole('button', { name: action })).toHaveFocus();
+  });
+
   it('Match calls api.practice and hands the result on; logs practice.started', async () => {
     const api = menuApi();
     const props = menuProps(api);
@@ -280,6 +309,61 @@ describe('WordsItem', () => {
   });
 });
 
+describe('WordsItem collection states', () => {
+  it('distinguishes an empty picker from loading and hides the drill action', async () => {
+    const api = { words: vi.fn(async () => ({ ok: true, data: { words: [] } })) };
+    render(<WordsItem api={api} pick sittingId="s" userId="kid" deckId="d" langs={langs} onBack={vi.fn()} />);
+    expect(await screen.findByText('Meet some words before you start a drill.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Drill these/ })).toBeNull();
+  });
+
+  it('retries the word list after a read error', async () => {
+    const api = menuApi();
+    api.words.mockResolvedValueOnce({ ok: false, status: 503, data: null });
+    render(<WordsItem api={api} sittingId="s" userId="kid" deckId="d" langs={langs} onBack={vi.fn()} />);
+    const retry = await screen.findByRole('button', { name: 'Try again' });
+    retry.focus();
+    fireEvent.click(retry);
+    expect(retry).toHaveFocus();
+    expect(retry).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(retry);
+    expect(await screen.findByText('가위')).toBeInTheDocument();
+    expect(screen.getByRole('list', { name: 'Words in this deck' })).toHaveFocus();
+    expect(api.words).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the word selection and launch focus during an attempted drill', async () => {
+    const onDrill = vi.fn();
+    const props = { api: menuApi(), pick: true, sittingId: 's', userId: 'kid', deckId: 'd', langs, onBack: vi.fn(), onDrill };
+    const { rerender } = render(<WordsItem {...props} />);
+    const word = await screen.findByRole('button', { name: /가위/ });
+    fireEvent.click(word);
+    const launch = screen.getByRole('button', { name: 'Drill these' });
+    launch.focus();
+    fireEvent.click(launch);
+    rerender(<WordsItem {...props} busy />);
+    expect(launch).toHaveFocus();
+    expect(launch).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(launch);
+    fireEvent.click(word);
+    expect(onDrill).toHaveBeenCalledTimes(1);
+    expect(word).toHaveAttribute('aria-pressed', 'true');
+    rerender(<WordsItem {...props} launchNotice="Couldn’t start the drill." />);
+    expect(launch).toHaveFocus();
+    expect(launch).not.toHaveAttribute('aria-disabled');
+    expect(screen.getByRole('alert')).toHaveTextContent('1 kept.');
+  });
+
+  it('announces the selection before drilling only the chosen words', async () => {
+    const onDrill = vi.fn();
+    render(<WordsItem api={menuApi()} pick sittingId="s" userId="kid" deckId="d" langs={langs} onBack={vi.fn()} onDrill={onDrill} />);
+    fireEvent.click(await screen.findByRole('button', { name: /가위/ }));
+    expect(screen.getByRole('status')).toHaveTextContent('1 word selected');
+    fireEvent.click(screen.getByRole('button', { name: /Drill these/ }));
+    expect(onDrill).toHaveBeenCalledWith(['gawi']);
+  });
+});
+
 describe('WordsItem sign-off labels (ruling 2026-09-23)', () => {
   it('a mastered word reads Recognised until the typed sign-off, then Mastered', async () => {
     const api = {
@@ -297,6 +381,8 @@ describe('WordsItem sign-off labels (ruling 2026-09-23)', () => {
     expect(screen.getByText('책').closest('li, tr, div').textContent).toMatch(/Recognised/);
     expect(screen.getByText('물').closest('li, tr, div').textContent).toMatch(/Mastered/);
     expect(screen.getAllByText(/Mastered/)).toHaveLength(1);
+    expect(screen.queryByRole('img', { name: 'stage 2' })).toBeNull();
+    expect(screen.getByRole('img', { name: 'stage 3' })).toBeInTheDocument();
   });
 });
 
@@ -313,13 +399,31 @@ describe('WordsItem failure', () => {
 });
 
 describe('MenuItem failure', () => {
+  it('keeps the chosen practice action focused until it can be retried', async () => {
+    const api = menuApi();
+    let resolve;
+    api.practice.mockReturnValueOnce(new Promise((done) => { resolve = done; }));
+    render(<MenuItem {...menuProps(api)} />);
+    const match = screen.getByRole('button', { name: /^match/i });
+    match.focus();
+    fireEvent.click(match);
+    expect(match).toHaveAttribute('aria-disabled', 'true');
+    expect(match).toHaveFocus();
+    fireEvent.click(match);
+    expect(api.practice).toHaveBeenCalledTimes(1);
+    resolve({ ok: false, status: 503 });
+    expect(await screen.findByRole('alert')).toHaveTextContent('Choose Match to try again.');
+    expect(match).not.toHaveAttribute('aria-disabled');
+    expect(match).toHaveFocus();
+  });
+
   it("a failed start (network / non-404) says Couldn't start on the menu", async () => {
     const api = menuApi();
     api.practice.mockResolvedValue({ ok: false, status: 0, data: null });
     const props = menuProps(api);
     render(<MenuItem {...props} />);
     fireEvent.click(screen.getByRole('button', { name: /match/i }));
-    expect(await screen.findByText(/Couldn.t start — try again/)).toBeInTheDocument();
+    expect(await screen.findByText(/Couldn.t start practice. Choose Match to try again./)).toBeInTheDocument();
     expect(props.onPractice).toHaveBeenCalled();
   });
 });
@@ -354,7 +458,7 @@ describe('DrillItem', () => {
     rerender(<DrillItem item={dictation} langs={langs} resolveAssetUrl={id} onRespond={vi.fn()} result={{ correct: false, answer: '가위' }} />);
     expect(screen.getByRole('status')).toHaveTextContent("It's 가위 — type it");
     expect(screen.getByLabelText('Your answer')).not.toBeDisabled();
-    expect(screen.getByRole('button', { name: /enter/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Check$/ })).toBeInTheDocument();
   });
 
   it('a held dictation result (third miss, step advanced) shows the result panel and Next, not a retry', () => {
@@ -404,6 +508,14 @@ describe('DrillItem', () => {
 });
 
 describe('ListenItem', () => {
+  it('reports blocked playback and offers replay', async () => {
+    startClip.mockReturnValueOnce({ done: Promise.resolve('blocked'), stop: audio.stop });
+    render(<ListenItem item={{ id: 'listen', words: [{ wordId: 'gawi', term: '가위', audio: 'a1' }] }}
+      langs={langs} resolveAssetUrl={id} onRespond={vi.fn()} />);
+    expect(await screen.findByText(/Audio didn’t play/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Try audio again' })).toBeEnabled();
+  });
+
   it('A does not restart a run that is still playing; Next stops the clip', () => {
     startClip.mockClear(); audio.stop.mockClear();
     const onRespond = vi.fn();
@@ -416,6 +528,23 @@ describe('ListenItem', () => {
     expect(onRespond).toHaveBeenCalledWith({ done: true });
   });
 
+  it('stops playback without advancing, then plays the sequence again from the first word', () => {
+    startClip.mockClear();
+    audio.stop.mockClear();
+    const onRespond = vi.fn();
+    render(<ListenItem item={{ id: 'listen', words: [
+      { wordId: 'gawi', term: '가위', audio: 'a1' },
+      { wordId: 'book', term: '책', audio: 'a2' },
+    ] }} langs={langs} resolveAssetUrl={id} onRespond={onRespond} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Stop audio' }));
+    expect(audio.stop).toHaveBeenCalled();
+    expect(screen.getByRole('status')).toHaveTextContent('Stopped');
+    expect(onRespond).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Play again' }));
+    expect(startClip).toHaveBeenCalledTimes(2);
+    expect(startClip.mock.calls[1][0]).toBe('a1');
+  });
+
   it('unmounting stops the clip', () => {
     audio.stop.mockClear();
     const { unmount } = render(<ListenItem item={{ id: 'p1:8', type: 'listen', source: 'practice', words: [{ wordId: 'gawi', term: '가위', audio: 'a1' }] }} langs={langs} resolveAssetUrl={id} onRespond={vi.fn()} />);
@@ -423,11 +552,11 @@ describe('ListenItem', () => {
     expect(audio.stop).toHaveBeenCalled();
   });
 
-  it('shows the words and Next sends {done:true}', async () => {
+  it('shows the words and Continue sends {done:true}', async () => {
     const onRespond = vi.fn();
     render(<ListenItem item={{ id: 'p1:0', type: 'listen', source: 'practice', words: [{ wordId: 'gawi', term: '가위', audio: 'a1' }] }} langs={langs} resolveAssetUrl={id} onRespond={onRespond} />);
     expect(screen.getByText('가위')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /next/i }));
+    fireEvent.click(screen.getByRole('button', { name: /continue/i }));
     expect(onRespond).toHaveBeenCalledWith({ done: true });
   });
 });
@@ -460,7 +589,6 @@ describe('SummaryItem', () => {
     const onRespond = vi.fn();
     const onExit = vi.fn();
     const r = render(<SummaryItem item={{ id: 'summary', type: 'summary', quizzed: 3 }} onRespond={onRespond} onExit={onExit} />);
-    act(() => { fireEvent.keyDown(window, { key: ' ' }); }); // settle the cheer into the result card
     fireEvent.click(screen.getByRole('button', { name: /practise more/i }));
     expect(onRespond).toHaveBeenCalledWith({ done: true });
     r.unmount();
@@ -497,7 +625,6 @@ describe('Learn more words (ruling 2026-09-23: never block extra learning)', () 
     const onLearnMore = vi.fn();
     const onExit = vi.fn();
     render(<SummaryItem item={{ id: 'summary', type: 'summary', quizzed: 3, learnMore: 2 }} onRespond={vi.fn()} onLearnMore={onLearnMore} onExit={onExit} />);
-    act(() => { fireEvent.keyDown(window, { key: ' ' }); }); // settle into the result card
     expect(screen.getByRole('button', { name: /learn more words/i }).querySelector('.ds-touch__key')).toHaveTextContent('2');
     fireEvent.keyDown(window, { key: '2', code: 'Digit2' });
     expect(onLearnMore).toHaveBeenCalledTimes(1);

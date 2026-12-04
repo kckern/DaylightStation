@@ -7,6 +7,8 @@
  * --cl-* names stay as the file's vocabulary, now pointing at the Portal roles.
  */
 
+.chess-lessons-workspace { container: chess-workspace / inline-size; }
+
 .chess-lessons {
   --cl-paper: transparent;
   --cl-card: var(--school-surface);
@@ -15,7 +17,8 @@
   --cl-rule: var(--school-border);
   --cl-brass: var(--school-accent);
 
-  padding: 1.5rem clamp(1rem, 4vw, 3rem) 3rem;
+  width: min(100%, 72rem);
+  margin-inline: auto;
   background: var(--cl-paper);
   color: var(--cl-ink);
   font-family: 'Roboto Condensed', sans-serif;
@@ -49,7 +52,7 @@
 
 .chess-lessons__unit-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
   gap: 0.85rem;
   margin: 0;
   padding: 0;
@@ -58,7 +61,7 @@
 
 .chess-lessons__unit {
   display: grid;
-  grid-template-columns: auto 1fr;
+  grid-template-columns: auto minmax(0, 1fr);
   grid-template-areas:
     'index title'
     'index summary'
@@ -69,7 +72,7 @@
   text-align: start;
   background: var(--cl-card);
   border: 1px solid var(--cl-rule);
-  border-radius: 3px;
+  border-radius: var(--ds-control-compact-radius);
   color: inherit;
   font: inherit;
   cursor: pointer;
@@ -108,7 +111,7 @@
 .chess-lessons__back {
   display: inline-block;
   margin-block-end: 0.75rem;
-  padding: 0;
+  padding-inline: 0.25rem;
   border: 0;
   background: none;
   color: var(--cl-ink-soft);
@@ -130,7 +133,7 @@
 
 .chess-lessons__lesson {
   display: grid;
-  grid-template-columns: 4.5rem 1fr auto;
+  grid-template-columns: minmax(7rem, auto) minmax(0, 1fr) auto;
   grid-template-areas:
     'kind title flag'
     'kind summary flag';
@@ -141,7 +144,7 @@
   text-align: start;
   background: var(--cl-card);
   border: 1px solid var(--cl-rule);
-  border-radius: 3px;
+  border-radius: var(--ds-control-compact-radius);
   color: inherit;
   font: inherit;
   cursor: pointer;
@@ -152,20 +155,10 @@
 .chess-lessons__kind {
   grid-area: kind;
   justify-self: start;
-  padding: 0.15rem 0.5rem;
-  border-radius: 2px;
-  font-size: 0.7rem;
+  font-size: 0.85rem;
   font-weight: 700;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
-  color: var(--school-bg);
-  background: var(--cl-ink-soft);
+  color: var(--cl-ink);
 }
-
-// The Portal's lesson-kind palette: watch, practice, do.
-.chess-lessons__kind--demonstration { background: var(--kind-video); }
-.chess-lessons__kind--drill { background: var(--kind-deck); }
-.chess-lessons__kind--play { background: var(--kind-app); }
 
 .chess-lessons__lesson-title { grid-area: title; font-size: 1.05rem; font-weight: 700; }
 .chess-lessons__lesson-summary { grid-area: summary; font-size: 0.88rem; color: var(--cl-ink-soft); }
@@ -175,20 +168,24 @@
   font-size: 0.7rem;
   letter-spacing: 0.16em;
   text-transform: uppercase;
-  color: var(--ds-text-low);
+  color: var(--cl-ink-soft);
 }
 
 /* ---- one lesson --------------------------------------------------------- */
 
 .chess-lessons__lesson-view {
   display: grid;
-  grid-template-columns: minmax(16rem, 24rem) auto;
-  gap: clamp(1rem, 4vw, 3rem);
+  grid-template-columns: minmax(0, 34rem) minmax(14rem, 23rem);
+  grid-template-areas: 'heading heading' 'board details';
+  gap: 1rem clamp(1rem, 4cqi, 3rem);
   align-items: start;
 }
 
+.chess-lessons__lesson-head { grid-area: heading; }
+.chess-lessons__board-details { grid-area: details; }
+
 .chess-lessons__outline-note {
-  margin: 1rem 0;
+  margin: 0.75rem 0 0;
   padding: 0.75rem 0.9rem;
   border-inline-start: 3px solid var(--cl-brass);
   background: var(--cl-card);
@@ -219,23 +216,18 @@
   dd { margin: 0; font-size: 1.15rem; font-weight: 700; }
 }
 
-.chess-lessons__reset {
-  padding: 0.4rem 1rem;
-  border: 1px solid var(--cl-rule);
-  border-radius: 2px;
-  background: var(--cl-card);
-  color: var(--cl-ink);
-  font: inherit;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  cursor: pointer;
+.chess-lessons__board-slot { grid-area: board; container-type: inline-size; min-width: 0; }
+.chess-lessons__board { --cb-size: min(calc(100cqi - 1.75rem), 32rem); justify-content: start; }
 
-  &:hover, &:focus-visible { border-color: var(--cl-brass); color: var(--cl-brass); }
-}
+@container chess-workspace (max-width: 44rem) {
+  .chess-lessons__lesson-view {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: 'heading' 'board' 'details';
+  }
 
-.chess-lessons__board { --cb-size: min(46vw, 62vh); }
-
-@media (width <= 60rem) {
-  .chess-lessons__lesson-view { grid-template-columns: 1fr; }
-  .chess-lessons__board { --cb-size: min(88vw, 60vh); }
+  .chess-lessons__lesson {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: 'title title' 'summary summary' 'kind flag';
+    gap: 0.45rem;
+  }
 }

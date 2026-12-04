@@ -205,6 +205,8 @@ export function useReadingSession({
   const [onDeck, setOnDeck] = useState(null);        // { contentId, title, image, pickId, learnerId, learnerName }
   const [notice, setNotice] = useState(null);        // { tone, title, detail }
   const [deadline, setDeadline] = useState(null);
+  const [windDownSeconds, setWindDownSeconds] = useState(null);
+  const [windDownFailed, setWindDownFailed] = useState(false);
   // How long the BACKEND gives a child at the prompt before its idle sweep
   // closes the session, published with every `session-open`. Null until a
   // session says so: a screen that does not know the window must not draw one.
@@ -575,7 +577,7 @@ export function useReadingSession({
       // count that did not move as though it had.
       readingLog.error('record-failed', { status: res.status, pickId: attribution.pickId });
       cue('error');
-      say({ tone: 'error', title: "I couldn't save that one", detail: 'Tell a grown-up — the story still counts, it just needs writing down.' });
+      say({ tone: 'error', title: 'Your reading didn’t save', detail: 'Ask a grown-up to record the story.' });
       setView('open');
       return;
     }
@@ -628,13 +630,34 @@ export function useReadingSession({
    */
   useEffect(() => {
     if (view !== 'winding-down') return undefined;
+    let cancelled = false;
+    setWindDownFailed(false);
+    const deadlineAt = Date.now() + WIND_DOWN_MS;
+    const updateTime = () => setWindDownSeconds(Math.ceil(Math.max(0, deadlineAt - Date.now()) / 1000));
+    updateTime();
+    const clock = setInterval(updateTime, 1000);
     const timer = setTimeout(() => {
+      clearInterval(clock);
       if (!mounted.current) return;
+      setWindDownSeconds(0);
       schoolApi.endReadingSession({ location, reason: 'day-done' })
-        .then(() => readingLog.session('wind-down-ended', { location }))
-        .catch((error) => readingLog.warn('wind-down-end-failed', { location, error: error?.message }));
+        .then((res) => {
+          if (res.ok) readingLog.session('wind-down-ended', { location });
+          else {
+            readingLog.warn('wind-down-end-failed', { location, status: res.status });
+            if (!cancelled) setWindDownFailed(true);
+          }
+        })
+        .catch((error) => {
+          readingLog.warn('wind-down-end-failed', { location, error: error?.message });
+          if (!cancelled) setWindDownFailed(true);
+        });
     }, WIND_DOWN_MS);
-    return () => clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      clearInterval(clock);
+      clearTimeout(timer);
+    };
   }, [view, location, schoolApi]);
 
   const notePlaybackProgress = useCallback((media) => {
@@ -1077,6 +1100,9 @@ export function useReadingSession({
     idleTimeoutMs,
     confirmRemainingMs,
     confirmTotalMs: confirmRemainingMs === null ? null : confirmMs,
+    windDownSeconds: view === 'winding-down' ? windDownSeconds : null,
+    windDownTotalSeconds: WIND_DOWN_MS / 1000,
+    windDownFailed: view === 'winding-down' && windDownFailed,
     notePlaybackStarted,
     notePlaybackCompleted,
     notePlaybackProgress,

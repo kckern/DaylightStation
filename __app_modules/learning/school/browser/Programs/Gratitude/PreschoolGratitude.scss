@@ -1,6 +1,6 @@
 // Preschool Gratitude: one full-screen colour state per step, one big action each.
 // Colours are the design-system status roles: success (green), info (blue),
-// warning (yellow), danger (red).
+// warning (yellow), and a quiet cooldown surface.
 .preschool-gratitude {
   --preschool-tint: var(--ds-surface);
   --preschool-ink: var(--ds-text-high);
@@ -15,7 +15,7 @@
   &--green { --preschool-tint: var(--ds-success); --preschool-ink: var(--ds-background); }
   &--blue { --preschool-tint: var(--ds-info); --preschool-ink: var(--ds-background); }
   &--yellow { --preschool-tint: var(--ds-warning); --preschool-ink: var(--ds-background); }
-  &--red { --preschool-tint: var(--ds-danger); --preschool-ink: var(--ds-background); }
+  &--red { --preschool-tint: var(--ds-surface-alt); --preschool-ink: var(--ds-text-high); }
 
   h2 { margin: 0; font-size: 3rem; line-height: 1.15; text-align: center; }
   p { margin: 0; font-size: 2rem; text-align: center; }
@@ -29,16 +29,19 @@
   border-radius: 999px; font-size: 2rem; color: var(--preschool-ink);
 }
 
-.preschool-gratitude__body { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2rem; }
-.preschool-gratitude__picture { font-size: 7rem; }
+.preschool-gratitude__body { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: clamp(0.75rem, 2vh, 1.25rem); }
+.preschool-gratitude__picture { font-size: clamp(4rem, 12vh, 6rem); }
 .preschool-gratitude__notice { font-weight: 700; }
 
 .preschool-gratitude .preschool-gratitude__mic {
-  display: inline-grid; place-items: center; inline-size: 11rem; block-size: 11rem; min-height: 0; padding: 0;
+  display: inline-flex; flex-direction: column; justify-content: center; align-items: center; gap: 0.25rem; inline-size: 11rem; block-size: 11rem; min-height: 0; padding: 0;
   border-radius: 999px; font-size: 6rem; background: var(--ds-accent); color: var(--ds-background);
   box-shadow: 0 0 0 calc(var(--preschool-level, 0) * 3rem) var(--ds-accent);
   transition: box-shadow var(--ds-motion-fast) var(--ds-motion-easing);
 }
+.preschool-gratitude__mic-label { font-size: clamp(1rem, 4cqi, 1.4rem); line-height: 1.15; }
+.preschool-gratitude p.preschool-gratitude__cue { font-size: clamp(1rem, 3cqi, 1.35rem); }
+.preschool-gratitude .preschool-gratitude__exit { background: var(--ds-background); color: var(--ds-text-high); }
 .preschool-gratitude .preschool-gratitude__mic--live { background: var(--ds-danger); box-shadow: 0 0 0 calc(var(--preschool-level, 0) * 3rem) var(--ds-danger); }
 
 .preschool-gratitude__hints { display: flex; flex-wrap: wrap; justify-content: center; gap: 1.25rem; }
@@ -63,7 +66,7 @@
 .preschool-gratitude__used small { text-decoration: none; font-size: 1.25rem; }
 
 .preschool-gratitude__spinner { inline-size: 9rem; block-size: 9rem; fill: none; stroke: var(--ds-accent); stroke-width: 8; stroke-linecap: round; }
-.preschool-gratitude__ring { inline-size: 14rem; block-size: 14rem; fill: none; stroke-width: 8; transform: rotate(-90deg); }
+.preschool-gratitude__ring { inline-size: clamp(4.5rem, 17cqi, 8rem); block-size: clamp(4.5rem, 17cqi, 8rem); fill: none; stroke-width: 8; transform: rotate(-90deg); }
 .preschool-gratitude__ring-track { stroke: var(--ds-border); }
 .preschool-gratitude__ring-left { stroke: var(--preschool-ink); stroke-linecap: round; transition: stroke-dashoffset var(--ds-motion-base) linear; }
 

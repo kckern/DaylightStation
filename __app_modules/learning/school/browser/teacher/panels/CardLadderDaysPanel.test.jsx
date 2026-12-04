@@ -71,8 +71,9 @@ describe('CardLadderDaysPanel', () => {
     render(<CardLadderDaysPanel learnerId="test-learner" deckId="d" />);
     fireEvent.click(await screen.findByRole('button', { name: /Wednesday, Oct 28/ }));
     const practice = (await screen.findByText('Supported practice · Copy')).closest('li');
-    expect(practice).toHaveTextContent('Correct answer: 하나');
-    expect(within(practice).getByLabelText('Not graded')).toBeInTheDocument();
+    expect(within(practice).getByText('Correct answer')).toBeInTheDocument();
+    expect(within(practice).getByText('Correct answer').nextElementSibling).toHaveTextContent('하나');
+    expect(within(practice).getByText('Not graded')).toBeInTheDocument();
     expect(screen.getByText('Recheck · Independent audio follow-up')).toBeInTheDocument();
   });
 
@@ -81,11 +82,11 @@ describe('CardLadderDaysPanel', () => {
     fireEvent.click(await screen.findByRole('button', { name: /Wednesday, Oct 28/ }));
     const missed = (await screen.findByText('“ㅇ”')).closest('li');
     expect(within(missed).getByText('Recheck · Type from memory')).toBeInTheDocument();
-    expect(within(missed).getByLabelText('Wrong')).toBeInTheDocument();
-    expect(within(missed).getByText('Correct answer: 불우 이웃을 돕다')).toBeInTheDocument();
+    expect(within(missed).getByText('Incorrect')).toBeInTheDocument();
+    expect(within(missed).getByText('Correct answer').nextElementSibling).toHaveTextContent('불우 이웃을 돕다');
     expect(within(missed).getByText(/Judged distance, 2\/10/)).toBeInTheDocument();
     const sorted = screen.getByText('Familiar').closest('li');
-    expect(within(sorted).getByLabelText('Not graded')).toBeInTheDocument();
+    expect(within(sorted).getByText('Not graded')).toBeInTheDocument();
     expect(api.day).toHaveBeenCalledWith('test-learner', 'language/korean-3-2/class', '2026-10-28', 'parent');
   });
 
@@ -104,7 +105,7 @@ describe('CardLadderDaysPanel', () => {
     expect(await screen.findByText('Older days are not shown.')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Wednesday, Oct 28/ }));
     const row = (await screen.findByText('“ㅇ”')).closest('li');
-    expect(within(row).getByLabelText('Right')).toBeInTheDocument();
+    expect(within(row).getByText('Correct')).toBeInTheDocument();
     expect(within(row).queryByText(/Correct answer/)).toBeNull();
     expect(within(row).getByText(/re-graded pass/)).toBeInTheDocument();
   });

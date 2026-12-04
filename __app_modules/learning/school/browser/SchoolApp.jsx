@@ -1,11 +1,13 @@
-import { ErrorState } from '#frontend/lib/ui/states.jsx';
+import { SubmitButton } from '#frontend/lib/ui/SubmitButton.jsx';
+import { ErrorState, StateMessage } from '#frontend/lib/ui/states.jsx';
 import { useSchoolCatalog } from './runtime/useSchoolCatalog.js';
 import { useLanguageApi } from './runtime/useSchoolFeatureApi.js';
+import { SchoolActivityFrame } from './portal/SchoolActivityFrame.jsx';
 import { SchoolButton } from './portal/SchoolButton.jsx';
 import { useSchoolActivityState } from './activities/useSchoolActivityState.js';
 import { SchoolSurfaceProvider, useSchoolSurface } from './portal/SchoolSurface.jsx';
 import { useSchoolApi } from './runtime/useSchoolApi.js';
-import SchoolActivityHost from './activities/SchoolActivityHost.jsx';
+import SchoolActivityHost, { UnavailableActivity } from './activities/SchoolActivityHost.jsx';
 import { activityFor, programRequestForSection, validateActivityTarget } from './activities/activityManifest.js';
 import {SupervisedActivity,useActivityScope} from '../../../household/supervision/browser/index.js';
 import {useActivityStop} from '../../../household/supervision/browser/index.js';
@@ -20,7 +22,7 @@ import {stopAudio as stopCardLadderAudio} from './Programs/Flashcards/CardLadder
  */
 import { LocalMountCommit, useLocalMountConfirmation } from './selfService/LocalMountCommit.jsx';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import ProfilePicker from "../../../../frontend/src/lib/identity/ProfilePicker.jsx";
+import SchoolProfilePicker from "./identity/SchoolProfilePicker.jsx";
 import ProfileAvatar from "../../../../frontend/src/lib/identity/ProfileAvatar.jsx";
 import { SchoolProfileProvider, useSchoolProfile } from "./identity/SchoolProfileContext.jsx";
 import useArmedAction from "../../../../frontend/src/lib/identity/useArmedAction.js";
@@ -44,7 +46,7 @@ import BookShelfDoor from "./books/BookShelfDoor.jsx";
 
 import { schoolLog } from "./schoolLog.js";
 import { useSchoolLaunch } from "./useSchoolLaunch.js";
-import { moduleLaunchAllowed } from "./catalog/certification.js";
+import { browserModuleAvailable } from "./catalog/certification.js";
 import Keypad from "./selfService/Keypad.jsx";
 import AgendaStatusBoard from "./status/AgendaStatusBoard.jsx";
 import BoardHeader from "./status/BoardHeader.jsx";
@@ -234,7 +236,7 @@ function debugRequested() {
 const RUNNER_ONLY_SECTIONS = new Set(['flashcards']);
 
 function SchoolShell({ clear, mode = null, idleTimeoutSeconds = null, screenOffTimeoutSeconds = null }) {
-  const { status, roster, currentUser, isGuest, pickerOpen, openPicker, closePicker, claim: claimProfile, continueAsGuest: guestProfile } = useSchoolProfile();
+  const { status, retryRoster, roster, currentUser, isGuest, pickerOpen, openPicker, closePicker, claim: claimProfile, continueAsGuest: guestProfile } = useSchoolProfile();
   const identityScope = useRef({learnerId:currentUser?.id ?? null,guest:isGuest});
   const observedIdentity = useRef({learnerId:currentUser?.id ?? null,guest:isGuest});
   const launchRequest = useRef(0);
@@ -268,6 +270,9 @@ function SchoolShell({ clear, mode = null, idleTimeoutSeconds = null, screenOffT
   const languageApi = useLanguageApi();
   const initialLink = useMemo(() => parseSchoolPath(urlBase), [urlBase]);
   const [section, setSection] = useState(initialLink.section); // a sections id, or null = home grid
+  const [catalogReturn, setCatalogReturn] = useState(null);
+  const clearCatalogReturn = useCallback(() => setCatalogReturn(null), []);
+  useEffect(() => { if (section !== 'catalog') clearCatalogReturn(); }, [section, clearCatalogReturn]);
   // Whether the open reading shelf is ASKING for a barcode right now (see
   // BookShelf `onScanReadyChange`); only then is a scan claimed for its child.
   const [shelfScanReady, setShelfScanReady] = useState(false);
@@ -420,8 +425,10 @@ function SchoolShell({ clear, mode = null, idleTimeoutSeconds = null, screenOffT
   // fits a screen the module isn't certified for.
   const startLearning = useCallback((launch) => {
     const { module, learning, certification } = launch;
+    const { catalogId, subjectId, courseId, unitId, lessonId } = learning;
+    setCatalogReturn({ catalogId, subjectId, courseId, unitId, lessonId });
     setRunFresh(false); // a new launch is never a restart (see `start` above)
-    if (!moduleLaunchAllowed(certification, module.moduleId)) {
+    if (!browserModuleAvailable(module, certification)) {
       const reasons = certification?.get?.(module.moduleId)?.reasons ?? [];
       schoolLog.surface('launch-refused', { moduleId: module.moduleId, surfaceId, reasons });
       setActive({ mode: 'learning_unsupported', module, learning });
@@ -673,8 +680,13 @@ function SchoolShell({ clear, mode = null, idleTimeoutSeconds = null, screenOffT
   // `/school/go/<learner>/word-ladder…` is the pre-rename door (2026-09-23): same engine.
   const directProgramRaw = section === 'direct-launch' ? (materialPath[1] ?? null) : null;
   const directProgramId = directProgramRaw === 'word-ladder' ? 'card-ladder' : directProgramRaw;
+  const directProgramName = activityFor(directProgramId)?.label ?? 'School activity';
+  const directLearnerName = roster.find(learner => learner.id === directLearnerId)?.name;
   const directInstance = section === 'direct-launch' ? ((directTest ? directTail.slice(0, -1) : directTail).join('/') || null) : null;
   const [directError, setDirectError] = useState(null);
+  const [directAttempt, setDirectAttempt] = useState(0);
+  const directRetryPending = useRef(false);
+  const directRetrying = directError?.retryable && directError.attempt !== directAttempt;
   // `/go/<learner>/rewards`: the learner whose rewards modal should open once
   // the board is up and their snapshot has loaded (see the effect after goHome).
   const [directRewards, setDirectRewards] = useState(null);
@@ -683,19 +695,28 @@ function SchoolShell({ clear, mode = null, idleTimeoutSeconds = null, screenOffT
   const directAttempted = useRef(null);
 
   useEffect(() => {
-    if (!directLearnerId || !directProgramId) return;
+    if (!directLearnerId || !directProgramId) {
+      directAttempted.current = null;
+      directRetryPending.current = false;
+      setDirectError(null);
+      return;
+    }
     const key = `${directLearnerId}/${directProgramId}/${directInstance ?? ''}/${directTest ? 'test' : ''}`;
     if (directAttempted.current === key) return;
     // The courses catalogue gates a sentence-ladder mount inside
     // `onPortalLaunch`; launching before it lands would be refused as unknown.
     if (status !== 'ready' || !catalogLoaded) return;
     directAttempted.current = key;
-    setDirectError(null);
+    if (!directRetryPending.current) setDirectError(null);
+    const fail = (message, retryable = false) => {
+      directRetryPending.current = false;
+      setDirectError({ message, retryable, attempt: directAttempt });
+    };
     // Only the card ladder has a test mode; a `/test` URL for anything else is
     // refused from the URL alone, before a grant is asked for.
     if (directTest && directProgramId !== 'card-ladder') {
       schoolLog.bank('direct-launch-refused', { program: directProgramId, reason: 'no-test-mode' });
-      setDirectError(`Test mode isn't available for ${directProgramId}.`);
+      fail(`Test mode isn't available for ${directProgramName}.`);
       return;
     }
     // A learner the roster does not know can NEVER render. Every runner below
@@ -707,7 +728,7 @@ function SchoolShell({ clear, mode = null, idleTimeoutSeconds = null, screenOffT
     // that cannot open has to say so.
     if (!roster.some((u) => u.id === directLearnerId)) {
       schoolLog.bank('direct-launch-refused', { program: directProgramId, reason: 'not-on-roster' });
-      setDirectError(`${directLearnerId} is not on the School roster.`);
+      fail('The learner in this link is not on the School roster.');
       return;
     }
     // The coin bank's own views, for testing and screenshots. Neither needs a
@@ -721,7 +742,7 @@ function SchoolShell({ clear, mode = null, idleTimeoutSeconds = null, screenOffT
       const tab = directInstance;
       if (tab && !BANK_TABS.some((t) => t.id === tab)) {
         schoolLog.bank('direct-launch-refused', { program: 'economy-bank', reason: 'unknown-tab', tab });
-        setDirectError(`The bank has no "${tab}" tab. Use ${BANK_TABS.map((t) => t.id).join(', ')}.`);
+        fail(`The bank has no "${tab}" tab. Use ${BANK_TABS.map((t) => t.id).join(', ')}.`);
         return;
       }
       (async () => {
@@ -729,23 +750,23 @@ function SchoolShell({ clear, mode = null, idleTimeoutSeconds = null, screenOffT
         const token = beginLaunch();
         let result;
         try { result = await schoolApi.bankOpen({ screenId, learnerId: directLearnerId }); } catch { result = { ok: false, status: 0, data: null }; }
-        if (!launchIsCurrent(token)) return;
+        if (directAttempted.current !== key || !launchIsCurrent(token)) return;
         const target = result?.ok ? result.data?.launchTarget : null;
         if (target?.program !== 'economy-bank' || target.learnerId !== directLearnerId) {
           schoolLog.bank('direct-launch-refused', { program: 'economy-bank', status: result?.status ?? null });
-          setDirectError(`The bank would not open for ${directLearnerId}.`);
+          fail(`The bank could not open for ${directLearnerName}.`);
           return;
         }
         schoolLog.nav('direct-bank', { learnerId: directLearnerId, tab: tab ?? 'history' });
         const mounted = await onPortalLaunch({ ...target, tab }, directLearnerId);
-        if (!mounted) setDirectError(`The bank would not mount for ${directLearnerId}.`);
+        if (!mounted && directAttempted.current === key) fail(`The bank could not open for ${directLearnerName}.`);
       })();
       return;
     }
     if (directProgramId === 'rewards') {
       if (directInstance) {
         schoolLog.bank('direct-launch-refused', { program: 'rewards', reason: 'unexpected-instance' });
-        setDirectError('Rewards takes no further path: use /go/<learner>/rewards.');
+        fail('Open School to view the learner’s rewards.');
         return;
       }
       setDirectRewards(directLearnerId);
@@ -753,32 +774,37 @@ function SchoolShell({ clear, mode = null, idleTimeoutSeconds = null, screenOffT
     }
     (async () => {
       claim(directLearnerId);
-      const token=beginLaunch();
-      const { ok, status: httpStatus, data } = await schoolApi.directLaunch(
-        directLearnerId, directProgramId, directInstance,
-      );
-      if (!launchIsCurrent(token)) return;
+      const token = beginLaunch();
+      let result;
+      try {
+        result = await schoolApi.directLaunch(directLearnerId, directProgramId, directInstance);
+      } catch {
+        result = { ok: false, status: 0, data: null };
+      }
+      if (directAttempted.current !== key || !launchIsCurrent(token)) return;
+      const { ok, status: httpStatus, data } = result;
       if (!ok || !data?.target) {
         schoolLog.bank('direct-launch-refused', { program: directProgramId, status: httpStatus });
-        setDirectError(httpStatus === 404
-          ? `No ${directProgramId} to open for ${directLearnerId}.`
-          : 'That could not be opened. Check the learner and program in the URL.');
+        const retryable = httpStatus === 0 || httpStatus >= 500;
+        fail(retryable
+          ? 'School could not connect. You can try again.'
+          : `${directProgramName} isn’t available for ${directLearnerName} through this link.`, retryable);
         return;
       }
       // A test door mounts ONLY a card ladder. Anything else the backend hands
       // back would be a LIVE runner — refuse rather than fall through to it.
       if (directTest && !isCardLadderPolicy(data.target?.policy)) {
         schoolLog.bank('direct-launch-refused', { program: directProgramId, reason: 'no-test-mode', kind: data.target?.kind ?? null });
-        setDirectError(`Test mode isn't available for ${directProgramId}.`);
+        fail(`Test mode isn't available for ${directProgramName}.`);
         return;
       }
       const target = directTest
         ? { ...data.target, test: true, scenario: new URLSearchParams(window.location.search).get('scenario') }
         : data.target;
       const mounted = await onPortalLaunch(target, directLearnerId);
-      if (!mounted) setDirectError(`${directProgramId} would not mount for ${directLearnerId}.`);
+      if (!mounted && directAttempted.current === key) fail(`${directProgramName} could not open for ${directLearnerName}.`);
     })();
-  }, [directLearnerId, directProgramId, directInstance, directTest, status, catalogLoaded, roster, claim, onPortalLaunch,schoolApi,beginLaunch,launchIsCurrent,screenId]);
+  }, [directLearnerId, directLearnerName, directProgramId, directProgramName, directInstance, directTest, directAttempt, status, catalogLoaded, roster, claim, onPortalLaunch,schoolApi,beginLaunch,launchIsCurrent,screenId]);
 
   // Lock mode is a NARROWING of a surface that is already terminal (the Portal
   // mounts School with no `clear`), not a new cage.
@@ -939,6 +965,7 @@ function SchoolShell({ clear, mode = null, idleTimeoutSeconds = null, screenOffT
     [roster],
   );
   const ceremony = useScanCeremony({ rosterIds: ceremonyRoster });
+  const [keypadScanTarget, setKeypadScanTarget] = useState(null);
 
   // Local date: toISOString flips to tomorrow at 5pm PDT.
 
@@ -1072,8 +1099,9 @@ function SchoolShell({ clear, mode = null, idleTimeoutSeconds = null, screenOffT
     // Identity is unknown until the roster lands and the persisted claim is
     // read back. A Gratitude launch restored from sessionStorage on a reload is
     // already in state by then; judging it against that blank identity would
-    // end it and drop the child on the code pad.
-    if (status !== 'ready') return;
+    // end it and drop the child on the code pad. A failed roster lookup also
+    // ends an unverified saved launch, before the learner can retry.
+    if (status !== 'ready' && status !== 'error') return;
     if (justSetNoticeRef.current) justSetNoticeRef.current = false;
     else setNotice(null);
     const activityLearner = active?.descriptor?.userId ?? active?.learnerId
@@ -1087,6 +1115,9 @@ function SchoolShell({ clear, mode = null, idleTimeoutSeconds = null, screenOffT
   }, [status, currentUser?.id, isGuest]);
 
   const subjectId = section?.startsWith('subject:') ? section.slice(8) : null;
+  const browsingSharedCatalog = !section || Boolean(subjectId)
+    || (section === 'library' && catalogError?.resource === 'materials')
+    || (section === 'banks' && catalogError?.resource === 'banks');
   const courseId = section?.startsWith('sentence-ladder:') ? section.slice(16) : null;
   const previewCourseId = section?.startsWith('sentence-ladder-preview:') ? section.slice(24) : null;
   const languageCourseId = courseId ?? previewCourseId;
@@ -1108,7 +1139,7 @@ function SchoolShell({ clear, mode = null, idleTimeoutSeconds = null, screenOffT
       window.history.replaceState({}, '', `${window.location.pathname}${query.size ? `?${query}` : ''}`);
     }
   }, [queryPreviewLink, goHome]);
-  const sectionLabel = !section ? null : subjectId ? subjectLabel(subjectId)
+  const sectionLabel = !section ? null : section === 'direct-launch' ? directProgramName : subjectId ? subjectLabel(subjectId)
     : programRequestForSection(section) ? activityFor(programRequestForSection(section).programId)?.label
     : launchPreviewLink ? activityFor('launch-preview').label
     : languageCourseId ? (courses.find(course=>course.id===languageCourseId)?.label ?? activityFor('sentence-ladder').label)
@@ -1172,7 +1203,26 @@ function SchoolShell({ clear, mode = null, idleTimeoutSeconds = null, screenOffT
   const scanScope = shelfOwner && shelfScanReady ? shelfOwner : null;
   // `!lock.resolved` is part of this gate on purpose: a locked panel must never
   // flash the browsable home for the beat it takes the screen config to land.
-  if (status !== 'ready' || !lock.resolved) return <div className="school-app school-app--loading">Loading…</div>;
+  if (status !== 'ready' || !lock.resolved) {
+    const retryingRoster = status === 'retrying';
+    const showRecovery = status === 'error' || retryingRoster;
+    return <div className="school-app">
+      <SchoolActivityFrame layout="focus" className="school-startup" title="School">
+        <StateMessage state={showRecovery && !retryingRoster ? 'error' : 'loading'}>
+          {showRecovery ? (
+            <>
+              {retryingRoster
+                ? <p role="status">Loading the learner list…</p>
+                : <p role="alert">Could not load the learner list.</p>}
+              <SubmitButton as={SchoolButton} type="button" pending={retryingRoster} onClick={retryRoster}>
+                {retryingRoster ? 'Connecting…' : 'Try again'}
+              </SubmitButton>
+            </>
+          ) : <p role="status">Opening School…</p>}
+        </StateMessage>
+      </SchoolActivityFrame>
+    </div>;
+  }
   return (
     <div className={`school-app${lock.locked ? ' school-app--locked' : ''}`}>
       {!lock.locked && (
@@ -1224,7 +1274,10 @@ function SchoolShell({ clear, mode = null, idleTimeoutSeconds = null, screenOffT
       </header>
       )}
       <main className="school-app__body">
-        {!lock.locked && catalogError && <ErrorState label="School catalog" error={{message:'Some learning materials could not be loaded.'}} onRetry={retryCatalog} />}
+        {!lock.locked && !active && browsingSharedCatalog && catalogError && (
+          <ErrorState label={{ materials: 'Learning materials', courses: 'Language courses', banks: 'Quizzes' }[catalogError.resource]}
+            error={{ message: 'Some items are unavailable right now.' }} onRetry={retryCatalog} />
+        )}
         {/* Scan ceremony (Slice D): a sibling of the lock branch below, NOT
             inside it — a scan can land whether the panel is locked or open,
             and this must render either way. */}
@@ -1243,7 +1296,7 @@ function SchoolShell({ clear, mode = null, idleTimeoutSeconds = null, screenOffT
         {isPanelSurface(screenId) && <BookPile screenId={screenId} roster={roster} safe={scanSafe}
           onOpen={lock.locked ? openDeferredScan : null} confirmExit={gradedRunInFlight} scopeLearnerId={shelfOwner}
           onShelfCards={setShelfWaiting} />}
-        {ceremony.current && <ScanCeremony {...ceremony.current} onDismiss={ceremony.clear} />}
+        {ceremony.current && <ScanCeremony {...ceremony.current} target={keypadScanTarget} onDismiss={ceremony.clear} />}
         {/* Launch-card preview (teacher-only deep link). A sibling of the lock
             branch below, not inside it: the Portal is the screen most worth
             checking a card on and it is always locked, while a parent's browser
@@ -1257,17 +1310,25 @@ function SchoolShell({ clear, mode = null, idleTimeoutSeconds = null, screenOffT
             runner the moment the target lands, so this is only ever briefly on
             screen — or permanently, with words, when it could not open. */}
         {section === 'direct-launch' && (
-          <section className="school-runner">
-            {directError ? (
-              <>
-                <h2>Could not open that</h2>
-                <p role="alert">{directError}</p>
-                <SchoolButton variant="plain" type="button" className="school-runner__done" {...pressDown(goHome)}>Back to School</SchoolButton>
-              </>
-            ) : (
-              <p role="status">Opening {directProgramId} for {directLearnerId}…</p>
-            )}
-          </section>
+          <SchoolActivityFrame layout="focus" className="school-direct-launch">
+            <div className="school-direct-launch__message">
+              <h1>{directError && !directRetrying ? 'Could not open this activity' : directProgramName}</h1>
+              {directRetrying || !directError ? (
+                <p role="status">Opening for {directLearnerName ?? 'the selected learner'}…</p>
+              ) : <p role="alert">{directError.message}</p>}
+              <div className="school-direct-launch__actions">
+                {directError?.retryable && (
+                  <SchoolButton density="compact" type="button" aria-disabled={directRetrying} aria-busy={directRetrying} onClick={() => {
+                    if (directRetryPending.current) return;
+                    directRetryPending.current = true;
+                    directAttempted.current = null;
+                    setDirectAttempt(attempt => attempt + 1);
+                  }}>{directRetrying ? 'Opening…' : 'Try again'}</SchoolButton>
+                )}
+                <SchoolButton variant="secondary" density="compact" type="button" {...pressDown(goHome)}>Back to School</SchoolButton>
+              </div>
+            </div>
+          </SchoolActivityFrame>
         )}
         {/* LOCKED PANEL (design §3). The keypad IS the resting state; a
             resolved code puts the launch card over it. Runners are rendered
@@ -1291,29 +1352,22 @@ function SchoolShell({ clear, mode = null, idleTimeoutSeconds = null, screenOffT
                 onReload={selfService.reload}
                 screenOffTimeoutSeconds={lock.screenOffTimeoutSeconds}
                 screenOffSuppressed={!!ceremony.current || !!rewardsFor}
+                scanNoticeRef={ceremony.current ? setKeypadScanTarget : null}
                 onActivity={onKeypadActivity}
                 onEngagedChange={onKeypadEngagedChange}
                 onEntryStart={selfService.startEntry}
                 clearToken={keypadClearToken}
               />
-              {/* Read-only status pane: names appear here by design — this is
-                  the family's own day board, not a claim affordance; codes
-                  remain the only entry path. Never intercepts a tap. */}
-              {/* The board itself stays read-only — see AgendaStatusBoard's own
-                  header. The book door rides in the HEADER, which is the board's
-                  neighbour rather than a row on it, so the pane's
-                  `pointer-events: none` is re-enabled on the button alone and
-                  it survives a day the board draws nothing. Each child's
-                  chest opens their individual read-only rewards modal. */}
-              <div className="school-lock-split__board" aria-label="Today's school status">
+              <SchoolActivityFrame layout="board" className="school-lock-split__board" header={
                 <BoardHeader>
                   <div className="school-board-header__doors">
                     <BookShelfDoor screenId={screenId} roster={roster}
                       onLaunch={(target, learnerId) => { claim(learnerId); return onPortalLaunch(target, learnerId); }} />
                   </div>
                 </BoardHeader>
+              }>
                 <AgendaStatusBoard kids={roster} onOpenSegment={openSegmentFromBoard} onOpenRewards={openRewardsFor} rewardsReady={rewardSnapshots} />
-              </div>
+              </SchoolActivityFrame>
               {/* Over the whole panel, keypad included, only while a child holds
                   it open: a tap anywhere outside, × or 45 s idle closes it. */}
               {bankDoorView && rewardsLearner && (
@@ -1329,6 +1383,7 @@ function SchoolShell({ clear, mode = null, idleTimeoutSeconds = null, screenOffT
               card={selfService.card}
               view={selfService.view}
               sentence={selfService.sentence}
+              printResults={selfService.printResults}
               busy={selfService.busy}
               confirmRemainingMs={selfService.confirmRemainingMs}
               confirmTotalMs={selfService.confirmTotalMs}
@@ -1372,7 +1427,9 @@ function SchoolShell({ clear, mode = null, idleTimeoutSeconds = null, screenOffT
         )}
         {section === 'catalog' && !active && <SchoolActivityHost activityId="catalog" renderProps={{
   onLaunch: onLearningLaunch,
-  surfaceId: surfaceId
+  surfaceId,
+  resumeLesson: catalogReturn,
+  onResume: clearCatalogReturn,
 }} />}
         {section === 'print' && <SchoolActivityHost activityId="print" renderProps={{}} />}
         {section === 'typing' && <SchoolActivityHost activityId="typing" renderProps={{ learnerId: currentUser?.id ?? null, onExit: goHome }} />}
@@ -1380,7 +1437,17 @@ function SchoolShell({ clear, mode = null, idleTimeoutSeconds = null, screenOffT
   onLaunch: onLaunch
 }} />}
         {section === 'chess' && !active && <SchoolActivityHost activityId="chess" renderProps={{}} />}
-        {section === 'banks' && !active && <><FlashcardDeckBrowser onLaunch={onFlashcardDeckLaunch} /><BankBrowser guestOnly={isGuest} onLaunch={onLaunch} notice={notice} /></>}
+        {section === 'banks' && !active && (
+          <SchoolActivityFrame>
+            <div className="school-practice-shelves">
+              <FlashcardDeckBrowser onLaunch={onFlashcardDeckLaunch} />
+              <section aria-label="Quizzes">
+                <h2 className="school-browse__heading">Quizzes</h2>
+                <BankBrowser guestOnly={isGuest} onLaunch={onLaunch} notice={notice} />
+              </section>
+            </div>
+          </SchoolActivityFrame>
+        )}
         {subjectId && !active && (
           <SchoolActivityHost activityId="subject" renderProps={{
   subjectId: subjectId,
@@ -1542,11 +1609,7 @@ function SchoolShell({ clear, mode = null, idleTimeoutSeconds = null, screenOffT
 }} />
         )}
         {active?.mode === 'learning_unsupported' && (
-          <section className="school-runner">
-            <h2>{active.module.title ?? 'Interactive module'}</h2>
-            <p>This module needs a capability that is not installed on this screen.</p>
-            <SchoolButton variant="plain" type="button" className="school-runner__done" {...pressDown(exitActivity)}>Return to lesson</SchoolButton>
-          </section>
+          <UnavailableActivity title={active.module.title} returnLabel="Return to lesson" onReturn={exitActivity} />
         )}
         {active?.mode === 'drill' && <SchoolActivityHost activityId="geography-drill" renderProps={{
   bank: active.bank,
@@ -1594,9 +1657,8 @@ function SchoolShell({ clear, mode = null, idleTimeoutSeconds = null, screenOffT
             every unfinished screen and its summary carries Done; this one was
             a second Done in the corner of the summary. */}
         {lock.locked && section && !launchPreviewLink && !active && !courseId && section !== 'book-shelf' && section !== 'bank' && section !== 'school-debrief' && (
-          <SchoolButton variant="plain"
-            type="button"
-            className="school-selfservice-card__action school-selfservice-card__action--exit school-app__locked-exit"
+          <SchoolButton variant="secondary"
+            className="school-app__locked-exit"
             data-testid="selfservice-section-exit"
             {...pressDown(goHome)}
           >
@@ -1708,19 +1770,9 @@ function SchoolShell({ clear, mode = null, idleTimeoutSeconds = null, screenOffT
           a face row is the one thing that WOULD put names on the lock screen.
           Nothing in lock mode calls openPicker() — the keypad and card never
           route through onLaunch's unclaimed branch. */}
-      {!lock.locked && (
-      <ProfilePicker
-        open={pickerOpen}
-        users={roster}
-        activeId={currentUser?.id}
-        onPick={onPick}
-        onDismiss={onDismiss}
-        onGuest={onGuest}
-        guestLabel="Just practicing — continue as guest"
-        timeoutMs={30000}
-        title="Who's here?"
-        showCountdown
-      />
+      {!lock.locked && pickerOpen && (
+        <SchoolProfilePicker users={roster} activeId={currentUser?.id}
+          onPick={onPick} onDismiss={onDismiss} onGuest={onGuest} />
       )}
     </div>
   );

@@ -52,5 +52,5 @@ export function bankScoreLabel(bankId) {
 /** A recent score's title: its lesson, else its unit, else what the activity id still says. */
 export function recentScoreTitle(score) {
   const raw = score?.learning?.lessonId ?? score?.learning?.unitId ?? score?.activityId ?? '';
-  return pathLabel(raw) || String(raw);
+  return pathLabel(raw) || (score?.activityKind ? learningSlugLabel(score.activityKind) : '') || 'Assessment';
 }

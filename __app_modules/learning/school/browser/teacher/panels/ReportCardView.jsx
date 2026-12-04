@@ -12,7 +12,7 @@ import { usePanelFetch } from "../usePanelFetch.js";
 import PanelFrame from "./PanelFrame.jsx";
 import { curriculumTitles } from "../curriculumTitles.js";
 
-export default function ReportCardView({ learnerId, periodId, closed = false }) {
+export default function ReportCardView({ learnerId, periodId, periodLabel, closed = false }) {
   const schoolApi = useSchoolApi();
   const card = usePanelFetch(() => schoolApi.reportCard({ learnerId, periodId }), {
     deps: [learnerId, periodId],
@@ -41,21 +41,27 @@ export default function ReportCardView({ learnerId, periodId, closed = false }) 
       {data && (
         <div className="teacher-reportcard">
           <div className="teacher-reportcard__head">
-            <span className="teacher-reportcard__mode">{closed ? 'Closed · this is a live recompute — the frozen copy is under “Records and closing the period”' : 'DRAFT'}</span>
+            <div className="teacher-reportcard__state">
+              <span className="teacher-reportcard__mode">{closed ? 'Live grades' : 'DRAFT'}</span>
+              {periodLabel && <a className="teacher-reports__period-link" href="#report-sections">{periodLabel}</a>}
+              {closed && <p>Period closed. The saved report is under Records and closing the period.</p>}
+            </div>
             <a
               className="teacher-pdf-pill"
               href={`/api/v1/school/report-card?learnerId=${encodeURIComponent(learnerId)}&periodId=${encodeURIComponent(periodId)}&format=pdf`}
               target="_blank"
               rel="noreferrer"
             >
-              PDF · Report card
+              PDF · Live report card{periodLabel ? ` · ${periodLabel}` : ''}
             </a>
           </div>
+          <h3 className="teacher-reportcard__section">Course grades</h3>
+          {(data.courses ?? []).length === 0 && <p className="teacher-reportcard__meta">No course grades for this period.</p>}
           <ul className="teacher-reportcard__courses">
             {(data.courses ?? []).map((c) => (
               <li key={c.courseId}>
                 <span>{titles.course(c.courseId)}</span>
-                <span>
+                <span className="teacher-reportcard__grade">
                   {typeof c.coursePercent === 'number' ? `${Math.round(c.coursePercent)}%` : '—'}
                   {typeof c.coursePercent === 'number' && (
                     <a
@@ -115,8 +121,10 @@ export default function ReportCardView({ learnerId, periodId, closed = false }) 
           )}
           <p className="teacher-reportcard__meta">
             {data.activeDays?.total ?? 0} active days · {data.pendingReview ?? 0} awaiting review
-            {data.courses?.[0]?.policy ? ` · scored by ${data.courses[0].policy}` : ''}
           </p>
+          {data.courses?.length > 0 && data.courses.every((course) => course.policy === 'best-of-unit-mean-v1') && (
+            <p className="teacher-reportcard__meta">Course grades average the best score for each graded unit.</p>
+          )}
           {data.concepts && (data.concepts.mastered?.length || data.concepts.developing?.length) ? (
             <div className="teacher-reportcard__concepts">
               {data.concepts.mastered?.length > 0 && (

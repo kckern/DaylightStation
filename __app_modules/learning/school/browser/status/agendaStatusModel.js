@@ -18,9 +18,10 @@ function iconName(value) {
   return typeof value === 'string' && value.trim() ? value.trim() : null;
 }
 
-export function dayStatus({ total, done }) {
+export function dayStatus({ total, done, serverDone }) {
   if (!total) return null;
-  if (done >= total) return 'Done for the day';
+  if (serverDone ?? (done >= total)) return 'Done for the day';
+  if (done >= total) return 'More work due';
   if (done > 0) return 'In progress';
   return 'Not started';
 }
@@ -97,8 +98,8 @@ function stateOf(session) {
  *
  * A passed retry is a pass, never a lingering amber. Below that, an OPEN sheet
  * outranks a settled one: a needs-retry whose remediation is already in the
- * child's hands is being dealt with, and the disc should say so. The bottom two
- * share a colour, so this decides the spoken label rather than the paint.
+ * child's hands is being dealt with, and the disc should say so. A retry mark
+ * only belongs on an assignment with no open remediation.
  */
 const RANK = { passed: 3, 'in-progress': 2, 'needs-retry': 1, pending: 0 };
 const better = (a, b) => ((RANK[b] ?? 0) > (RANK[a] ?? 0) ? b : a);

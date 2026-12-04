@@ -1,3 +1,4 @@
+import { Button } from '../../../../frontend/src/lib/ui/Button.jsx';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import usePlayerController from './usePlayerController.js';
 import { getLogger } from '../../../../frontend/src/lib/logging/Logger.js';
@@ -170,7 +171,7 @@ const seekCeilingFor = ({ saved = {}, reachedSeconds = 0 } = {}) => {
  *   impose one on a companion that was never gated.
  */
 export default function ReadalongPlaylistPlayer({
-  title = 'Read along', parts = [], progress = {}, participation = 'optional', onProgress, onExit,
+  title = 'Read along', parts = [], progress = {}, participation = 'optional', onProgress, onExit, renderLayout,
 }) {
   const required = participation === 'required';
   const [index, setIndex] = useState(0);
@@ -524,97 +525,124 @@ export default function ReadalongPlaylistPlayer({
     if (!verdict || verdict.gate === GATE.NONE) return null;
     if (verdict.gate === GATE.OPEN && verdict.code) return { kind: 'code', code: verdict.code };
     if (!finishAsked) return null;
-    if (verdict.gate === GATE.CLOSED) return { kind: 'more' };
+    if (verdict.gate === GATE.CLOSED) return { kind: 'more', remaining: verdict.remainingParts };
     return { kind: 'unavailable' }; // `unavailable`, or an `open` with no usable code
   }, [verdict, finishAsked]);
 
   const percent = last.duration ? Math.min(100, last.currentTime / last.duration * 100) : 0;
+  const covered = Boolean(card && renderLayout);
+  const pause = ctrl.pause;
+  useEffect(() => {
+    if (covered && !paused) pause();
+  }, [covered, paused, pause]);
+
   const player = useMemo(() => part ? (
     <Player key={part.id} ref={ref} play={{ contentId: part.contentId }} clear={ended} onProgress={receiveProgress} />
   ) : null, [part, ended, receiveProgress]);
 
-  if (!part) return (
-    <section className="readalong-playlist" aria-label={title}>
-      <header className="readalong-playlist__topbar">
-        <button type="button" className="readalong-playlist__back" onClick={onExit}>{ICONS.back}<span>Back</span></button>
-      </header>
-      <div className="readalong-playlist__stage"><p className="readalong-playlist__empty">No audio is available for this reading.</p></div>
-    </section>
+  const chapters = part && (
+    <div className="readalong-playlist__chapters" role="group" aria-label={`${title}: chapter ${index + 1} of ${parts.length}`}>
+      {parts.map((candidate, candidateIndex) => {
+        const done = Boolean(progress?.parts?.[candidate.id]?.completedAt);
+        const current = candidateIndex === index;
+        const fill = current ? percent : done ? 100 : 0;
+        return (
+          <Button bare key={candidate.id} type="button"
+            className={`readalong-playlist__chapter${current ? ' is-current' : ''}${done ? ' is-complete' : ''}`}
+            disabled={current}
+            aria-current={current ? 'step' : undefined}
+            onClick={() => changePart(candidateIndex)}
+            aria-label={`Play ${candidate.title}`}>
+            <span className="readalong-playlist__chapter-name">{candidate.title}</span>
+            <span className="readalong-playlist__chapter-fill" aria-hidden="true"><i style={{ width: `${fill}%` }} /></span>
+          </Button>
+        );
+      })}
+    </div>
   );
+  const chapterPicker = part && parts.length > 1 && (
+    <label className="readalong-playlist__picker-field">
+      <span>Chapter {index + 1} of {parts.length}</span>
+      <select className="ds-select" value={index} onChange={(event) => changePart(Number(event.target.value))}>
+        {parts.map((candidate, candidateIndex) => (
+          <option key={candidate.id} value={candidateIndex}>{candidate.title}</option>
+        ))}
+      </select>
+    </label>
+  );
+  const stage = (
+    <div className="readalong-playlist__stage">
+      {part ? (
+        <div className="readalong-playlist__media" inert={covered || undefined}>
+          <Suspense fallback={<p className="readalong-playlist__empty" role="status">Loading reading…</p>}>{player}</Suspense>
+        </div>
+      ) : <p className="readalong-playlist__empty" role="status">No audio is available for this reading.</p>}
+      {/* Over the stage, not instead of it: the reading stays exactly where
+          it was, so a child who wants to hear a verse again can dismiss this
+          and carry on. `role="status"` because it appears without a tap. */}
+      {card && (
+        <div className="readalong-playlist__finish" role="status" data-testid="readalong-finish">
+          {card.kind === 'code' && (
+            <>
+              <p className="readalong-playlist__finish-lead">You finished the reading. Write these letters on your paper:</p>
+              {/* The whole point of the card, so it is the loudest thing on
+                  the screen — this is a 1280x800 kiosk a child copies from
+                  across a table. The size is CSS; jsdom cannot see it. */}
+              <p className="readalong-playlist__code" data-testid="readalong-code">{card.code}</p>
+              <Button density="compact" className="readalong-playlist__finish-action" onClick={exit}>Done</Button>
+            </>
+          )}
+          {card.kind === 'more' && (
+            <>
+              <p className="readalong-playlist__finish-lead">
+              {card.remaining === 1 ? 'One chapter still needs listening before your letters are ready.'
+                : card.remaining > 1 ? `${card.remaining} chapters still need listening before your letters are ready.`
+                  : 'Keep listening to get the letters for your worksheet.'}
+            </p>
+              <Button density="compact" className="readalong-playlist__finish-action" onClick={() => setFinishAsked(false)}>Keep going</Button>
+            </>
+          )}
+          {card.kind === 'unavailable' && (
+            <>
+              {/* No number, no code, no advice a child can act on alone: the
+                  gate could not be read, and only a grown-up can fix that. */}
+              <p className="readalong-playlist__finish-lead">Something is wrong with this reading. Tell a grown-up.</p>
+              <Button density="compact" className="readalong-playlist__finish-action" onClick={exit}>Done</Button>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+  const controls = part && (
+    <div className="readalong-playlist__controls">
+      <Button density="compact" wrapLabel={false} variant="secondary" className="readalong-playlist__control" onClick={() => changePart(index - 1)} disabled={!index}>
+        {ICONS.prev}<span>Previous</span>
+      </Button>
+      <Button density="compact" wrapLabel={false} variant="secondary" className="readalong-playlist__control" onClick={() => skip(-15)}>
+        {ICONS.rewind}<span>Back 15s</span>
+      </Button>
+      <Button density="compact" wrapLabel={false} variant="primary" className="readalong-playlist__control readalong-playlist__control--primary" onClick={toggle}>
+        {paused ? ICONS.play : ICONS.pause}
+        <span>{complete ? 'Play again' : paused ? 'Play' : 'Pause'}</span>
+      </Button>
+      <Button density="compact" wrapLabel={false} variant="secondary" className="readalong-playlist__control" onClick={() => skip(15)}>
+        {ICONS.forward}<span>Ahead 15s</span>
+      </Button>
+      <Button density="compact" wrapLabel={false} variant="secondary" className="readalong-playlist__control" onClick={() => changePart(index + 1)} disabled={index === parts.length - 1}>
+        {ICONS.next}<span>Next</span>
+      </Button>
+    </div>
+  );
+  if (renderLayout) return renderLayout({ title, chapters, chapterPicker, stage, controls, exit, finish: card?.kind });
   return (
     <section className="readalong-playlist" aria-label={title}>
       <header className="readalong-playlist__topbar">
-        <button type="button" className="readalong-playlist__back" onClick={exit}>{ICONS.back}<span>Back</span></button>
-        <div className="readalong-playlist__chapters" role="group" aria-label={`${title}: chapter ${index + 1} of ${parts.length}`}>
-          {parts.map((candidate, candidateIndex) => {
-            const done = candidateIndex < index || Boolean(progress?.parts?.[candidate.id]?.completedAt);
-            const current = candidateIndex === index;
-            const fill = current ? percent : done ? 100 : 0;
-            return (
-              <button key={candidate.id} type="button"
-                className={`readalong-playlist__chapter${current ? ' is-current' : ''}${done ? ' is-complete' : ''}`}
-                disabled={current}
-                onClick={() => changePart(candidateIndex)}
-                aria-label={`Play ${candidate.title}`}>
-                <span className="readalong-playlist__chapter-name">{candidate.title}</span>
-                <span className="readalong-playlist__chapter-fill" aria-hidden="true"><i style={{ width: `${fill}%` }} /></span>
-              </button>
-            );
-          })}
-        </div>
+        <Button bare className="readalong-playlist__back" onClick={exit}>{ICONS.back}<span>Back</span></Button>
+        {chapters}
       </header>
-      <div className="readalong-playlist__stage">
-        <Suspense fallback={<p className="readalong-playlist__empty">Loading read along…</p>}>{player}</Suspense>
-        {/* Over the stage, not instead of it: the reading stays exactly where
-            it was, so a child who wants to hear a verse again can dismiss this
-            and carry on. `role="status"` because it appears without a tap. */}
-        {card && (
-          <div className="readalong-playlist__finish" role="status" data-testid="readalong-finish">
-            {card.kind === 'code' && (
-              <>
-                <p className="readalong-playlist__finish-lead">You finished the reading. Write these letters on your paper:</p>
-                {/* The whole point of the card, so it is the loudest thing on
-                    the screen — this is a 1280x800 kiosk a child copies from
-                    across a table. The size is CSS; jsdom cannot see it. */}
-                <p className="readalong-playlist__code" data-testid="readalong-code">{card.code}</p>
-                <button type="button" className="readalong-playlist__finish-action" onClick={exit}>Done</button>
-              </>
-            )}
-            {card.kind === 'more' && (
-              <>
-                <p className="readalong-playlist__finish-lead">Keep listening — there is more to hear before your letters are ready.</p>
-                <button type="button" className="readalong-playlist__finish-action" onClick={() => setFinishAsked(false)}>Keep going</button>
-              </>
-            )}
-            {card.kind === 'unavailable' && (
-              <>
-                {/* No number, no code, no advice a child can act on alone: the
-                    gate could not be read, and only a grown-up can fix that. */}
-                <p className="readalong-playlist__finish-lead">Something is wrong with this reading. Tell a grown-up.</p>
-                <button type="button" className="readalong-playlist__finish-action" onClick={exit}>Done</button>
-              </>
-            )}
-          </div>
-        )}
-      </div>
-      <footer className="readalong-playlist__controls">
-        <button type="button" className="readalong-playlist__control" onClick={() => changePart(index - 1)} disabled={!index}>
-          {ICONS.prev}<span>Previous</span>
-        </button>
-        <button type="button" className="readalong-playlist__control" onClick={() => skip(-15)}>
-          {ICONS.rewind}<span>Back 15s</span>
-        </button>
-        <button type="button" className="readalong-playlist__control readalong-playlist__control--primary" onClick={toggle}>
-          {paused ? ICONS.play : ICONS.pause}
-          <span>{complete ? 'Play again' : paused ? 'Play' : 'Pause'}</span>
-        </button>
-        <button type="button" className="readalong-playlist__control" onClick={() => skip(15)}>
-          {ICONS.forward}<span>Ahead 15s</span>
-        </button>
-        <button type="button" className="readalong-playlist__control" onClick={() => changePart(index + 1)} disabled={index === parts.length - 1}>
-          {ICONS.next}<span>Next</span>
-        </button>
-      </footer>
+      {stage}
+      {controls}
     </section>
   );
 }

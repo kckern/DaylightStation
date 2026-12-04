@@ -3,21 +3,13 @@
 // those, never a fresh rgba literal (School.scss). Buttons are TouchButton;
 // no button CSS here beyond placement.
 //
-// Layout (owner, 2026-11-20): a left rail that is always on screen (who, where
-// in the debrief, the way out) and one panel on the right holding the step.
-// The panel's controls sit at its foot, so Next is in the same place on every
-// step. The SchoolActivityFrame "focus" layout centres text; this program sets
-// its own alignment and fills the frame.
-
-.sd-program {
-  box-sizing: border-box;
-  flex: 1 1 auto; align-self: stretch;
-  width: 100%; height: 100%; min-height: 0;
-  display: grid; grid-template-columns: 17rem minmax(0, 1fr); gap: 1.25rem;
-  padding: 1.25rem;
-  background: var(--ds-background); color: var(--ds-text-high);
-  text-align: left;
+// The shared split frame places the progress rail beside the current step.
+.sd-program > .school-activity__content {
+  grid-template-columns: 17rem minmax(0, 1fr);
+  gap: 1.25rem;
 }
+.sd-program .school-activity__navigation { display: flex; min-height: 0; }
+.sd-program .sd-rail { flex: 1; min-width: 0; }
 
 // ── Rail ────────────────────────────────────────────────────────────────────
 .sd-rail {
@@ -200,3 +192,33 @@
 // under the box. The box grows into the space when the band is gone.
 .sd-panel .reflection-response .lang-voice { width: 100%; height: 3.5rem; }
 .sd-panel .reflection-response:not([data-recording]) .lang-voice { display: none; }
+
+
+@container school-activity (max-width: 44rem) {
+  .sd-program > .school-activity__content { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto; align-content: start; gap: 0.75rem; }
+  .sd-program .sd-rail { padding: 0.75rem; gap: 0.5rem; }
+  .sd-rail__learner { gap: 0.5rem; }
+  .sd-rail__learner .piano-avatar { inline-size: 2rem; block-size: 2rem; }
+  .sd-rail__name { font-size: 1.1rem; }
+  .sd-steps { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sd-step { font-size: 0.85rem; padding: 0.3rem; gap: 0.35rem; }
+  .sd-step__mark { inline-size: 1rem; block-size: 1rem; }
+  .sd-step__detail { font-size: 0.8rem; }
+  .sd-rail__foot { flex-direction: row; flex-wrap: wrap; align-items: center; }
+  .sd-rail__foot .ds-touch { width: auto; font-size: 0.9rem; min-height: 44px; padding: 0.4rem 0.65rem; }
+  .sd-panel { overflow: visible; padding: 1rem; }
+  .sd-panel :is(.reflection-response__prompt, .sd-prompt__text, .sd-start__title, .sd-summary__title) { font-size: 1.3rem; }
+  .sd-panel .reflection-response__field { font-size: 1rem; min-height: 7rem; }
+  .sd-panel .ds-touch { min-width: 0; max-width: 100%; font-size: 1rem; }
+  .sd-panel .sd-chips { gap: 0.75rem; }
+  .sd-chips__grid { gap: 0.4rem; }
+  .sd-panel .sd-chips__grid .ds-touch { min-height: 44px; padding: 0.35rem 0.65rem; }
+  .sd-chips__other { font-size: 1rem; padding: 0.65rem 0.75rem; }
+  .sd-controls--stack .ds-touch { min-width: 0; }
+  .sd-summary__head { flex-wrap: wrap; }
+  .sd-summary__stats { grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); }
+}
+
+@media (pointer: coarse) and (hover: none) {
+  .sd-program .ds-touch__key { display: none; }
+}

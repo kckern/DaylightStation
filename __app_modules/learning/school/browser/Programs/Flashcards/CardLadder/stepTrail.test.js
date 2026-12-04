@@ -6,6 +6,13 @@ const round = (phase, extra = {}) => ({ ...base, phase: 'round', round: { index:
 const states = (trail) => Object.fromEntries(trail.steps.map((s) => [s.id, s.state]));
 
 describe('stepTrail — the sitting header\'s Review › Learn › Sort › Quiz › Practice', () => {
+  it('keeps missed-skills review distinct from the daily card goal', () => {
+    expect(stepTrail({ ...base, phase: 'course-review', doneToday: true })).toEqual({
+      current: null, steps: [], subLine: 'Missed-skills review',
+    });
+    expect(stepTrail({ ...base, phase: 'summary', doneToday: true }, { source: 'course-review' }).subLine).toBe('Missed-skills review');
+  });
+
   it('rechecks: Review is lit, round steps ahead (Match too), Practice locked with its note', () => {
     const trail = stepTrail({ ...base, phase: 'rechecks', rechecksLeft: 2, rechecksTotal: 3 });
     expect(trail.current).toBe('review');

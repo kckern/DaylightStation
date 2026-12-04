@@ -25,12 +25,12 @@ import Icon from "../home/icons/Icon.jsx";
 
 import { schoolLog } from "../schoolLog.js";
 import LearnerChoice from "./LearnerChoice.jsx";
-import ScreenHeader from "../shared/ScreenHeader.jsx";
+import { SchoolDialogFrame } from '../portal/SchoolDialogFrame.jsx';
 
 export default function BookShelfDoor({ screenId, roster = [], onLaunch }) {
   const schoolApi = useSchoolApi();
   const [asking, setAsking] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [openingLearner, setOpeningLearner] = useState(null);
   const [error, setError] = useState(null);
   // The shelf is a workspace on a shared panel, so the same rule as everywhere
   // else here: a late answer may not open anything the child has walked away
@@ -42,7 +42,7 @@ export default function BookShelfDoor({ screenId, roster = [], onLaunch }) {
     generation.current += 1;
     inFlight.current = false;
     setAsking(false);
-    setBusy(false);
+    setOpeningLearner(null);
     setError(null);
   }, []);
 
@@ -50,12 +50,17 @@ export default function BookShelfDoor({ screenId, roster = [], onLaunch }) {
     if (inFlight.current) return;
     inFlight.current = true;
     const gen = generation.current;
-    setBusy(true);
+    setOpeningLearner(learnerId);
     setError(null);
-    const result = await schoolApi.bookScans.open({ screenId, learnerId });
+    let result;
+    try {
+      result = await schoolApi.bookScans.open({ screenId, learnerId });
+    } catch {
+      result = { ok: false, status: 0 };
+    }
     if (gen !== generation.current) return;
     inFlight.current = false;
-    setBusy(false);
+    setOpeningLearner(null);
     if (!result.ok || !result.data?.launchTarget?.bookGrant) {
       setError(result.data?.error?.message ?? 'Could not open your books. Try again.');
       schoolLog.bookShelfError('door.open-failed', { status: result.status });
@@ -68,8 +73,9 @@ export default function BookShelfDoor({ screenId, roster = [], onLaunch }) {
     onLaunch({ ...result.data.launchTarget, bookEntry: null, openAdd: true }, learnerId);
   }, [screenId, onLaunch, schoolApi]);
 
-  if (!asking) {
-    return (
+  const openingName = roster.find(learner => learner.id === openingLearner)?.name;
+  return (
+    <>
       <SchoolButton variant="plain"
         type="button"
         className="school-book-door"
@@ -79,26 +85,13 @@ export default function BookShelfDoor({ screenId, roster = [], onLaunch }) {
         <Icon name="english" className="school-book-door__icon" />
         <span className="school-book-door__label">Log a book</span>
       </SchoolButton>
-    );
-  }
-
-  // A SCREEN, not a dialog with a "never mind": the shelf's own header with
-  // Back as the way out, the question as a real title wearing the English
-  // shelf's mark, and the four faces in one row, large, names under them.
-  return (
-    <section className="school-book-scan school-book-scan--who" role="dialog" aria-modal="true" aria-label="Who is logging a book">
-      <div className="school-book-scan__screen">
-        {/* Back stays live while a pick is in flight: a child who walks away
-            mid-answer must still be able to leave, and `close` drops the
-            late answer. */}
-        <ScreenHeader title="Reading" onBack={close} />
-        <div className="school-book-scan__ask">
-          <Icon name="english" className="school-book-scan__ask-icon" />
-          <h2 className="school-book-scan__ask-title">Who&apos;s reading?</h2>
-        </div>
-        <LearnerChoice roster={roster} busy={busy} onChoose={choose} />
-        {error && <p className="school-book-scan__error" role="alert">{error}</p>}
-      </div>
-    </section>
+      {asking && (
+        <SchoolDialogFrame className="school-learner-door" title="Who’s reading?" label="Who is logging a book" onClose={close}
+          feedback={openingLearner && (openingName ? `Opening books for ${openingName}…` : 'Opening the book log…')}>
+          {error && <p className="school-learner-door__error" role="alert">{error}</p>}
+          <LearnerChoice roster={roster} busy={Boolean(openingLearner)} onChoose={choose} />
+        </SchoolDialogFrame>
+      )}
+    </>
   );
 }

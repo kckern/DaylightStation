@@ -17,7 +17,17 @@
 export function diffChars(expected, given) {
   const a = [...String(expected ?? '')];
   const b = [...String(given ?? '')];
+  const parts = [];
+  walkDiff(a, b, (type, i, j) => {
+    const text = type === 'added' ? b[j] : a[i];
+    const last = parts[parts.length - 1];
+    if (last && last.type === type) last.text += text;
+    else parts.push({ type, text });
+  });
+  return parts;
+}
 
+function walkDiff(a, b, visit) {
   // LCS length table.
   const table = Array.from({ length: a.length + 1 }, () => new Uint32Array(b.length + 1));
   for (let i = a.length - 1; i >= 0; i -= 1) {
@@ -28,47 +38,36 @@ export function diffChars(expected, given) {
     }
   }
 
-  const parts = [];
-  const push = (type, text) => {
-    const last = parts[parts.length - 1];
-    if (last && last.type === type) last.text += text;
-    else parts.push({ type, text });
-  };
-
   let i = 0;
   let j = 0;
   while (i < a.length && j < b.length) {
-    if (a[i] === b[j]) { push('same', a[i]); i += 1; j += 1; }
-    else if (table[i + 1][j] >= table[i][j + 1]) { push('removed', a[i]); i += 1; }
-    else { push('added', b[j]); j += 1; }
+    if (a[i] === b[j]) { visit('same', i, j); i += 1; j += 1; }
+    else if (table[i + 1][j] >= table[i][j + 1]) { visit('removed', i, j); i += 1; }
+    else { visit('added', i, j); j += 1; }
   }
-  while (i < a.length) { push('removed', a[i]); i += 1; }
-  while (j < b.length) { push('added', b[j]); j += 1; }
-
-  return parts;
+  while (i < a.length) { visit('removed', i, j); i += 1; }
+  while (j < b.length) { visit('added', i, j); j += 1; }
 }
 
 /**
- * THE CHECK-YOUR-WORK PANEL (2026-09-23): which characters of the learner's
- * attempt and of the answer are shared, so the matching parts can be LIT on
- * both lines. Case-insensitive, because "it" and "It" are the same word to a
- * child checking their work. Each line keeps its own letters and case.
- *
- * Only matches are marked. What differs is left plain rather than drawn in a
- * warning colour: the panel is "see how close you got", not a red pen.
+ * Align whole words for interpretation feedback. Keep the original wording,
+ * case, whitespace and punctuation on each line.
  *
  * @returns {{given: Array<{text: string, match: boolean}>, answer: Array<{text: string, match: boolean}>}}
  */
 export function matchParts(answer, given) {
-  const a = [...String(answer ?? '')];
-  const b = [...String(given ?? '')];
-  // Fold case only where folding keeps each code point one code point, so a
-  // position in the folded string is a position in the original.
-  const fold = (chars) => chars.map((c) => {
-    const lower = c.toLowerCase();
-    return [...lower].length === 1 ? lower : c;
+  const words = (value) => [...String(value ?? '').matchAll(/[\p{L}\p{N}\p{M}]+(?:['’][\p{L}\p{N}\p{M}]+)*/gu)];
+  const a = words(answer);
+  const b = words(given);
+  const wordKey = ([word]) => word.normalize().toLowerCase().replaceAll('’', "'");
+  const sharedAnswer = new Set();
+  const sharedGiven = new Set();
+  walkDiff(a.map(wordKey), b.map(wordKey), (type, i, j) => {
+    if (type === 'same') {
+      sharedAnswer.add(i);
+      sharedGiven.add(j);
+    }
   });
-  const parts = diffChars(fold(a).join(''), fold(b).join(''));
   const out = { given: [], answer: [] };
   const push = (list, text, match) => {
     if (!text) return;
@@ -76,22 +75,19 @@ export function matchParts(answer, given) {
     if (last && last.match === match) last.text += text;
     else list.push({ text, match });
   };
-  let i = 0;
-  let j = 0;
-  for (const part of parts) {
-    const n = [...part.text].length;
-    if (part.type === 'same') {
-      push(out.answer, a.slice(i, i + n).join(''), true);
-      push(out.given, b.slice(j, j + n).join(''), true);
-      i += n; j += n;
-    } else if (part.type === 'removed') {
-      push(out.answer, a.slice(i, i + n).join(''), false);
-      i += n;
-    } else {
-      push(out.given, b.slice(j, j + n).join(''), false);
-      j += n;
-    }
-  }
+  const addLine = (list, value, tokens, shared) => {
+    const text = String(value ?? '');
+    let end = 0;
+    tokens.forEach(({ 0: word, index }, i) => {
+      const separator = text.slice(end, index);
+      push(list, separator, /^\s+$/.test(separator) && shared.has(i - 1) && shared.has(i));
+      push(list, word, shared.has(i));
+      end = index + word.length;
+    });
+    push(list, text.slice(end), false);
+  };
+  addLine(out.answer, answer, a, sharedAnswer);
+  addLine(out.given, given, b, sharedGiven);
   return out;
 }
 

@@ -1,7 +1,7 @@
 import { SchoolButton } from '../portal/SchoolButton.jsx';
 /**
  * Materials catalog grid (spec §2b/§3). Pure presentation: one tile per
- * material -- poster (or a text placeholder when no poster ships), title,
+ * material -- optional poster, title,
  * and a null-safe "N parts · ~M min" meta line. Tap -> detail.
  *
  * Poster src is used exactly as the API sends it, unprefixed: `poster` is
@@ -48,7 +48,7 @@ export default function MaterialGrid({ materials, onSelect }) {
             <SchoolButton variant="plain"
               key={m.id}
               type="button"
-              className={`school-materials__tile${square ? ' school-materials__tile--square' : ''}`}
+              className={['school-materials__tile', square && 'school-materials__tile--square', !m.poster && 'school-materials__tile--text'].filter(Boolean).join(' ')}
               onClick={() => onSelect(m)}
             >
               {m.poster ? (
@@ -59,11 +59,7 @@ export default function MaterialGrid({ materials, onSelect }) {
                   decoding="async"
                   className="school-materials__poster"
                 />
-              ) : (
-                <div className="school-materials__poster school-materials__poster--placeholder">
-                  <span>{m.title}</span>
-                </div>
-              )}
+              ) : null}
               <h3 className="school-materials__title">{m.title}</h3>
               {meta && <p className="school-materials__meta">{meta}</p>}
             </SchoolButton>

@@ -1,3 +1,4 @@
+import { SchoolActivityFrame } from '../../portal/SchoolActivityFrame.jsx';
 import { SchoolButton } from '../../portal/SchoolButton.jsx';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { assignmentSatisfied, cardFace, learnPrompt, RATINGS, recallMatchesAny, resolvePolicy } from "./flashcardEngine.js";
@@ -9,7 +10,15 @@ import "./FlashcardProgram.scss";
  * persistence through `onEvent`; this keeps Language Reels and future programs
  * from inventing a second flashcard progress store.
  */
-export default function FlashcardProgram({ descriptor, onEvent = async () => ({ ok: true }), studyApi = null, onExit = () => {}, resolveAssetUrl = (assetId) => assetId }) {
+export default function FlashcardProgram(props) {
+  return (
+    <SchoolActivityFrame className="flashcard-workspace">
+      <FlashcardStudy {...props} />
+    </SchoolActivityFrame>
+  );
+}
+
+function FlashcardStudy({ descriptor, onEvent = async () => ({ ok: true }), studyApi = null, onExit = () => {}, resolveAssetUrl = (assetId) => assetId }) {
   const deck = descriptor?.deck;
   const policy = useMemo(() => resolvePolicy(descriptor?.policy), [descriptor?.policy]);
   const [mode, setMode] = useState(descriptor?.initialMode || policy.modes[0] || 'cards');
@@ -92,17 +101,19 @@ export default function FlashcardProgram({ descriptor, onEvent = async () => ({ 
     return () => window.clearTimeout(timer);
   }, [autoplay, mode, card, revealed, ratingPending]);
 
-  if (!deck || !Array.isArray(deck.cards) || deck.cards.length === 0) return <section className="flashcard-program flashcard-program--error"><p>This deck has no cards yet.</p><SchoolButton variant="plain" type="button" onClick={onExit}>Back</SchoolButton></section>;
+  if (!deck || !Array.isArray(deck.cards) || deck.cards.length === 0) return <section className="flashcard-program flashcard-program--error"><p>This deck has no cards yet.</p><SchoolButton variant="secondary" type="button" onClick={onExit}>Back</SchoolButton></section>;
   if (tracked && (sessionScope !== scopeKey || openStatus !== 'ready')) return (
     <section className="flashcard-program" aria-busy={openStatus === 'opening'}>
       {openStatus === 'failed' && sessionScope === scopeKey
-        ? <><p role="alert">Your study session could not open. Nothing was recorded.</p><SchoolButton variant="plain" type="button" onClick={() => setOpenAttempt(value => value + 1)}>Try again</SchoolButton></>
+        ? <><p role="alert">Your study session could not open. Nothing was recorded.</p><SchoolButton variant="primary" type="button" onClick={() => setOpenAttempt(value => value + 1)}>Try again</SchoolButton></>
         : <p role="status">Opening your study session…</p>}
-      <SchoolButton variant="plain" type="button" onClick={onExit}>Back</SchoolButton>
+      <SchoolButton variant="secondary" type="button" onClick={onExit}>Back</SchoolButton>
     </section>
   );
-  if (queue.length === 0) return <section className="flashcard-program flashcard-program--summary"><h2>Review complete</h2><p>You reviewed {reviews} cards in this session.</p><SchoolButton variant="plain" type="button" onClick={onExit}>Done</SchoolButton></section>;
-  const complete = assignmentSatisfied({ policy, progress: { activeSeconds, reviews, masteryPercent: descriptor?.masteryPercent, quizRequired: descriptor?.quizRequired, quizPassed: descriptor?.quizPassed } });
+  if (queue.length === 0) return <section className="flashcard-program flashcard-program--summary"><h2>Review complete</h2><p>You reviewed {reviews} {reviews === 1 ? 'card' : 'cards'} in this session.</p><SchoolButton variant="primary" type="button" onClick={onExit}>Done</SchoolButton></section>;
+  const hasAssignmentTarget = policy.activeMinutes > 0 || policy.minimumReviews > 0
+    || policy.masteryPercent !== null || descriptor?.quizRequired === true;
+  const complete = hasAssignmentTarget && assignmentSatisfied({ policy, progress: { activeSeconds, reviews, masteryPercent: descriptor?.masteryPercent, quizRequired: descriptor?.quizRequired, quizPassed: descriptor?.quizPassed } });
   const advance = () => { if (ratingRef.current) return; setRevealed(false); setAnswer(null); setQueue((cards) => cards.length > 1 ? [...cards.slice(1), cards[0]] : cards); setIndex(0); };
   const rate = async (rating) => {
     if (ratingRef.current || (tracked && !sessionId)) return;
@@ -139,8 +150,8 @@ export default function FlashcardProgram({ descriptor, onEvent = async () => ({ 
   const directions = Array.isArray(card?.directions) && card.directions.length ? card.directions : ['front_to_back', 'back_to_front'];
 
   return <section className="flashcard-program" aria-label={deck.title} aria-busy={ratingPending}>
-    <header><div><p>Flashcards</p><h2>{deck.title}</h2></div><SchoolButton variant="plain" type="button" onClick={onExit}>Leave for now</SchoolButton></header>
-    <nav aria-label="Study mode">{policy.modes.map((candidate) => <SchoolButton variant="plain" key={candidate} type="button" className={mode === candidate ? 'is-active' : ''} disabled={ratingPending} onClick={() => { if (!ratingRef.current) setMode(candidate); }}>{candidate}</SchoolButton>)}</nav>
+    <header><div><h2>{deck.title}</h2></div><SchoolButton variant="secondary" type="button" density="compact" onClick={onExit}>Leave for now</SchoolButton></header>
+    <nav aria-label="Study mode">{policy.modes.map((candidate) => <SchoolButton variant="secondary" density="compact" key={candidate} type="button" aria-pressed={mode === candidate} disabled={ratingPending} onClick={() => { if (!ratingRef.current) setMode(candidate); }}>{candidate}</SchoolButton>)}</nav>
     {recordError && <p role="alert">{recordError}</p>}
     {summary?.counts && <p className="flashcard-program__summary" aria-label="Deck progress">{summary.counts.due} due · {summary.counts.new} new · {summary.counts.mastered} mastered</p>}
     {mode === 'test' ? <TestNotice disabled={ratingPending} deck={deck} bank={descriptor?.bank} onEvent={onEvent} /> : <>
@@ -148,17 +159,56 @@ export default function FlashcardProgram({ descriptor, onEvent = async () => ({ 
       {mode === 'learn' ? (activePrompt.kind === 'reveal' && revealed
         ? <CardFace face={face} resolveAssetUrl={resolveAssetUrl} />
         : <LearnCard disabled={ratingPending} prompt={activePrompt} answer={answer} setAnswer={setAnswer} onRecognized={() => { setLearnStage('recall'); setAnswer(null); }} onCorrect={() => rate('good')} onWrong={() => rate('again')} />)
-        : <CardFace face={face} resolveAssetUrl={resolveAssetUrl} />}
-      {mode === 'cards' && <div className="flashcard-program__controls"><SchoolButton variant="plain" type="button" disabled={ratingPending} onClick={() => setRevealed((value) => !value)}>{revealed ? 'Hide answer' : 'Show answer'}</SchoolButton>{directions.length > 1 && <SchoolButton variant="plain" type="button" disabled={ratingPending} onClick={() => setDirection((value) => value === 'front_to_back' ? 'back_to_front' : 'front_to_back')}>Reverse</SchoolButton>}<SchoolButton variant="plain" type="button" disabled={ratingPending} onClick={() => setQueue((cards) => [...cards].sort(() => Math.random() - 0.5))}>Shuffle</SchoolButton><SchoolButton variant="plain" type="button" disabled={ratingPending} aria-pressed={autoplay} onClick={() => setAutoplay((value) => !value)}>{autoplay ? 'Stop autoplay' : 'Autoplay'}</SchoolButton>{revealed && <SchoolButton variant="plain" type="button" disabled={ratingPending} onClick={() => { onEvent({ type: 'self_check', deckId: deck.id, cardId: card.cardId, result: 'again' }); advance(); }}>Show me again</SchoolButton>}<SchoolButton variant="plain" type="button" disabled={ratingPending} onClick={advance}>Next</SchoolButton></div>}
-      {(mode === 'review' || (mode === 'learn' && prompt.kind === 'reveal')) && revealed && <div className="flashcard-program__ratings">{RATINGS.map((rating) => <SchoolButton variant="plain" type="button" key={rating} disabled={ratingPending} onClick={() => rate(rating)}>{rating}{intervals.find((item) => item.rating === rating)?.intervalDays ? ` · ${intervals.find((item) => item.rating === rating).intervalDays}d` : ''}</SchoolButton>)}</div>}
+        : <CardFace face={face} resolveAssetUrl={resolveAssetUrl} cue={mode === 'review' && revealed ? prompt.prompt : null} />}
+      {mode === 'cards' && (
+        <div className="flashcard-program__controls">
+          <div className="flashcard-program__card-actions">
+            <SchoolButton variant={revealed ? 'secondary' : 'primary'} disabled={ratingPending} onClick={() => setRevealed(value => !value)}>
+              {revealed ? 'Hide answer' : 'Show answer'}
+            </SchoolButton>
+            <SchoolButton variant={revealed ? 'primary' : 'secondary'} disabled={ratingPending} onClick={advance}>Next</SchoolButton>
+          </div>
+          <div className="flashcard-program__options" role="group" aria-label="Study options">
+            {directions.length > 1 && <SchoolButton variant="secondary" density="compact" disabled={ratingPending} onClick={() => setDirection(value => value === 'front_to_back' ? 'back_to_front' : 'front_to_back')}>Reverse</SchoolButton>}
+            <SchoolButton variant="secondary" density="compact" disabled={ratingPending} onClick={() => setQueue(cards => [...cards].sort(() => Math.random() - 0.5))}>Shuffle</SchoolButton>
+            <SchoolButton variant="secondary" density="compact" disabled={ratingPending} aria-pressed={autoplay} onClick={() => setAutoplay(value => !value)}>{autoplay ? 'Stop autoplay' : 'Autoplay'}</SchoolButton>
+            {revealed && <SchoolButton variant="secondary" density="compact" disabled={ratingPending} onClick={() => {
+              onEvent({ type: 'self_check', deckId: deck.id, cardId: card.cardId, result: 'again' });
+              advance();
+            }}>Show me again</SchoolButton>}
+          </div>
+        </div>
+      )}
+      {(mode === 'review' || (mode === 'learn' && prompt.kind === 'reveal')) && revealed && (
+        <div className="flashcard-program__rating-panel" role="group" aria-label="Rate your recall">
+          <p>How well did you remember the answer?</p>
+          <div className="flashcard-program__ratings">
+            {RATINGS.map((rating) => {
+              const interval = intervals.find(item => item.rating === rating)?.intervalDays;
+              return (
+                <SchoolButton variant="secondary" key={rating} disabled={ratingPending} onClick={() => rate(rating)}>
+                  {rating}{interval ? ` · ${interval}d` : ''}
+                </SchoolButton>
+              );
+            })}
+          </div>
+        </div>
+      )}
       {mode === 'learn' && directions.length > 1 && <SchoolButton variant="plain" type="button" disabled={ratingPending} onClick={() => setDirection((value) => value === 'front_to_back' ? 'back_to_front' : 'front_to_back')}>Study other direction</SchoolButton>}
-      {(mode === 'review' || (mode === 'learn' && prompt.kind === 'reveal')) && !revealed && <SchoolButton variant="plain" type="button" className="flashcard-program__primary" disabled={ratingPending} onClick={() => setRevealed(true)}>Show answer</SchoolButton>}
+      {(mode === 'review' || (mode === 'learn' && prompt.kind === 'reveal')) && !revealed && <SchoolButton variant="primary" type="button" disabled={ratingPending} onClick={() => setRevealed(true)}>Show answer</SchoolButton>}
     </>}
     {complete && <p className="flashcard-program__complete">Assignment target reached.</p>}
   </section>;
 }
 
-function CardFace({ face, resolveAssetUrl }) { return <article className="flashcard-program__card">{(face?.blocks || []).map((block, index) => <Block key={`${block.type}-${index}`} block={block} resolveAssetUrl={resolveAssetUrl} />)}</article>; }
+function CardFace({ face, resolveAssetUrl, cue }) {
+  return (
+    <article className="flashcard-program__card">
+      {cue && <p className="flashcard-program__cue">{cue}</p>}
+      {(face?.blocks || []).map((block, index) => <Block key={`${block.type}-${index}`} block={block} resolveAssetUrl={resolveAssetUrl} />)}
+    </article>
+  );
+}
 function Block({ block, resolveAssetUrl }) {
   if (block.type === 'text') return <p>{block.text}</p>;
   if (block.type === 'image') return <img src={resolveAssetUrl(block.assetId)} alt={block.alt} />;
@@ -170,9 +220,9 @@ function Block({ block, resolveAssetUrl }) {
 function LearnCard({ disabled = false, prompt, answer, setAnswer, onRecognized, onCorrect, onWrong }) {
   const [recognitionFeedback, setRecognitionFeedback] = useState(null);
   if (prompt.kind === 'reveal') return <article className="flashcard-program__card"><p>{prompt.prompt || 'Study this association.'}</p><p>This card has no text answer to type. Reveal it, then choose a confidence rating.</p></article>;
-  if (prompt.kind === 'recognition') return <article className="flashcard-program__card"><p>{prompt.prompt}</p><p>Choose the matching association.</p><div className="flashcard-program__choices">{prompt.recognitionChoices.map((choice) => <SchoolButton variant="plain" type="button" key={choice} disabled={disabled} onClick={() => { if (recallMatchesAny(choice, prompt.acceptedAnswers)) onRecognized(); else setRecognitionFeedback('Not quite — try another association.'); }}>{choice}</SchoolButton>)}</div>{recognitionFeedback && <p role="status">{recognitionFeedback}</p>}</article>;
+  if (prompt.kind === 'recognition') return <article className="flashcard-program__card"><p>{prompt.prompt}</p><p>Choose the matching association.</p><div className="flashcard-program__choices">{prompt.recognitionChoices.map((choice) => <SchoolButton variant="choice" type="button" key={choice} disabled={disabled} onClick={() => { if (recallMatchesAny(choice, prompt.acceptedAnswers)) onRecognized(); else setRecognitionFeedback('Not quite — try another association.'); }}>{choice}</SchoolButton>)}</div>{recognitionFeedback && <p role="status">{recognitionFeedback}</p>}</article>;
   const correct = answer !== null && recallMatchesAny(answer, prompt.acceptedAnswers);
-  return <article className="flashcard-program__card"><p>{prompt.prompt}</p><label>Type your answer<input disabled={disabled} value={answer ?? ''} onChange={(event) => setAnswer(event.target.value)} /></label>{answer !== null && !correct && <p>Not quite. One accepted answer is: {prompt.acceptedAnswers[0]}</p>}<SchoolButton variant="plain" type="button" disabled={disabled} onClick={() => { if (correct) onCorrect(); else onWrong(); }}>Check answer</SchoolButton></article>;
+  return <article className="flashcard-program__card"><p>{prompt.prompt}</p><label className="flashcard-program__field">Type your answer<input disabled={disabled} value={answer ?? ''} onChange={(event) => setAnswer(event.target.value)} /></label>{answer !== null && !correct && <p>Not quite. One accepted answer is: {prompt.acceptedAnswers[0]}</p>}<SchoolButton variant="primary" type="button" disabled={disabled} onClick={() => { if (correct) onCorrect(); else onWrong(); }}>Check answer</SchoolButton></article>;
 }
 function TestNotice({ disabled = false, deck, bank, onEvent }) {
   const forms = [...new Set(bank?.items?.map((item) => item.type).filter(Boolean) ?? [])];
@@ -182,5 +232,5 @@ function TestNotice({ disabled = false, deck, bank, onEvent }) {
   const toggle = (type) => setTypes((selected) => selected.includes(type) ? selected.filter((item) => item !== type) : [...selected, type]);
   const eligible = bank.items.filter((item) => types.includes(item.type)).length;
   const safeCount = Math.max(1, Math.min(Number(count) || 1, eligible));
-  return <div className="flashcard-program__test"><p>Test uses the course’s graded question bank and its normal review path.</p><label>Questions <input disabled={disabled} type="number" min="1" max={eligible} value={count} onChange={(event) => setCount(event.target.value)} /></label><fieldset><legend>Question forms</legend>{forms.map((type) => <label key={type}><input disabled={disabled} type="checkbox" checked={types.includes(type)} onChange={() => toggle(type)} />{type.replaceAll('_', ' ')}</label>)}</fieldset><SchoolButton variant="plain" type="button" disabled={disabled || !types.length} onClick={() => onEvent({ type: 'start_test', deckId: deck.id, testPlan: { count: safeCount, types } })}>Start graded test</SchoolButton></div>;
+  return <div className="flashcard-program__test"><p>Test uses the course’s graded question bank and its normal review path.</p><label className="flashcard-program__field">Questions <input disabled={disabled} type="number" min="1" max={eligible} value={count} onChange={(event) => setCount(event.target.value)} /></label><fieldset><legend>Question forms</legend>{forms.map((type) => <label key={type}><input disabled={disabled} type="checkbox" checked={types.includes(type)} onChange={() => toggle(type)} />{type.replaceAll('_', ' ')}</label>)}</fieldset><SchoolButton variant="primary" type="button" disabled={disabled || !types.length} onClick={() => onEvent({ type: 'start_test', deckId: deck.id, testPlan: { count: safeCount, types } })}>Start graded test</SchoolButton></div>;
 }

@@ -34,7 +34,7 @@ export default function useVoiceCapture({ onTake, onDenied } = {}) {
   const generationRef = useRef(0);
   const mountedRef = useRef(true);
   // Set by `cancel`: the take being stopped is thrown away rather than handed
-  // back, so a Tab-to-hear-it-again never judges or plays a half-said answer.
+  // back, so a F8-to-hear-it-again never judges or plays a half-said answer.
   const cancelledRef = useRef(false);
   /**
    * The callbacks, read at fire time rather than captured.

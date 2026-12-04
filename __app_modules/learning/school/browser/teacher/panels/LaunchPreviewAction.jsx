@@ -1,6 +1,6 @@
 import { useTeacherWorkspaceApi } from '../../runtime/useSchoolFeatureApi.js';
 import { SchoolButton } from '../../portal/SchoolButton.jsx';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 
 const POPUP_NAME = 'daylight-school-launch-preview';
@@ -10,6 +10,8 @@ const POPUP_FEATURES = 'popup,width=1180,height=820,resizable=yes,scrollbars=yes
 export default function LaunchPreviewAction({ learnerId, subject, label = 'Preview launch card' }) {
   const teacherWorkspaceApi = useTeacherWorkspaceApi();
   const [blockedUrl, setBlockedUrl] = useState(null);
+  const fallback = useRef(null);
+  useEffect(() => { fallback.current?.focus(); }, [blockedUrl]);
   if (!learnerId || !subject) return null;
   // Older test doubles and cutback bundles may not carry the additive helper;
   // keep the URL construction compatible while the server route is additive.
@@ -28,10 +30,11 @@ export default function LaunchPreviewAction({ learnerId, subject, label = 'Previ
   return (
     <span className="teacher-launch-preview-action">
       <SchoolButton variant="plain" type="button" className="teacher-btn teacher-btn--quiet" onClick={open}>{label} ↗</SchoolButton>
-      {blockedUrl && (
-        <a className="teacher-launch-preview-action__fallback" href={blockedUrl} target="_blank" rel="noreferrer">
-          Pop-up blocked — open preview
-        </a>
+      {blockedUrl === url && (
+        <span className="teacher-launch-preview-action__fallback">
+          <span role="status">The browser blocked the preview window.</span>
+          <a ref={fallback} href={url} target="_blank" rel="noreferrer">Open preview in a new tab</a>
+        </span>
       )}
     </span>
   );

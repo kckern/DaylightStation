@@ -1,265 +1,190 @@
-// CheckpointQuizOverlay.scss — the paused-lesson question card, drawn for a
-// sofa. Sibling of `ReadingSessionScreen.scss` and sized the same way: the
-// living-room Shield's WebView is a 960x540 CSS viewport about three metres
-// from the child, so everything is `vh`-relative and nothing depends on a
-// pointer being able to hit it precisely.
-//
-// SELF-CONTAINED ON PURPOSE. `School.scss` is imported by `SchoolApp.jsx` and
-// by nothing else, and it scopes every `--school-*` token to `.school-app` —
-// neither of which exists inside the screen framework. So the `.school-item*`
-// rules the reused quiz components need are restated here, scoped under
-// `.checkpoint-quiz`, at TV sizes rather than the 1280x800 touch-panel sizes
-// School.scss uses. If a class name changes in `quiz/items/*`, it changes here.
-//
-// Roboto Condensed is the house typeface; emphasis comes from scale, colour and
-// the focus ring, never from a second family. No keyframes — the kiosk WebView
-// drops frames under transitions (same rule as School.scss).
-
 .checkpoint-quiz {
   position: absolute;
   inset: 0;
   z-index: 40;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 4vh 4vw;
+  display: grid;
+  place-items: center;
+  padding: clamp(0.5rem, 3vmin, 1.5rem);
   box-sizing: border-box;
+  container: school-checkpoint / inline-size;
+  background: color-mix(in srgb, var(--ds-background) 93%, transparent);
   font-family: 'Roboto Condensed', 'Helvetica Neue', sans-serif;
-  color: #f6f2e8;
-  // Nearly opaque, not fully: the frozen frame behind stays faintly visible so
-  // the interruption reads as part of the lesson rather than a different app.
-  background: rgba(11, 15, 21, 0.94);
 
   p { margin: 0; }
 }
 
-.checkpoint-quiz__card {
-  display: flex;
-  flex-direction: column;
-  gap: 2.2vh;
-  width: 100%;
-  max-width: 84vw;
-  padding: 3.4vh 3.6vw;
-  box-sizing: border-box;
-  border-radius: 2.4vh;
-  background: #1a212c;
-  box-shadow: 0 0 0 0.35vh rgba(246, 242, 232, 0.14);
+.checkpoint-quiz .checkpoint-quiz__frame {
+  max-width: 57rem;
+  height: auto;
+  max-height: 100%;
+  gap: 0;
+  padding: clamp(0.65rem, 3vmin, 1.5rem);
+  border: 1px solid var(--ds-border);
+  border-radius: 14px;
+  background: var(--ds-surface);
+}
+.checkpoint-quiz .checkpoint-quiz__frame > .school-activity__content {
+  flex: 0 1 auto;
+  align-items: stretch;
+  justify-content: start;
+  text-align: start;
+  padding: 0.45rem 0.35rem;
+  scroll-padding: 0.5rem;
 }
 
 .checkpoint-quiz__head {
   display: flex;
   align-items: baseline;
-  gap: 1.6vw;
-}
+  gap: 0.65rem;
+  flex-wrap: wrap;
+  margin-inline: 0.35rem;
+  padding-block-end: 0.45rem;
+  border-bottom: 1px solid var(--ds-border);
 
-.checkpoint-quiz__eyebrow {
-  font-size: 2.6vh;
-  font-weight: 700;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: #ffd479;
+  h2 { margin: 0; font-size: clamp(1rem, 3.4vmin, 1.45rem); }
 }
-
 .checkpoint-quiz__progress,
 .checkpoint-quiz__who {
-  font-size: 2.4vh;
-  font-weight: 700;
-  color: rgba(246, 242, 232, 0.62);
+  font-size: clamp(0.875rem, 3vmin, 1.2rem);
+  color: var(--ds-text-mid);
 }
-
-.checkpoint-quiz__who { margin-left: auto; }
-
-// The question outranks everything else on the screen.
-.checkpoint-quiz .school-item {
-  display: flex;
-  flex-direction: column;
-  gap: 2vh;
+.checkpoint-quiz__who { margin-inline-start: auto; overflow-wrap: anywhere; }
+.checkpoint-quiz__question, .checkpoint-quiz .school-item, .checkpoint-quiz__fault {
+  display: grid;
+  min-width: 0;
+  gap: clamp(0.45rem, 1.8vmin, 0.85rem);
 }
-
-.checkpoint-quiz .school-item__prompt {
-  margin: 0;
-  font-size: 5.4vh;
-  font-weight: 800;
-  line-height: 1.15;
+.checkpoint-quiz :is(.school-item__prompt, .checkpoint-quiz__prompt) {
+  font-size: clamp(1.2rem, 4.6vmin, 2.2rem);
+  font-weight: 750;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
 }
 
 .checkpoint-quiz .school-item__choices {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 1.6vh 1.6vw;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
 }
-
-.checkpoint-quiz .school-item__choice,
-.checkpoint-quiz .school-item__check {
-  min-height: 11vh;
-  padding: 1vh 1.4vw;
-  border: 0.4vh solid rgba(246, 242, 232, 0.22);
-  border-radius: 1.6vh;
-  background: #26303f;
-  color: #f6f2e8;
+.checkpoint-quiz :is(.school-item__choice, .school-item__check, .school-item__chip, .checkpoint-quiz__rewind) {
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: max(var(--ds-control-touch-target), 8.6vh);
+  padding: 0.5rem 0.8rem;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-control-compact-radius);
+  background: var(--ds-surface-alt);
+  color: var(--ds-text-high);
   font-family: inherit;
-  font-size: 3.6vh;
-  font-weight: 700;
-  line-height: 1.15;
-  cursor: pointer;
+  font-size: clamp(1rem, 3.8vmin, 1.6rem);
+  font-weight: 650;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
 }
-
-// THE FOCUS RING. Applied by the overlay as `data-focused` on whatever DOM node
-// the ring is on — the item components are foreign markup and take no prop for
-// it. `:focus` alone is not enough: a TV has no pointer to explain what is
-// selected, so the ring must be loud, and loud enough to survive a photograph
-// of a screen taken from the sofa.
-.checkpoint-quiz [data-focused='true'] {
-  border-color: #ffd479;
-  box-shadow: 0 0 0 0.5vh rgba(255, 212, 121, 0.45);
-  background: #33404f;
-  outline: none;
+// Reserve room for the confirmation label so arming a typical choice keeps
+// the answer grid and rewind action in place.
+.checkpoint-quiz .school-item__choice {
+  display: block;
+  min-height: clamp(3.75rem, 11.5vmin, 4.5rem);
+  text-align: start;
 }
-
-// Armed (one press in, one to go). Distinct from the ring: the ring says
-// "here", this says "this one, press OK again".
 .checkpoint-quiz .school-item__choice--armed {
-  border-color: #7fd6a0;
-  background: #2c4238;
+  border-color: var(--ds-accent);
+  background: color-mix(in srgb, var(--ds-accent) 22%, var(--ds-surface));
+  box-shadow: inset 4px 0 var(--ds-accent);
 }
-
-// The item component's confirm hint says "tap again" — correct on the touch
-// panel it was written for, wrong on a remote. Swapped rather than forked:
-// duplicating MultipleChoiceItem to change four words would fork the arm/latch
-// logic the whole gate depends on. Keep in step with `.school-item__confirm`
-// in `quiz/items/MultipleChoiceItem.jsx`.
+.checkpoint-quiz [data-focused='true'] {
+  outline: 2px solid var(--ds-warning);
+  outline-offset: 2px;
+}
 .checkpoint-quiz .school-item__confirm {
   display: block;
-  margin-top: 0.4vh;
-  font-size: 0;
-
-  &::after {
-    content: 'press OK again';
-    font-size: 2.4vh;
-    font-weight: 700;
-    color: #7fd6a0;
-  }
+  margin-top: 0.2rem;
+  color: var(--ds-text-high);
+  font-size: clamp(0.75rem, 2.6vmin, 1rem);
 }
-
-// The overlay states this in its own words, under the options.
-.checkpoint-quiz .school-item__choice-hint { display: none; }
-
+.checkpoint-quiz[data-submitting='true'] .school-item__choice--armed {
+  border-color: var(--ds-text-mid);
+  background: var(--ds-surface-alt);
+  box-shadow: none;
+}
+.checkpoint-quiz .school-item__choice-hint[role='status'] { color: var(--ds-text-high); }
+.checkpoint-quiz__pending {
+  padding: 0.45rem 0.35rem;
+  color: var(--ds-text-high);
+  font-size: clamp(0.95rem, 3vmin, 1.25rem);
+  text-align: start;
+}
+.checkpoint-quiz .school-item__choice-hint {
+  color: var(--ds-text-mid);
+  font-size: clamp(0.875rem, 3vmin, 1.15rem);
+}
 .checkpoint-quiz .school-item__input {
-  min-height: 8vh;
-  padding: 0 1.2vw;
-  border: 0.3vh solid rgba(246, 242, 232, 0.22);
-  border-radius: 1.2vh;
-  background: #141b24;
-  color: #f6f2e8;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: var(--ds-control-touch-target);
+  padding: 0.4rem 0.65rem;
+  border: 1px solid var(--ds-text-mid);
+  border-radius: var(--ds-control-compact-radius);
+  background: var(--ds-background);
+  color: var(--ds-text-high);
   font-family: inherit;
-  font-size: 3.4vh;
+  font-size: clamp(1rem, 3.8vmin, 1.6rem);
 
-  &--inline { display: inline-block; width: 10vw; }
+  &--inline { display: inline-block; width: min(100%, 10rem); }
 }
+.checkpoint-quiz .school-item--short { grid-template-columns: minmax(0, 1fr) auto; }
+.checkpoint-quiz .school-item--short .school-item__prompt { grid-column: 1 / -1; }
 
 .checkpoint-quiz .school-item__columns {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 1.6vw;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
 }
+.checkpoint-quiz .school-item__col { display: grid; gap: 0.45rem; }
+.checkpoint-quiz .school-item__chip--selected { border-color: var(--ds-accent); }
+.checkpoint-quiz .school-item__chip--paired { opacity: 0.55; }
 
-.checkpoint-quiz .school-item__col {
-  display: flex;
-  flex-direction: column;
-  gap: 1.2vh;
+.checkpoint-quiz__hint, .checkpoint-quiz__notice, .checkpoint-quiz__blocked {
+  font-size: clamp(0.875rem, 3vmin, 1.15rem);
+  line-height: 1.3;
 }
-
-.checkpoint-quiz .school-item__chip {
-  min-height: 8vh;
-  width: 100%;
-  border: 0.3vh solid rgba(246, 242, 232, 0.22);
-  border-radius: 1.2vh;
-  background: #26303f;
-  color: #f6f2e8;
-  font-family: inherit;
-  font-size: 3vh;
-  font-weight: 700;
-
-  &--selected { border-color: #ffd479; }
-  &--paired { opacity: 0.5; }
-}
-
-.checkpoint-quiz__hint {
-  font-size: 2.6vh;
-  color: rgba(246, 242, 232, 0.66);
-}
-
-.checkpoint-quiz__prompt {
-  font-size: 5vh;
-  font-weight: 800;
-  line-height: 1.15;
-}
-
-.checkpoint-quiz__fault {
-  display: flex;
-  flex-direction: column;
-  gap: 1.4vh;
-}
-
-// The escape hatch. Visually a DIFFERENT KIND OF THING from an answer — its own
-// row, its own ink, full width — so a child scanning for "the way out" finds it
-// without reading, and never mistakes it for a fifth answer.
-.checkpoint-quiz__rewind-zone {
-  display: flex;
-  padding-top: 1.4vh;
-  border-top: 0.25vh solid rgba(246, 242, 232, 0.16);
-}
-
-.checkpoint-quiz__rewind {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 1vw;
-  width: 100%;
-  min-height: 10vh;
-  border: 0.4vh solid rgba(120, 176, 255, 0.5);
-  border-radius: 1.6vh;
-  background: #1d2b3d;
-  color: #cfe2ff;
-  font-family: inherit;
-  font-size: 3.4vh;
-  font-weight: 700;
-  cursor: pointer;
-}
-
-.checkpoint-quiz__rewind-glyph { font-size: 4.4vh; line-height: 1; }
-
+.checkpoint-quiz__hint { color: var(--ds-text-mid); }
 .checkpoint-quiz__notice {
-  padding: 1.4vh 1.6vw;
-  border-radius: 1.2vh;
-  font-size: 2.8vh;
-  line-height: 1.25;
-  background: rgba(224, 168, 58, 0.16);
-  color: #ffd479;
-
-  &--error {
-    background: rgba(224, 90, 79, 0.18);
-    color: #ffb4ac;
-  }
+  display: grid;
+  gap: 0.15rem;
+  padding: 0.55rem 0.75rem;
+  border-inline-start: 3px solid var(--ds-warning);
+  background: var(--ds-surface-alt);
 }
-
-.checkpoint-quiz__blocked {
-  font-size: 2.8vh;
-  font-weight: 700;
-  color: #ffd479;
+.checkpoint-quiz__notice--error { border-color: var(--ds-danger); }
+.checkpoint-quiz__blocked { color: var(--ds-warning); }
+.checkpoint-quiz__rewind-zone {
+  display: grid;
+  justify-items: start;
+  gap: 0.45rem;
+  width: 100%;
+  margin-inline: 0.35rem;
+  padding-top: 0.65rem;
+  border-top: 1px solid var(--ds-border);
 }
-
-// The ✓ beat. Its LENGTH belongs to `useMediaLessonSession` — this component
-// paints the tick and waits to be unmounted, and starts no timer of its own.
-.checkpoint-quiz--cleared .checkpoint-quiz__card {
-  align-items: center;
-  text-align: center;
+.checkpoint-quiz .checkpoint-quiz__rewind {
+  font-size: clamp(0.9rem, 3.1vmin, 1.3rem);
+  background: transparent;
 }
+.checkpoint-quiz__rewind-glyph { line-height: 1; }
 
+.checkpoint-quiz--cleared .checkpoint-quiz__frame { max-width: 26rem; }
+.checkpoint-quiz--cleared .checkpoint-quiz__frame > .school-activity__content { text-align: center; }
 .checkpoint-quiz__tick {
-  font-size: 8vh;
-  font-weight: 800;
-  color: #7fd6a0;
+  padding: clamp(0.75rem, 4vmin, 2rem);
+  font-size: clamp(1.5rem, 6vmin, 3rem);
+  font-weight: 750;
+  color: var(--ds-success);
+  span { display: block; font-size: 1.8em; line-height: 1; }
+}
 
-  span { font-size: 12vh; display: block; line-height: 1; }
+@container school-checkpoint (max-width: 33rem) {
+  .checkpoint-quiz .school-item__choices { grid-template-columns: minmax(0, 1fr); }
+  .checkpoint-quiz .checkpoint-quiz__rewind { gap: 0.35rem; white-space: normal; }
 }

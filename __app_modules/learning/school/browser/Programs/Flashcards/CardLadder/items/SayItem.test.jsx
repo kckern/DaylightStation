@@ -246,9 +246,12 @@ describe('SayItem — say-from-cue', () => {
     expect(playSequence).toHaveBeenCalledWith([{ url: 'blob:take', kind: 'take' }, { url: 'resolved:aud-gawi', kind: 'term' }], { trigger: 'auto' });
   });
 
-  it('an upload failure never reveals the term — it has no other source', async () => {
+  it.each([
+    ['server error', async () => ({ ok: false, status: 500, data: null })],
+    ['network error', async () => { throw new Error('network'); }],
+  ])('keeps the take available without revealing the term after a %s', async (_failure, uploadRecording) => {
     const spy = vi.spyOn(cardLadderLog, 'sayRecording').mockImplementation(() => {});
-    const api = makeApi({ uploadRecording: vi.fn(async () => ({ ok: false, status: 500, data: null })) });
+    const api = makeApi({ uploadRecording: vi.fn(uploadRecording) });
     render(
       <SayItem
         item={sayFromCueItem}
@@ -265,6 +268,9 @@ describe('SayItem — say-from-cue', () => {
     await act(async () => { await captured.onTake({ blob, durationMs: 2000 }); });
     expect(screen.queryByText('가위')).toBeNull();
     expect(playSequence).toHaveBeenCalledWith([{ url: 'blob:take', kind: 'take' }], { trigger: 'auto' });
+    expect(screen.getByRole('status')).toHaveTextContent('Couldn’t confirm your recording was saved.');
+    fireEvent.click(screen.getByRole('button', { name: /hear take/i }));
+    expect(playClip).toHaveBeenCalledWith('blob:take', 'take');
     // The take still happened — Next replaces Skip even though nothing revealed.
     expect(screen.getByRole('button', { name: /next/i })).toBeInTheDocument();
     spy.mockRestore();
@@ -471,13 +477,13 @@ describe('SayItem — Space is the forward action, never a skip', () => {
     expect(onRespond).toHaveBeenCalledWith({ done: true }, { micOff: true });
   });
 
-  it('say-from-cue audio cue: Tab replays the cue, and its Listen hints Tab', () => {
+  it('say-from-cue audio cue: F2 replays the cue, and its Listen hints F2', () => {
     const item = { ...sayFromCueItem, id: 's6', cue: { type: 'audio' }, assets: { image: null, audio: null, glossAudio: 'g-aud' } };
     renderSay({ item, mode: 'say-from-cue' });
     playClip.mockClear();
-    expect(fireEvent.keyDown(window, { key: 'Tab', code: 'Tab' })).toBe(false);
+    expect(fireEvent.keyDown(window, { key: 'F2', code: 'F2' })).toBe(false);
     expect(playClip).toHaveBeenCalledWith('g-aud', 'gloss');
-    expect(hintOf(/listen/i)).toBe('Tab');
+    expect(hintOf(/listen/i)).toBe('F2');
   });
 });
 
@@ -510,38 +516,38 @@ describe('SayItem — ArrowLeft = Record again', () => {
   });
 });
 
-// Fable review (owner rulings 2026-09-23): Tab = hear it on every item with any
+// Fable review (owner rulings 2026-09-23): F2 = hear it on every item with any
 // audio; Space never skips — with no mic the forward button is Next, and it is
 // an answer (item.answered, micOff), never a skip.
-describe('SayItem — Tab hears the model; no Space-Skip', () => {
-  const tab = () => fireEvent.keyDown(window, { key: 'Tab', code: 'Tab' });
+describe('SayItem — F2 hears the model; no Space-Skip', () => {
+  const f2 = () => fireEvent.keyDown(window, { key: 'F2', code: 'F2' });
 
-  it('say-after: Tab replays the term audio (prevented), and a Hear it button hints Tab', () => {
+  it('say-after: F2 replays the term audio (prevented), and a Hear it button hints F2', () => {
     renderSay({ item: sayAfterItem, mode: 'say-after' });
     playClip.mockClear();
-    expect(tab()).toBe(false);
+    expect(f2()).toBe(false);
     expect(playClip).toHaveBeenCalledWith('aud-gawi', 'term');
-    expect(hintOf(/hear it/i)).toBe('Tab');
+    expect(hintOf(/hear it/i)).toBe('F2');
     fireEvent.click(screen.getByRole('button', { name: /hear it/i }));
     expect(playClip).toHaveBeenCalledTimes(2);
   });
 
-  it('read-aloud: nothing to hear before the take; after the reveal Tab plays the revealed audio', async () => {
+  it('read-aloud: nothing to hear before the take; after the reveal F2 plays the revealed audio', async () => {
     const api = makeApi({ uploadRecording: vi.fn(async () => ({ ok: true, status: 200, data: { take: 1, reveal: { term: '가위', audio: 'rev-aud' } } })) });
     render(<SayItem item={readAloudItem} mode="read-aloud" langs={langs} resolveAssetUrl={(x) => x} onRespond={vi.fn()} api={api} sittingId="sit1" userId="kid" />);
     expect(screen.queryByRole('button', { name: /hear it/i })).toBeNull();
     await takeArrives();
     playClip.mockClear();
-    expect(tab()).toBe(false);
+    expect(f2()).toBe(false);
     expect(playClip).toHaveBeenCalledWith('rev-aud', 'term');
-    expect(hintOf(/hear it/i)).toBe('Tab');
+    expect(hintOf(/hear it/i)).toBe('F2');
   });
 
-  it('Tab plays nothing while the mic is open', () => {
+  it('F2 plays nothing while the mic is open', () => {
     recorderState.phase = 'recording';
     renderSay({ item: sayAfterItem, mode: 'say-after' });
     playClip.mockClear();
-    tab();
+    f2();
     expect(playClip).not.toHaveBeenCalled();
   });
 
@@ -550,6 +556,7 @@ describe('SayItem — Tab hears the model; no Space-Skip', () => {
     const skipped = vi.spyOn(cardLadderLog, 'itemSkipped').mockImplementation(() => {});
     const onRespond = vi.fn();
     renderSay({ onRespond });
+    expect(screen.getByText('Microphone unavailable. Choose Next to continue without recording.')).toBeVisible();
     expect(screen.queryByRole('button', { name: /skip/i })).toBeNull();
     expect(hintOf(/next/i)).toBe('Space');
     fireEvent.keyDown(window, { key: '\\', code: 'Backslash' });

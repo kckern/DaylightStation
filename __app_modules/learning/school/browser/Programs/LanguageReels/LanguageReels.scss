@@ -1,14 +1,62 @@
-.language-reels-program { min-height: 100%; }
-.language-reels__stage { display: flex; flex-direction: column; gap: 1rem; max-width: 48rem; margin: 0 auto; font-size: 1.1rem; }
+.language-reels-program {
+  container: school-reel / inline-size;
+  --reel-column: 48rem;
+
+  > :is(.school-activity__header, .school-activity__progress, .school-activity__actions, .school-activity__feedback) {
+    width: min(100%, var(--reel-column)); margin-inline: auto;
+  }
+  > .school-activity__header { padding-block-end: 0.5rem; border-bottom: 1px solid var(--ds-border); }
+  .ds-touch {
+    min-width: 0; min-height: var(--ds-control-touch-target);
+    padding: 0.5rem 0.85rem;
+    font-size: 1rem; border-radius: var(--ds-control-compact-radius);
+  }
+  .school-activity__identity .ds-touch { color: var(--ds-text-mid); }
+  > .school-activity__content { flex: 0 1 auto; padding: 0.15rem 0.2rem 0.25rem; }
+  > .school-activity__actions { justify-content: flex-start; padding-block-start: 0.75rem; border-top: 1px solid var(--ds-border); }
+}
+.language-reels__progress { display: grid; gap: 0.15rem; }
+.language-reels__progress span, .language-reels__counter, .language-reels__hint {
+  color: var(--ds-text-mid); font-size: 0.95rem;
+}
+.language-reels__progress h2 { margin: 0; font-size: 1.3rem; }
+.language-reels__stage, .language-reels__error {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 0.75rem;
+  width: min(100%, var(--reel-column)); margin: 0 auto;
+}
+.language-reels__stage :is(h2, p), .language-reels__error p { margin: 0; }
+.language-reels__error {
+  box-sizing: border-box; padding: 0.75rem; margin-bottom: 0.75rem;
+  border: 1px solid var(--ds-danger); border-radius: 12px;
+}
+.language-reels__card {
+  box-sizing: border-box; width: 100%; padding: clamp(1rem, 6cqi, 2.5rem);
+  display: grid; gap: 0.65rem;
+  border: 1px solid var(--ds-border); border-radius: 14px; background: var(--ds-surface);
+}
 .language-reels__audio { width: 100%; height: 54px; }
-.language-reels__video { width: 100%; max-height: 55vh; border-radius: 12px; background: var(--school-bg); }
-.language-reels__counter, .language-reels__hint { margin: 0; color: var(--school-muted); font-size: .92rem; }
-.language-reels__term, .language-reels__prompt { margin: 0; font-size: clamp(1.55rem, 4vw, 2.25rem); line-height: 1.35; }
-.language-reels__example { margin: 0; font-size: 1.35rem; }
-.language-reels__choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .7rem; }
-.language-reels__choice { min-height: 58px; padding: .6rem 1rem; border: 1px solid var(--school-border); border-radius: 12px; background: var(--school-surface); color: var(--school-fg); font: inherit; }
-// Right/wrong are the design system's status edges on the Portal surface, not a
-// second light palette: the choice stays readable and the edge carries the verdict.
-.language-reels__choice.is-right { border: 2px solid var(--ds-success); }.language-reels__choice.is-wrong { border: 2px solid var(--school-danger); }
-.language-reels__feedback { margin: 0; color: var(--school-danger); font-weight: 700; }.language-reels__recording { color: var(--school-danger); font-weight: 700; }.language-reels__actions { display: flex; flex-wrap: wrap; gap: .7rem; }
-@media (max-width: 540px) { .language-reels__choices { grid-template-columns: 1fr; } }
+.language-reels__video { width: 100%; max-height: 50dvh; aspect-ratio: 16 / 9; border-radius: 12px; background: var(--ds-surface); }
+.language-reels__video--preview { display: block; max-width: 26rem; margin-block: 0.5rem; }
+.language-reels__scene-preview {
+  width: 100%; border-top: 1px solid var(--ds-border);
+  summary {
+    width: fit-content; min-height: var(--ds-control-touch-target);
+    align-content: center; cursor: pointer; color: var(--ds-text-mid);
+    &:focus-visible { outline: 2px solid var(--ds-accent); outline-offset: 2px; }
+  }
+}
+.language-reels__recording-label { display: grid; width: 100%; gap: 0.25rem; color: var(--ds-text-mid); }
+.language-reels__term, .language-reels__prompt { font-size: clamp(1.3rem, 4cqi, 2rem); line-height: 1.35; overflow-wrap: anywhere; }
+.language-reels__example { font-size: 1.15rem; }
+.language-reels__choices { width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.55rem; }
+.language-reels__choices .language-reels__choice {
+  min-width: 0; min-height: 48px; text-align: start; justify-content: start; overflow-wrap: anywhere;
+}
+.language-reels__choice.is-right { border-color: var(--ds-success); }
+.language-reels__choice.is-wrong { border-color: var(--ds-danger); }
+.language-reels__feedback, .language-reels__recording { color: var(--ds-danger); font-weight: 600; }
+.language-reels__actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+@container school-reel (max-width: 34rem) {
+  .language-reels__choices { grid-template-columns: minmax(0, 1fr); }
+  .language-reels-program > .school-activity__actions > button { max-width: 100%; }
+}

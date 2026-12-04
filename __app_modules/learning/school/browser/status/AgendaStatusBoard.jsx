@@ -191,7 +191,7 @@ function Disc({ segment, onOpen }) {
     <SchoolButton variant="plain"
       type="button"
       className="school-status-board__pill-door"
-      aria-label={`Open ${segment.label}`}
+      aria-label={`Open ${labelForSegment(segment)}`}
       onClick={() => onOpen(segment)}
     >
       {icon}
@@ -228,6 +228,11 @@ function Pins({ segments, onOpen = null }) {
                 data-elective={segment.elective ? 'true' : undefined}
               >
                 <Disc segment={segment} onOpen={onOpen} />
+                {segment.state === 'needs-retry' && (
+                  <span className="school-status-board__retry-mark" aria-hidden="true">
+                    <Icon name="restart" />
+                  </span>
+                )}
                 {segment.extraCount > 0 && (
                   <span className="school-status-board__extra" aria-hidden="true">
                     +{segment.extraCount}
@@ -305,27 +310,32 @@ function DayCount({ summary }) {
   if (!summary || summary.total <= 0) return null;
   // The server's verdict, when present, decides the check mark — the same
   // answer the agenda, term grid and day-complete gate give (one source).
-  const finished = summary.serverDone ?? (summary.done >= summary.total);
-  if (finished) {
+  const status = dayStatus(summary);
+  if (status === 'Done for the day') {
     return (
       <span className="school-status-board__check" data-testid="board-day-done" role="img" aria-label="Done for the day">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.2 4.2L19 7" fill="none" stroke="currentColor" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round" /></svg>
       </span>
     );
   }
+  if (status === 'More work due') {
+    return <span className="school-status-board__more-due">{status}</span>;
+  }
   return (
-    <span
-      className="school-status-board__left"
-      data-testid="board-day-count"
-      role="progressbar"
-      aria-valuemin={0}
-      aria-valuemax={summary.total}
-      aria-valuenow={summary.done}
-      aria-label={`${summary.done} of ${summary.total} done`}
-    >
-      {/* Server says work is owed though every disc reads green: never "0 left". */}
-      {summary.serverDone === false ? Math.max(1, summary.total - summary.done) : summary.total - summary.done}
-    </span>
+    <div className="school-status-board__day-tally">
+      <span
+        className="school-status-board__left"
+        data-testid="board-day-count"
+        role="progressbar"
+        aria-valuemin={0}
+        aria-valuemax={summary.total}
+        aria-valuenow={summary.done}
+        aria-label={`${summary.done} of ${summary.total} done`}
+      >
+        {summary.total - summary.done}
+      </span>
+      <span aria-hidden="true">Left</span>
+    </div>
   );
 }
 
@@ -1069,30 +1079,19 @@ export default function AgendaStatusBoard({ kids = NO_KIDS, day, onOpenSegment =
     <div className={`school-status-board${onOpenRewards ? ' school-status-board--personal-rewards' : ''}`} data-testid="agenda-status-board">
       {/* One card per student, equal height whether or not a plan loaded —
           the board is a wall fixture, and four uneven rows read as broken. */}
-      <ul className="school-status-board__rows">
+      <ul className="school-status-board__rows" aria-label="Today’s school progress">
         {visible.map(({ kid, summary, loading }) => (
           <li
             key={kid.id}
             className={`school-status-board__row${loading ? ' is-loading' : ''}`}
             data-status={summary ? dayStatus(summary) : null}
-            data-complete={summary && summary.total > 0 && summary.done >= summary.total ? 'true' : 'false'}
+            data-complete={summary && dayStatus(summary) === 'Done for the day' ? 'true' : 'false'}
             aria-busy={loading ? 'true' : undefined}
           >
-            {/* THE NAME RIDES WITH THE FACE. Together they are one rail — who
-                this card belongs to — which frees the whole width of the card
-                for the day itself, and lets the avatar grow into the height
-                the name used to take out of the row. */}
             <div className="school-status-board__rail">
-              <span className="school-status-board__name">{kid.name}</span>
               <ProfileAvatar id={kid.id} name={kid.name} size={192} />
+              <span className="school-status-board__name">{kid.name}</span>
             </div>
-            {/* THE DAY: the assignments as a bowling-pin triangle, with how
-                many are left beside them. The card reads left to right —
-                who, today, coins, the last two weeks — and each partition is
-                one thing with its own number inside it, not a count floating
-                away from the thing it counts. No "Today" heading: the
-                position names it; the label is kept for anyone reading the
-                page rather than looking at it. */}
             <div className="school-status-board__day" data-testid="board-day" role="group" aria-label="Today">
               {/* Only when there is a count or pins to hold: a rest day or a
                   plan-less card would otherwise carry an empty row above its
@@ -1100,7 +1099,7 @@ export default function AgendaStatusBoard({ kids = NO_KIDS, day, onOpenSegment =
                   measured against what is left beside the count. */}
               {(loading || (summary && (summary.total > 0 || summary.segments.length > 0))) && (
                 <div className="school-status-board__today">
-                  {loading ? null : <DayCount summary={summary} />}
+                  {!loading && <DayCount summary={summary} />}
                   <div className="school-status-board__pins-room">
                     {loading ? (
                       // SKELETON PINS while the plan is in flight — a three-disc
@@ -1143,13 +1142,16 @@ export default function AgendaStatusBoard({ kids = NO_KIDS, day, onOpenSegment =
             </div>
             <div className="school-status-board__coins" data-testid="board-coins">
               {onOpenRewards ? (
-                <RewardsChest name={kid.name}
-                  disabled={Boolean((openingRewardsFor && openingRewardsFor !== kid.id) || (rewardsReady && !rewardsReady[kid.id]))}
-                  onBeginOpening={() => {
-                    schoolLog.selfService('board.rewards-opening', { learnerId: kid.id });
-                    setOpeningRewardsFor(kid.id);
-                  }}
-                  onOpen={() => { setOpeningRewardsFor(null); onOpenRewards(kid.id); }} />
+                <>
+                  <RewardsChest name={kid.name}
+                    disabled={Boolean((openingRewardsFor && openingRewardsFor !== kid.id) || (rewardsReady && !rewardsReady[kid.id]))}
+                    onBeginOpening={() => {
+                      schoolLog.selfService('board.rewards-opening', { learnerId: kid.id });
+                      setOpeningRewardsFor(kid.id);
+                    }}
+                    onOpen={() => { setOpeningRewardsFor(null); onOpenRewards(kid.id); }} />
+                  <span aria-hidden="true" className="school-status-board__door-label">Rewards</span>
+                </>
               ) : onOpenBank && (figureInWeek(earnings[kid.id], studyDay) || Number.isFinite(gold[kid.id])) ? (
                 // The coin cell is the door to this kid's bank screen: a real
                 // button, so keyboard/OK reach it. Opening the bank starts no
@@ -1185,6 +1187,7 @@ export default function AgendaStatusBoard({ kids = NO_KIDS, day, onOpenSegment =
                   onClick={() => openTerm(kid.id)}
                 >
                   <TwoWeeks term={terms[kid.id]} anchor={day ?? terms[kid.id]?.today} />
+                  <span aria-hidden="true" className="school-status-board__door-label">Term</span>
                 </SchoolButton>
               ) : (
                 <TwoWeeks term={terms[kid.id]} anchor={day ?? terms[kid.id]?.today} />

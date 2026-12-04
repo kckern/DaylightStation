@@ -1,3 +1,4 @@
+import { SchoolActivityFrame } from '../portal/SchoolActivityFrame.jsx';
 import { SchoolButton } from '../portal/SchoolButton.jsx';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSchoolApi } from '../runtime/useSchoolApi.js';
@@ -23,7 +24,15 @@ const ITEM_COMPONENTS = {
  * retries can improve understanding, but never rewrite that initial score.
  * Feedback acknowledgement and continuation are separate evidence calls.
  */
-export default function LearningProbeRunner({ module, learning = {}, onExit }) {
+export default function LearningProbeRunner(props) {
+  return (
+    <SchoolActivityFrame layout="focus" className="school-runner-frame">
+      <LearningProbeContent {...props} />
+    </SchoolActivityFrame>
+  );
+}
+
+function LearningProbeContent({ module, learning = {}, onExit }) {
   const schoolApi = useSchoolApi();
   const { status, currentUser, isGuest } = useSchoolProfile();
   const bank = module?.bank;
@@ -160,9 +169,11 @@ export default function LearningProbeRunner({ module, learning = {}, onExit }) {
         <h2>{module.title ?? bank.title}</h2>
         <p className="school-runner__score">Initial check: {initialCorrect} / {bank.items.length}</p>
         <p className="school-probe__improvement">
-          {retryCount > 0
-            ? `${improvedCount} of ${retryCount} retry responses were correct after feedback.`
-            : 'No retry was needed.'}
+          {retryCount === 1 && improvedCount === 1
+            ? 'You got it right on the second try.'
+            : retryCount > 0
+              ? `${improvedCount} of ${retryCount} retry ${retryCount === 1 ? 'response was' : 'responses were'} correct after feedback.`
+              : 'No retry was needed.'}
         </p>
         <LearningReflectionPrompt
           activity={{ id: module.bankId, sessionId }}
@@ -177,7 +188,7 @@ export default function LearningProbeRunner({ module, learning = {}, onExit }) {
       <div className="school-runner school-runner--error" data-testid="session-lost">
         <h2>{module.title ?? bank.title}</h2>
         <p>This check took a long break and timed out. Your answers so far are saved — you can try it again from the start.</p>
-        <SchoolButton variant="plain" type="button" className="school-runner__done" onClick={onExit}>Back</SchoolButton>
+        <SchoolButton variant="secondary" type="button" onClick={onExit}>Back</SchoolButton>
       </div>
     );
   }
@@ -186,16 +197,16 @@ export default function LearningProbeRunner({ module, learning = {}, onExit }) {
       <div className="school-runner school-runner--error" data-testid="probe-open-failed">
         <h2>{module.title ?? bank.title}</h2>
         <p>This one wouldn&rsquo;t open. Tell a grown-up, or try again in a bit.</p>
-        <SchoolButton variant="plain" type="button" className="school-runner__done" onClick={onExit}>Back</SchoolButton>
+        <SchoolButton variant="secondary" type="button" onClick={onExit}>Back</SchoolButton>
       </div>
     );
   }
-  if (!sessionId) return <div className="school-runner"><p className="school-runner__loading">Loading check…</p></div>;
+  if (!sessionId) return <div className="school-runner"><p className="school-runner__loading" role="status">Loading check…</p></div>;
   if (!item || !ItemComponent) {
     return (
       <div className="school-runner school-probe">
         <p>This one won&rsquo;t work on this screen. Tell a grown-up what happened.</p>
-        <SchoolButton variant="plain" type="button" className="school-runner__done" onClick={onExit}>Return</SchoolButton>
+        <SchoolButton variant="secondary" type="button" onClick={onExit}>Return</SchoolButton>
       </div>
     );
   }
@@ -216,14 +227,18 @@ export default function LearningProbeRunner({ module, learning = {}, onExit }) {
         item={displayItem}
         onSubmit={submit}
         verdict={verdict?.unrecorded ? null : verdict}
+        showVerdict={false}
       />
       {verdict?.unrecorded && (
-        <SchoolButton variant="plain" type="button" className="school-runner__next" onClick={retryUnrecorded}>Retry same answer</SchoolButton>
+        <SchoolButton variant="secondary" type="button" onClick={retryUnrecorded}>Retry same answer</SchoolButton>
       )}
       {verdict && !verdict.unrecorded && (
         <div className={`school-probe__feedback${verdict.correct ? ' is-correct' : ' is-corrective'}`}>
           <strong>{feedbackLead(item, verdict.correct)}</strong>
-          <p>{item.feedback?.explanation}</p>
+          {item.type === 'multiple_choice' && !verdict.correct && verdict.expected && (
+            <p>Correct answer: <strong>{verdict.expected}</strong></p>
+          )}
+          {item.feedback?.explanation && <p>{item.feedback.explanation}</p>}
           {outOfTries && (
             <p className="school-probe__out-of-tries" data-testid="probe-out-of-tries">
               That&rsquo;s all the tries for this one — the answer above is the one to remember.
@@ -231,11 +246,11 @@ export default function LearningProbeRunner({ module, learning = {}, onExit }) {
           )}
           <div className="school-probe__actions">
             {canRetry && (
-              <SchoolButton variant="plain" type="button" disabled={savingInteraction} onClick={() => continueAfterFeedback('retry')}>
+              <SchoolButton variant="primary" type="button" busy={savingInteraction} onClick={() => continueAfterFeedback('retry')}>
                 Try again
               </SchoolButton>
             )}
-            <SchoolButton variant="plain" type="button" disabled={savingInteraction} onClick={() => continueAfterFeedback('continue')}>
+            <SchoolButton variant={canRetry ? 'secondary' : 'primary'} type="button" disabled={savingInteraction} onClick={() => continueAfterFeedback('continue')}>
               {canRetry ? 'Continue without retry' : 'Continue'}
             </SchoolButton>
           </div>

@@ -12,12 +12,23 @@ export const SESSION_PROGRESS_STATES = { DONE_STATES, IN_FLIGHT_STATES };
 export function presentSessionState(sessionState = {}) {
   const state = sessionState?.state ?? sessionState?.status ?? null;
   const outcome = sessionState?.outcome?.result ?? sessionState?.result ?? null;
+  const reason = sessionState?.outcome?.reason;
 
   // Once the retry is actually open, that state is more specific than the
   // parent outcome that caused it and must win the wording.
   if (state === 'remediation_opened') return {
     label: 'Another try assigned', tone: 'active', dayStatus: 'in-progress', complete: false,
     description: 'A follow-up attempt is ready for the learner.',
+  };
+  if (outcome === 'needs_remediation' && ['companion_incomplete', 'companion_code_wrong'].includes(reason)) return {
+    label: reason === 'companion_incomplete' ? 'Finish code needed' : 'Finish code needs correction',
+    tone: 'attention', dayStatus: 'done', complete: false, useExistingSheet: true,
+    description: 'Have the learner enter the finish code and rescan the same worksheet.',
+  };
+  if (outcome === 'needs_remediation' && reason === 'companion_code_exhausted') return {
+    label: 'New worksheet needed', tone: 'attention', dayStatus: 'done', complete: false,
+    retakeLabel: 'Offer a fresh worksheet',
+    description: 'The finish-code row is full. The learner needs a fresh worksheet to enter the code again.',
   };
   if (outcome === 'needs_remediation') return {
     label: 'Needs another try', tone: 'attention', dayStatus: 'done', complete: false,

@@ -6,7 +6,14 @@
  */
 import { INTERVENTIONS } from "../interventions.js";
 
-export default function InterventionsIndex({ learnerId = null, scopes = null }) {
+const schoolToolSections = {
+  'curriculum-change': '#fix-lessons',
+  'stuck-session': '#fix-lessons',
+  'active-changes': '#fix-lessons',
+  'bulk-regrade': '#fix-maintenance',
+};
+
+export default function InterventionsIndex({ learnerId = null, scopes = null, schoolSections = false }) {
   const items = scopes ? INTERVENTIONS.filter((item) => scopes.includes(item.scope)) : INTERVENTIONS;
   return (
     <section className="teacher-panel teacher-interventions">
@@ -14,13 +21,14 @@ export default function InterventionsIndex({ learnerId = null, scopes = null }) 
       <p className="teacher-muted">Use the narrowest one that matches what actually happened. Every change is recorded with your name and a reason.</p>
       <ul className="teacher-interventions__list">
         {items.map((item) => {
-          const href = item.href && (item.scope === 'learner' ? (learnerId ? item.href(learnerId) : null) : item.href());
+          const localHref = schoolSections && schoolToolSections[item.id];
+          const href = localHref || (item.href && (item.scope === 'learner' ? (learnerId ? item.href(learnerId) : null) : item.href()));
           return (
             <li key={item.id}>
               {href ? <a className="teacher-interventions__label" href={href}>{item.label}</a>
                 : <strong className="teacher-interventions__label">{item.label}</strong>}
               <span className="teacher-interventions__when">{item.useWhen}</span>
-              <small className="teacher-interventions__where">{item.where}</small>
+              {!localHref && <small className="teacher-interventions__where">{item.where}</small>}
             </li>
           );
         })}

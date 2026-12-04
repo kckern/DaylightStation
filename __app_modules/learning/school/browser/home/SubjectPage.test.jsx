@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, within, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, within, waitFor } from '@testing-library/react';
+import LibraryPage from './LibraryPage.jsx';
 import SubjectPage from "./SubjectPage.jsx";
 import { schoolApi } from "../schoolApi.js";
 
@@ -9,6 +10,7 @@ import { schoolApi } from "../schoolApi.js";
 // stubbed.
 vi.mock("../schoolApi.js", () => ({
   schoolApi: {
+    banks: vi.fn(async () => ({ ok: true, data: [] })),
     materialUnits: vi.fn(async () => ({ ok: true, status: 200, data: { units: [] } })),
     quizRequests: vi.fn(async () => ({ ok: true, status: 200, data: [] })),
     materialProgress: vi.fn(async () => ({ ok: true, status: 200, data: [] })),
@@ -84,7 +86,7 @@ describe('SubjectPage', () => {
       />
     );
     // The detail replaced the catalog — wait for MaterialDetail's async fetch.
-    await screen.findByText('No units yet.');
+    await screen.findByText('No episodes yet.');
     expect(screen.queryByText('Apps')).not.toBeInTheDocument();
     expect(screen.queryByText('Practice')).not.toBeInTheDocument();
     expect(screen.queryByText('Watch')).not.toBeInTheDocument();
@@ -176,6 +178,24 @@ describe('SubjectPage', () => {
       />
     );
     expect(container.querySelector('.school-skel__poster')).not.toBeNull();
+    expect(screen.getByRole('status')).toHaveTextContent('Loading Math & Money…');
     expect(screen.queryByText('Nothing on this shelf yet.')).toBeNull();
   });
+});
+
+
+it('keeps Library practice on the shelf while a material detail uses the shared workspace', async () => {
+  render(<LibraryPage library={{ materials: shelf.materials }} onLaunch={vi.fn()} />);
+  const practice = await screen.findByRole('heading', { name: 'Practice' });
+  expect(practice.closest('.school-activity')).toHaveAttribute('data-layout', 'workspace');
+  fireEvent.click(screen.getByRole('button', { name: /Big History/ }));
+  expect(await screen.findByText('No episodes yet.')).toBeInTheDocument();
+  expect(screen.queryByRole('heading', { name: 'Practice' })).toBeNull();
+});
+
+it('lets a learner retry the Library practice collection after a failed read', async () => {
+  schoolApi.banks.mockResolvedValueOnce({ ok: false, status: 503, data: null });
+  render(<LibraryPage library={{ materials: [] }} onLaunch={vi.fn()} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
+  expect(await screen.findByText('No quizzes here yet.')).toBeInTheDocument();
 });

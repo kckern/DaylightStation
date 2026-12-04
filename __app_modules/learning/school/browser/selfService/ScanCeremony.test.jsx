@@ -51,10 +51,10 @@ describe('ScanCeremony', () => {
     expect(playTone).toHaveBeenLastCalledWith('error');
   });
 
-  it('calls onDismiss when the banner is tapped', () => {
+  it('calls onDismiss when Dismiss is activated', () => {
     const onDismiss = vi.fn();
     render(<ScanCeremony tone="success" title="Scored!" detail="Printing." at={1} onDismiss={onDismiss} />);
-    fireEvent.click(screen.getByTestId('scan-ceremony'));
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
     expect(onDismiss).toHaveBeenCalledTimes(1);
   });
 });

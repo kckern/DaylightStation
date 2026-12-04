@@ -119,7 +119,7 @@ describe('BuildAgenda prints a way back in for a finished flashcard deck', () =>
     expect(card).toBeDefined();
     expect(card.rail).toBe('Done');
     expect(card.panelCode).toBe(record.accessCode);
-    expect(card.meta).toBe('ON THE PORTAL');
+    expect(card.meta).toBe('SCAN TO OPEN ON THE PORTAL');
     expect(card.taxonomy?.course).toBe('UBKS 비둘기');
     // Credit untouched: the subject is still in the done tally.
     const done = document.blocks.find((b) => b.type === 'done_summary');

@@ -1,3 +1,4 @@
+import { SchoolActivityFrame } from '../portal/SchoolActivityFrame.jsx';
 import { useSchoolApi } from '../runtime/useSchoolApi.js';
 import { SchoolButton } from '../portal/SchoolButton.jsx';
 /**
@@ -39,8 +40,8 @@ function FlagAsk({ userId, bankId, sessionId, title }) {
   if (state === 'sent') return <p className="school-runner__flag" data-testid="flag-sent">Told them — a grown-up will take a look.</p>;
   return (
     <>
-      <SchoolButton variant="plain" type="button" className="school-runner__flag-btn" data-testid="flag-ask" onClick={flag}>
-        Something seem wrong? Tell a grown-up
+      <SchoolButton variant="plain" type="button" className="school-runner__text-action" data-testid="flag-ask" onClick={flag}>
+        <span className="school-runner__text-action-label">Report a problem</span>
       </SchoolButton>
       {state === 'failed' && <p className="school-runner__unrecorded-summary">That didn’t send — try again.</p>}
     </>
@@ -70,7 +71,7 @@ function TutorOffer({ userId, sessionId, onOpen }) {
 
   if (state.kind === 'loading') return <p className="school-runner__tutor-status">Checking for tutor help…</p>;
   if (state.kind === 'ready') return (
-    <SchoolButton variant="plain" type="button" className="school-runner__tutor-btn" data-testid="open-tutor"
+    <SchoolButton variant="secondary" density="compact" type="button" data-testid="open-tutor"
       onClick={() => onOpen(state.sessionId)}>
       Get tutor help
     </SchoolButton>
@@ -86,7 +87,15 @@ function TutorOffer({ userId, sessionId, onOpen }) {
  * after passing chapter 1 would run chapter 1 again; Done → refetch is the way
  * on to the next chapter.
  */
-export default function QuizRunner({ bank, mode = 'quiz', learning = null, purpose = null, deckId = null, testPlan = null, fresh = false, onExit, onRestart = null, retakeAfterPass = true, onReview = null, onTutor = null }) {
+export default function QuizRunner(props) {
+  return (
+    <SchoolActivityFrame layout="focus" className="school-runner-frame">
+      <QuizRunnerContent {...props} />
+    </SchoolActivityFrame>
+  );
+}
+
+function QuizRunnerContent({ bank, mode = 'quiz', learning = null, purpose = null, deckId = null, testPlan = null, fresh = false, onExit, onRestart = null, retakeAfterPass = true, onReview = null, onTutor = null }) {
   const schoolApi = useSchoolApi();
   const { status, currentUser, isGuest } = useSchoolProfile();
   const [sessionId, setSessionId] = useState(null);
@@ -104,6 +113,8 @@ export default function QuizRunner({ bank, mode = 'quiz', learning = null, purpo
   // false / null (unrecorded), in question order.
   const [outcomes, setOutcomes] = useState([]);
   const [done, setDone] = useState(false);
+  const resultHeading = useRef(null);
+  useEffect(() => { if (done) resultHeading.current?.focus(); }, [done]);
 
   const identityKey = currentUser?.id ?? (isGuest ? 'guest' : 'none');
   // Identity is pinned the moment the session actually opens (not at first
@@ -214,86 +225,64 @@ export default function QuizRunner({ bank, mode = 'quiz', learning = null, purpo
     const percent = gradedCount > 0 ? Math.round((score / gradedCount) * 100) : 0;
     const passingPercent = typeof learning?.passingPercent === 'number' ? learning.passingPercent : null;
     const passed = passingPercent !== null ? percent >= passingPercent : null;
-    // A moment, always (student-advocacy #10): the end of honest work gets a
-    // warm sentence tiered by result, never the same grey fraction.
-    const cheer = percent === 100 ? 'Perfect! Every single one.'
-      : percent >= 80 ? 'Nice work — that was a strong run.'
-        : percent >= 50 ? 'Good effort. A few to look at again.'
-          : 'Tough one. That’s how the hard stuff starts.';
+    const canReview = passed === false && learning?.unitId && onReview;
+    const canRetry = onRestart && (passed !== true || (!learning?.moduleId && retakeAfterPass));
+    const prioritizeRetry = passed === false && !canReview && canRetry;
+    const nextVariant = canReview || prioritizeRetry ? 'secondary' : 'primary';
+    const cheer = percent === 100 ? 'Perfect! Every recorded answer was correct.'
+      : percent >= 80 ? 'Nice work!'
+        : 'Quiz complete';
     return (
-      <div className="school-runner school-runner--summary" data-testid="quiz-summary" data-passed={passed === null ? undefined : String(passed)}>
-        <h2>{bank.title}</h2>
-        <p className="school-runner__cheer" data-testid="quiz-cheer">{cheer}</p>
-        <p className="school-runner__score school-runner__score--display">{score} / {gradedCount}</p>
-        {/* One dot per question, in order — the recap at a glance (audit #5). */}
-        <div className="school-runner__dots" data-testid="quiz-dots" aria-label="Question results">
-          {outcomes.map((ok, i) => (
-             
-            <span key={i} className={`school-runner__dot ${ok === null ? 'is-unknown' : ok ? 'is-right' : 'is-missed'}`} />
-          ))}
+      <div className="school-runner school-runner--summary school-runner--quiz-result"
+        data-testid="quiz-summary" data-passed={passed === null ? undefined : String(passed)}>
+        <h2 ref={resultHeading} tabIndex={-1}>{bank.title}</h2>
+        <div className="school-quiz-result__score">
+          {gradedCount > 0 ? <>
+            <p className="school-runner__cheer" data-testid="quiz-cheer">{cheer}</p>
+            <p className="school-runner__score">{score} / {gradedCount}</p>
+            <p className="school-quiz-result__caption">{unrecordedCount ? 'Recorded answers correct' : 'Answers correct'}</p>
+            {passingPercent !== null && (
+              <p className="school-runner__passbar" data-testid="quiz-passbar">
+                <strong>{passed ? 'Passed' : 'Below passing score'}</strong> · {percent}% · Pass mark {passingPercent}%
+              </p>
+            )}
+          </> : <p className="school-runner__score">No score</p>}
+          {unrecordedCount > 0 && (
+            <p className="school-runner__unrecorded-summary" data-testid="unrecorded-summary">
+              {unrecordedCount} answer{unrecordedCount === 1 ? '' : 's'} couldn’t be recorded.
+            </p>
+          )}
+          {gradedCount > 0 && <div className="school-runner__dots" data-testid="quiz-dots" role="group" aria-label="Question results">
+            {outcomes.map((ok, i) => (
+              <span key={i} role="img" aria-label={`Question ${i + 1}: ${ok === null ? 'Unrecorded' : ok ? 'Correct' : 'Incorrect'}`}
+                className={`school-runner__dot ${ok === null ? 'is-unknown' : ok ? 'is-right' : 'is-missed'}`} />
+            ))}
+          </div>}
         </div>
-        {passingPercent !== null && (
-          <p className="school-runner__passbar" data-testid="quiz-passbar">
-            {passed
-              ? `Passed — ${percent}%, and passing is ${passingPercent}%.`
-              : `${percent}% — passing is ${passingPercent}%. You can try again.`}
-          </p>
+        {(canReview || canRetry || (passed === false && learning?.unitId && currentUser?.id && onTutor)) && (
+          <div className="school-runner__summary-actions">
+            {canReview && (
+              <SchoolButton density="compact" type="button" data-testid="review-lesson" onClick={() => onReview(learning)}>
+                Review this lesson
+              </SchoolButton>
+            )}
+            {canRetry && (
+              <SchoolButton variant={prioritizeRetry ? 'primary' : 'secondary'} density="compact" type="button"
+                onClick={() => restart({ fresh: true, passed })}>{gradedCount > 0 ? 'Try again' : 'Retake quiz'}</SchoolButton>
+            )}
+            {passed === false && learning?.unitId && currentUser?.id && onTutor && (
+              <TutorOffer userId={currentUser.id} sessionId={sessionId} onOpen={onTutor} />
+            )}
+          </div>
         )}
-        {passed === false && learning?.unitId && currentUser?.id && onTutor && (
-          <TutorOffer userId={currentUser.id} sessionId={sessionId} onOpen={onTutor} />
-        )}
-        {/* Student-advocacy W7b: a fail is also a way back to the lesson, not
-            just another try. Gated on `learning?.unitId` — the context only a
-            catalog-launched quiz module carries (see LearningCatalogBrowser) —
-            and on `onReview` actually being wired, since a bank-practice run
-            or the materials gate quiz (SchoolMaterialPlayer) has neither. */}
-        {passed === false && learning?.unitId && onReview && (
-          <SchoolButton variant="plain"
-            type="button"
-            className="school-runner__review-lesson-btn"
-            data-testid="review-lesson"
-            onClick={() => onReview(learning)}
-          >
-            Review this lesson
-          </SchoolButton>
+        {learning?.moduleId ? (
+          <LearningReflectionPrompt activity={{ id: bank.id, sessionId }} learning={learning}
+            onDone={onExit} continueLabel="Done" continueVariant={nextVariant} />
+        ) : (
+          <SchoolButton variant={nextVariant} density="compact" type="button" onClick={onExit}>Done</SchoolButton>
         )}
         {currentUser?.id && (
           <FlagAsk userId={currentUser.id} bankId={bank.id} sessionId={sessionId} title={bank.title} />
-        )}
-        {unrecordedCount > 0 && (
-          <p className="school-runner__unrecorded-summary" data-testid="unrecorded-summary">
-            {unrecordedCount} answer{unrecordedCount === 1 ? '' : 's'} not recorded — not counted as wrong
-          </p>
-        )}
-        {learning?.moduleId ? (
-          <>
-            {passed !== true && onRestart && (
-              // A module quiz retakes until it is passed (2026-10-21): Try
-              // again sits above the reflection prompt, which still closes the
-              // module when the child would rather stop. A pass keeps the
-              // prompt alone — the module is done. `!== true`, not `=== false`:
-              // a module with no pass bar leaves `passed` null, and nothing
-              // has said it was passed.
-              <div className="school-runner__summary-actions">
-                <SchoolButton variant="plain" type="button" className="school-runner__again" onClick={() => restart({ fresh: true, passed })}>Try again</SchoolButton>
-              </div>
-            )}
-            <LearningReflectionPrompt
-              activity={{ id: bank.id, sessionId }}
-              learning={learning}
-              onDone={onExit}
-              continueLabel="Done"
-            />
-          </>
-        ) : (
-          <div className="school-runner__summary-actions">
-            {onRestart && (retakeAfterPass || passed !== true) && (
-              // A deliberate restart: fresh wipes the persisted sitting so the
-              // new run starts at q1 instead of resuming this finished one.
-              <SchoolButton variant="plain" type="button" className="school-runner__again" onClick={() => restart({ fresh: true, passed })}>Try again</SchoolButton>
-            )}
-            <SchoolButton variant="plain" type="button" className="school-runner__done" onClick={onExit}>Done</SchoolButton>
-          </div>
         )}
       </div>
     );
@@ -311,9 +300,9 @@ export default function QuizRunner({ bank, mode = 'quiz', learning = null, purpo
             // NOT fresh: this card promises "your finished answers are saved —
             // start again to keep going", and the sitting is what keeps that
             // promise — the reopened run resumes where the timeout cut it off.
-            <SchoolButton variant="plain" type="button" className="school-runner__again" onClick={() => restart({ fresh: false })}>Start again</SchoolButton>
+            <SchoolButton variant="secondary" type="button" onClick={() => restart({ fresh: false })}>Start again</SchoolButton>
           )}
-          <SchoolButton variant="plain" type="button" className="school-runner__done" onClick={onExit}>Back</SchoolButton>
+          <SchoolButton variant="secondary" type="button" onClick={onExit}>Back</SchoolButton>
         </div>
       </div>
     );
@@ -325,7 +314,7 @@ export default function QuizRunner({ bank, mode = 'quiz', learning = null, purpo
       <div className="school-runner school-runner--error" data-testid="quiz-open-failed">
         <h2>{bank.title}</h2>
         <p className="school-runner__unrecorded-summary">That one wouldn’t open. Tell a grown-up, or try again in a minute.</p>
-        <SchoolButton variant="plain" type="button" className="school-runner__done" onClick={onExit}>Back</SchoolButton>
+        <SchoolButton variant="secondary" type="button" onClick={onExit}>Back</SchoolButton>
       </div>
     );
   }
@@ -336,7 +325,7 @@ export default function QuizRunner({ bank, mode = 'quiz', learning = null, purpo
   if (!sessionId) {
     return (
       <div className="school-runner school-runner--quiz" data-testid="quiz-loading">
-        <p className="school-runner__loading">Loading…</p>
+        <p className="school-runner__loading" role="status">Loading…</p>
       </div>
     );
   }
@@ -345,7 +334,7 @@ export default function QuizRunner({ bank, mode = 'quiz', learning = null, purpo
   return (
     <div className="school-runner school-runner--quiz">
       <div className="school-runner__progress">
-        <span>{index + 1} / {bank.items.length}</span>
+        <span>Question {index + 1} of {bank.items.length}</span>
         {/* One quiet line, not a modal (Task 17): the kid should know the
             earlier answers counted without the fact upstaging the question. */}
         {resumedAt !== null && (
@@ -359,7 +348,7 @@ export default function QuizRunner({ bank, mode = 'quiz', learning = null, purpo
       </div>
       {unrecorded && <div className="school-runner__unrecorded" data-testid="unrecorded">That answer didn’t save — it won’t count as wrong. Tell a grown-up if this keeps happening.</div>}
       <ItemComponent key={item.id} item={item} onSubmit={submit} verdict={verdict} />
-      {verdict && <SchoolButton variant="plain" type="button" className="school-runner__next" onClick={next}>Next</SchoolButton>}
+      {verdict && <SchoolButton variant="secondary" type="button" onClick={next}>Next</SchoolButton>}
     </div>
   );
 }

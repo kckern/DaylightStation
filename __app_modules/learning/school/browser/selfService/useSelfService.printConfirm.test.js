@@ -7,9 +7,7 @@
  * answered about someone else's paper. Two things fix that, and both are
  * asserted here:
  *
- *  1. A ~15s countdown on the Yes affordance that resolves BY ITSELF, and
- *     resolves to YES — a printer that accepted the job and reports no fault
- *     almost certainly printed it, and "No" costs a wasted reprint.
+ *  1. A ~15s countdown clears the screen without confirming or retrying.
  *  2. Asking the PRINTER rather than only the child. Per-job confirmation
  *     does not exist over JetDirect, but printer-level state does
  *     (`LaserPrinterAdapter#getStatus` → IPP `printer-state` /
@@ -26,6 +24,7 @@
  * and wall-clock assertions on this host (which runs the whole Docker fleet)
  * are flaky.
  */
+import { schoolLog } from '../schoolLog.js';
 import { renderHook, act } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
@@ -93,6 +92,26 @@ describe('useSelfService: the print confirmation self-clears', () => {
 
   const mount = (opts) => renderHook(() => useSelfService({ idleTimeoutSeconds: 0, ...opts }));
 
+  it('keeps per-worksheet batch results until the learner leaves the result screen', async () => {
+    const { result } = mount();
+    const results = [
+      { subject: 'Math', title: 'Fractions', status: 'issued' },
+      { subject: 'Science', title: 'Observations', status: 'print_failed' },
+    ];
+    h.resolve.mockResolvedValue(okCard());
+    h.act.mockResolvedValue({ ok: true, data: {
+      outcome: 'done', sentence: '1 of 2 sheets printed.', transition: 'message', effect: { results },
+    } });
+
+    await act(async () => { await result.current.submit('123456'); });
+    await act(async () => { await result.current.runAction({ kind: 'print' }); });
+    expect(result.current.view).toBe('sentence');
+    expect(result.current.printResults).toEqual(results);
+    expect(h.printerStatus).not.toHaveBeenCalled();
+    act(() => result.current.exit());
+    expect(result.current.printResults).toBeNull();
+  });
+
   it('publishes a countdown while the confirm view is up, so the child can see time passing', async () => {
     const { result } = mount();
     await toConfirm(result);
@@ -104,7 +123,7 @@ describe('useSelfService: the print confirmation self-clears', () => {
     expect(result.current.confirmRemainingMs).toBeGreaterThan(0);
   });
 
-  it('auto-resolves to YES when the window expires with no input — back to the keypad, no reprint', async () => {
+  it('returns to the keypad on timeout without confirming or retrying the print', async () => {
     const { result } = mount();
     await toConfirm(result);
 
@@ -112,7 +131,7 @@ describe('useSelfService: the print confirmation self-clears', () => {
 
     expect(result.current.view).toBe('keypad');
     expect(result.current.card).toBeNull();
-    // YES, emphatically: a "no" would have re-resolved the code for a reprint.
+    expect(schoolLog.selfService).not.toHaveBeenCalledWith('print.confirmed', {});
     expect(h.resolve).toHaveBeenCalledTimes(1);
   });
 

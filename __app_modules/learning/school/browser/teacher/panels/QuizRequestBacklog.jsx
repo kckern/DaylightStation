@@ -16,6 +16,7 @@ import { useState } from 'react';
 import { usePanelFetch } from "../usePanelFetch.js";
 import { useTeacherWrite } from "../useTeacherWrite.js";
 import PanelFrame from "./PanelFrame.jsx";
+import { teacherSessionPath, TEACHER_BASE } from "../teacherUrl.js";
 
 export default function QuizRequestBacklog({ kids, onChanged }) {
   const schoolApi = useSchoolApi();
@@ -47,35 +48,42 @@ export default function QuizRequestBacklog({ kids, onChanged }) {
             <li key={`${key}:${i}`} className="teacher-quizreq__row">
               {r.kind === 'retake' && <span className="teacher-quizreq__kind">retake</span>}
               {r.kind === 'flag' && <span className="teacher-quizreq__kind teacher-quizreq__kind--flag">flag</span>}
-              <span>{r.unitTitle ?? r.title ?? r.bankTitle ?? 'Requested work with no published title'}</span>
+              <h3>{r.unitTitle ?? r.title ?? r.bankTitle ?? 'Quiz request without a lesson title'}</h3>
               <span className="teacher-quizreq__meta">
                 {r.kind === 'retake'
                   ? `wants another try — asked by ${nameFor(r.userId)}`
                   : r.kind === 'flag'
                     ? `says something seems wrong — ${nameFor(r.userId)}`
-                    : `${r.materialTitle ?? ''} — asked by ${nameFor(r.userId)}`}
+                    : `${r.materialTitle ? `${r.materialTitle} · ` : ''}Requested by ${nameFor(r.userId)}`}
               </span>
               {r.kind === 'flag' && r.note && (
                 <span className="teacher-quizreq__note">&ldquo;{r.note}&rdquo;</span>
               )}
-              {r.fulfilled && <span className="teacher-quizreq__done">bank authored</span>}
+              {r.fulfilled && <span className="teacher-quizreq__done">Bank available</span>}
+              {r.sessionId && (
+                <a className="teacher-review__lesson" href={teacherSessionPath(r.userId, r.sessionId, TEACHER_BASE, { from: 'queue' })}>
+                  Open quiz session →
+                </a>
+              )}
               {asking === key ? (
-                <span className="teacher-quizreq__reason">
-                  <input
-                    type="text"
-                    value={reason}
-                    placeholder={`Why? ${nameFor(r.userId)} will see this.`}
-                    aria-label="Dismissal reason"
-                    onChange={(e) => setReason(e.target.value)}
-                    maxLength={240}
-                  />
-                  <SchoolButton variant="plain" type="button" disabled={busy === key || !reason.trim()} onClick={() => dismiss(r, key)}>
+                <div className="teacher-quizreq__reason">
+                  <label>
+                    Reason for dismissal. {nameFor(r.userId)} will see this.
+                    <textarea
+                      rows={2}
+                      value={reason}
+                      aria-label="Dismissal reason"
+                      onChange={event => setReason(event.target.value)}
+                      maxLength={240}
+                    />
+                  </label>
+                  <SchoolButton variant="secondary" density="compact" type="button" disabled={busy === key || !reason.trim()} onClick={() => dismiss(r, key)}>
                     Dismiss &amp; tell them
                   </SchoolButton>
-                  <SchoolButton variant="plain" type="button" onClick={() => { setAsking(null); setReason(''); }}>Cancel</SchoolButton>
-                </span>
+                  <SchoolButton variant="plain" density="compact" type="button" onClick={() => { setAsking(null); setReason(''); }}>Cancel</SchoolButton>
+                </div>
               ) : (
-                <SchoolButton variant="plain" type="button" disabled={busy === key} onClick={() => { setAsking(key); setReason(''); }}>
+                <SchoolButton variant="secondary" density="compact" type="button" disabled={busy === key} onClick={() => { setAsking(key); setReason(''); }}>
                   Dismiss…
                 </SchoolButton>
               )}
@@ -84,13 +92,6 @@ export default function QuizRequestBacklog({ kids, onChanged }) {
           );
         })}
       </ul>
-      {items.length > 0 && (
-        <p className="teacher-panel__empty">
-          A quiz request is fulfilled by authoring a bank for that unit (ask
-          whoever maintains the curriculum files); the badge flips the moment
-          one exists. Dismissing one sends your reason to the child.
-        </p>
-      )}
     </PanelFrame>
   );
 }

@@ -206,7 +206,8 @@ it('ignores the keyboard and locks Close while checking', async () => {
   fireEvent.keyDown(window, { key: 'Enter' });
   fireEvent.keyDown(window, { key: 'ArrowLeft' });
   expect(exit).not.toHaveBeenCalled();
-  expect(screen.getByRole('button', { name: 'Close' })).toBeEnabled();
+  fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+  expect(exit).toHaveBeenCalledOnce();
 });
 
 it('asks a follow-up left open before the switch to preschool, and answers it as one', async () => {

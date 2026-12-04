@@ -1,5 +1,5 @@
 import { useLanguageApi } from '../../runtime/useSchoolFeatureApi.js';
-import { SchoolButton } from '../../portal/SchoolButton.jsx';
+import { SchoolSelect } from '../../portal/SchoolSelect.jsx';
 /**
  * SentenceLadderHistoryPanel — a grown-up's read of one learner's sentence
  * ladder: every course they have started, and for the chosen one, every day's
@@ -50,12 +50,12 @@ function Loaded({ learnerId, learnerName, actorId }) {
       emptyCopy={`${learnerName ?? learnerId} has not started a sentence-ladder course.`}
       unavailableCopy="Sentence ladder is not available on this install.">
       {started.length > 1 && (
-        <div className="teacher-sentences__courses" role="tablist" aria-label="Courses">
-          {started.map((course) => (
-            <SchoolButton variant="plain" key={course.id} type="button" role="tab" aria-selected={course.id === chosen?.id}
-              onClick={() => setCorpusId(course.id)}>{course.label ?? course.id}</SchoolButton>
-          ))}
-        </div>
+        <label className="teacher-sentences__courses">
+          Course
+          <SchoolSelect value={chosen.id} onChange={event => setCorpusId(event.target.value)}>
+            {started.map(course => <option key={course.id} value={course.id}>{course.label ?? course.id}</option>)}
+          </SchoolSelect>
+        </label>
       )}
       {chosen && (
         <div className="teacher-sentences">
@@ -63,7 +63,7 @@ function Loaded({ learnerId, learnerName, actorId }) {
             {chosen.label ?? chosen.id} · {STATE_LABEL[chosen.state] ?? chosen.state}
             {chosen.headline ? ` · ${chosen.headline}` : ''}
           </p>
-          <ReviewPanel key={chosen.id} corpusId={chosen.id} source={source} showDates />
+          <ReviewPanel key={chosen.id} corpusId={chosen.id} source={source} showDates showAnswerComparison />
         </div>
       )}
     </PanelFrame>

@@ -31,20 +31,20 @@ const renders = {
 afterEach(() => playClip.mockClear());
 
 describe.each(Object.entries(renders))('%s: the anchor cue bundle', (_, ui) => {
-  it('shows the picture, the English text and a Listen (Tab) together', () => {
+  it('shows the picture, the English text and a Listen (F2) together', () => {
     const { container } = render(ui());
     expect(screen.getByText('Scissors')).toBeInTheDocument();
     expect(container.querySelector('img.wl-cue-picture')).toHaveAttribute('src', 'img-gawi');
     const listen = screen.getByRole('button', { name: /listen/i });
-    expect(listen.querySelector('.ds-touch__key')).toHaveTextContent('Tab');
+    expect(listen.querySelector('.ds-touch__key')).toHaveTextContent('F2');
     fireEvent.click(listen);
     expect(playClip).toHaveBeenCalledWith('gloss-gawi', 'gloss');
   });
 
-  it('Tab plays the gloss clip', () => {
+  it('F2 plays the gloss clip', () => {
     render(ui());
     playClip.mockClear();
-    fireEvent.keyDown(document.activeElement ?? window, { key: 'Tab', code: 'Tab' });
+    fireEvent.keyDown(document.activeElement ?? window, { key: 'F2', code: 'F2' });
     expect(playClip).toHaveBeenCalledWith('gloss-gawi', 'gloss');
   });
 

@@ -76,6 +76,15 @@ describe('AnswerSheetPairingQueue', () => {
     expect(await screen.findByText('There are no answer-sheet pairings to check.')).toBeInTheDocument();
   });
 
+  it('explains the row mapping and hides reassign when the row counts differ', async () => {
+    const [matching, alternate] = HELD.evidence.candidateWorksheets;
+    await openReviews({ ...HELD, evidence: { ...HELD.evidence, candidateWorksheets: [
+      matching, { ...alternate, rowRange: { start: 1, end: 5 } },
+    ] } });
+    expect(screen.getByText('The row counts do not match for reassignment.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Reassign marks here' })).toBeNull();
+  });
+
   it('names the learner, says why in words, and dates the scan and prints for a person', async () => {
     await openReviews();
     expect(screen.getByRole('heading', { name: 'Learner A' })).toBeInTheDocument();

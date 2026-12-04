@@ -9,7 +9,10 @@ import { SchoolButton } from '../../portal/SchoolButton.jsx';
  * in words as well as color. */
 import { useEffect, useRef, useState } from 'react';
 
-export default function MultipleChoiceItem({ item, onSubmit, verdict }) {
+export default function MultipleChoiceItem({
+  item, onSubmit, verdict, showVerdict = true, instruction = 'Choose once, then tap it again to answer.',
+  confirmLabel = 'tap again', pending = false,
+}) {
   // Guards against a double-tap firing onSubmit twice before `verdict` arrives
   // from the network round-trip. A ref (not state) because it must block the
   // second call within the same tick/synchronous burst, before React would
@@ -32,7 +35,7 @@ export default function MultipleChoiceItem({ item, onSubmit, verdict }) {
     setChosen(null);
   }, [item.id]);
   const submit = (choice) => {
-    if (verdict || submittedRef.current) return;
+    if (verdict || pending || submittedRef.current) return;
     if (chosen !== choice) {
       setChosen(choice);
       return;
@@ -43,7 +46,10 @@ export default function MultipleChoiceItem({ item, onSubmit, verdict }) {
   return (
     <div className="school-item school-item--mc">
       <p className="school-item__prompt">{item.prompt}</p>
-      <div className="school-item__choices">
+      <p className="school-item__choice-hint" aria-hidden={verdict ? true : undefined} role={pending ? 'status' : undefined}>
+        {pending ? 'Checking your answer…' : instruction}
+      </p>
+      <div className="school-item__choices" aria-busy={pending || undefined}>
         {item.choices.map((choice) => {
           const cls = ['school-item__choice'];
           if (verdict) {
@@ -59,7 +65,7 @@ export default function MultipleChoiceItem({ item, onSubmit, verdict }) {
               onClick={() => submit(choice)}>
               {choice}
               {!verdict && choice === chosen && (
-                <span className="school-item__confirm"> — tap again</span>
+                <span className="school-item__confirm"> — {pending ? 'submitted' : confirmLabel}</span>
               )}
               {verdict && choice === chosen && (
                 <span className="school-item__you" aria-hidden="true"> — your pick</span>
@@ -68,8 +74,7 @@ export default function MultipleChoiceItem({ item, onSubmit, verdict }) {
           );
         })}
       </div>
-      {!verdict && <p className="school-item__choice-hint">Choose once, then tap it again to answer.</p>}
-      {verdict && !verdict.unrecorded && (
+      {showVerdict && verdict && !verdict.unrecorded && (
         <p className="school-item__verdict" data-testid="mc-verdict">
           {verdict.correct ? 'Right!' : `Not quite — the answer is ${verdict.expected}.`}
         </p>

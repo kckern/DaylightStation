@@ -26,10 +26,12 @@ export function createCertificatePdfRenderer({ theme = documentPdfTheme, fontDir
         info: { CreationDate: PINNED_CREATION_DATE },
       });
       registerDocumentFonts(out, { theme, fontDir });
+      let pageCount = 0;
+      out.on('pageAdded', () => { pageCount += 1; });
       out.on('error', reject);
       const chunks = [];
       out.on('data', (chunk) => chunks.push(chunk));
-      out.on('end', () => resolve({ pdf: Buffer.concat(chunks), pageCount: 1 }));
+      out.on('end', () => resolve({ pdf: Buffer.concat(chunks), pageCount }));
       out.addPage();
 
       const ink = theme.ink?.text ?? '#111';
@@ -43,8 +45,6 @@ export function createCertificatePdfRenderer({ theme = documentPdfTheme, fontDir
       out.lineWidth(0.5).strokeColor(muted).rect(m + 8, m + 8, pageW - 2 * (m + 8), pageH - 2 * (m + 8)).stroke();
       out.restore();
 
-      // Content block, vertically centered by construction: start a third of
-      // the way down so the composition sits at the page's optical center.
       const humaneDate = (() => {
         const d = new Date(issuedOn);
         if (!Number.isFinite(d.valueOf())) return issuedOn ?? '';
@@ -52,37 +52,48 @@ export function createCertificatePdfRenderer({ theme = documentPdfTheme, fontDir
         return `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}, ${d.getUTCFullYear()}`;
       })();
 
-      out.y = pageH * 0.16;
-      out.font(theme.fonts.bold.name).fontSize(30).fillColor(ink)
-        .text('Certificate of Completion', { align: 'center' });
-      out.moveDown(1.6);
-      out.font(theme.fonts.regular.name).fontSize(13).fillColor(muted).text('This certifies that', { align: 'center' });
-      out.moveDown(0.6);
-      out.font(theme.fonts.bold.name).fontSize(40).fillColor(ink).text(learnerName, { align: 'center' });
-      out.moveDown(0.6);
-      out.font(theme.fonts.regular.name).fontSize(13).fillColor(muted).text('has completed', { align: 'center' });
-      out.moveDown(0.6);
-      out.font(theme.fonts.bold.name).fontSize(22).fillColor(ink).text(courseLabel ?? courseId, { align: 'center' });
-      if (typeof percent === 'number') {
-        out.moveDown(0.6);
-        out.font(theme.fonts.regular.name).fontSize(13).fillColor(muted)
-          .text(`with a course grade of ${Math.round(percent)}%`, { align: 'center' });
-      }
-      out.moveDown(1.4);
-      out.font(theme.fonts.regular.name).fontSize(12).fillColor(muted)
-        .text([periodLabel, humaneDate].filter(Boolean).join(' · '), { align: 'center' });
-
-      // Signature block anchored to the LOWER band of the frame: a real rule
-      // to sign above, the issuer's name beneath it, the role beneath that.
-      const sigW = 220;
+      const course = courseLabel ?? String(courseId ?? '').split(/[-_]/).filter(Boolean)
+        .map((word) => word[0].toUpperCase() + word.slice(1)).join(' ');
+      const sigW = 300;
       const sigX = (pageW - sigW) / 2;
-      const sigY = pageH - m - 86;
+      const sigY = pageH - m - 95;
+      const left = m + 36;
+      const width = pageW - 2 * left;
+      const contentTop = m + 28;
+      const maxHeight = sigY - 22 - contentTop;
+      const lines = [
+        { text: 'Certificate of Completion', size: 30, bold: true, gap: 26 },
+        { text: 'This certifies that', size: 13, gap: 10 },
+        { text: learnerName, size: 40, bold: true, gap: 14 },
+        { text: 'has completed', size: 13, gap: 8 },
+        { text: course, size: 22, bold: true, gap: 9 },
+        ...(Number.isFinite(percent) ? [{ text: `with a course grade of ${Math.round(percent)}%`, size: 13, gap: 12 }] : []),
+        { text: [periodLabel, humaneDate].filter(Boolean).join(' · '), size: 12, gap: 0 },
+      ].filter((line) => line.text);
+      const style = (line, scale) => out.font(theme.fonts[line.bold ? 'bold' : 'regular'].name)
+        .fontSize(line.size * scale).fillColor(line.bold ? ink : muted);
+      const height = (scale) => lines.reduce((sum, line) =>
+        sum + style(line, scale).heightOfString(line.text, { width }) + line.gap * scale, 0);
+      let scale = 1;
+      while (height(scale) > maxHeight) scale *= 0.95;
+      out.y = contentTop + (maxHeight - height(scale)) / 2;
+      for (const line of lines) {
+        style(line, scale).text(line.text, left, out.y, { width, align: 'center' });
+        out.y += line.gap * scale;
+      }
+
       out.save().lineWidth(0.75).strokeColor(ink)
         .moveTo(sigX, sigY).lineTo(sigX + sigW, sigY).stroke().restore();
-      out.font(theme.fonts.regular.name).fontSize(12).fillColor(ink)
-        .text(issuedBy ?? '', sigX, sigY + 6, { width: sigW, align: 'center' });
+      if (issuedBy) {
+        const signature = { bold: false, size: 12 };
+        let signatureScale = 1;
+        while (style(signature, signatureScale).heightOfString(issuedBy, { width: sigW }) > 35) signatureScale *= 0.95;
+        style(signature, signatureScale).fillColor(ink).text(issuedBy, sigX, sigY + 7, { width: sigW, align: 'center' });
+      } else {
+        out.y = sigY + 7;
+      }
       out.font(theme.fonts.regular.name).fontSize(9).fillColor(muted)
-        .text('Teacher', sigX, sigY + 24, { width: sigW, align: 'center' });
+        .text('Teacher', sigX, out.y + 5, { width: sigW, align: 'center' });
       out.end();
     });
   };

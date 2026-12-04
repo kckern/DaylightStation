@@ -1,7 +1,6 @@
+import { SchoolActivityFrame } from '../../portal/SchoolActivityFrame.jsx';
 import { useCallback,useEffect,useMemo,useRef,useState } from 'react';
-import { TouchButton } from '../../../../../../frontend/src/lib/ui/index.js';
 import { SchoolButton } from '../../portal/SchoolButton.jsx';
-import Icon from '../../home/icons/Icon.jsx';
 import ProfileAvatar from '../../../../../../frontend/src/lib/identity/ProfileAvatar.jsx';
 import ReflectionResponse from '../shared/ReflectionResponse.jsx';
 import PreschoolGratitude from './PreschoolGratitude.jsx';
@@ -74,24 +73,36 @@ export default function GratitudeProgram({learnerId,learnerName=null,gratitudeGr
   const close=()=>{gratitudeLog.closed({phase:view?.phase??null});onExit?.();};
   // Preschool screens ignore the keyboard: only the big buttons do anything.
   useProgramKeys({arrowleft:close,...(view?.phase==='completed'?{enter:onExit}:{})},{enabled:view?.mode!=='preschool'});
-  if(!gratitudeGrant||!learnerId)return <section className="gratitude-program"><p>Open Gratitude from your School agenda.</p><TouchButton onClick={onExit}>Back to School</TouchButton></section>;
+  if (!gratitudeGrant || !learnerId) return (
+    <SchoolActivityFrame title="Gratitude" className="gratitude-workspace"
+      actions={<SchoolButton onClick={onExit}>Back to School</SchoolButton>}>
+      <p className="gratitude-program">Open Gratitude from your School agenda.</p>
+    </SchoolActivityFrame>
+  );
   // A preschooler gets the picture-and-voice screens; the server decides the mode.
-  if(view?.mode==='preschool')return <PreschoolGratitude view={view} learnerId={learnerId} learnerName={learnerName} busy={busy} error={error} onDismissError={()=>{setError(null);open();}} remaining={remaining} onTake={take} onSubmit={submit} onRetry={retry} onClose={close}/>;
-  return <section className="gratitude-program">
-    <header className="gratitude-program__header"><h1>Gratitude</h1><span className="gratitude-program__learner"><ProfileAvatar id={learnerId} name={learnerName??learnerId} size={160}/><span>{learnerName??learnerId}</span></span><SchoolButton variant="plain" type="button" className="gratitude-program__close" aria-label="Close" onClick={close}><Icon name="close"/></SchoolButton></header>
-    {error&&<p role="alert">{error}</p>}
-    {!view&&<>{!error&&<p role="status">Opening Gratitude…</p>}{error&&<ProgramRetryButton onRetry={open}/>}</>}
-    {view&&['draft','not-started','retry','steered','warned'].includes(view.phase)&&<>
-      {view.reason==='unclear'&&<p role="status">Please make your gratitude a little clearer and try again.</p>}
-      <ReflectionResponse key={`${view.studyDay}:${view.attemptId??'new'}`} prompt={view.prompt} initial={view.draft?.text??''} initialAudioRef={view.draft?.audioRef??null} initialVia={view.draft?.via??null} initialEdited={view.draft?.edited??false} busy={busy} onDraft={saveDraft} onTake={take} onRetryTake={view.draft?.takeId?retryTake:undefined} onSubmit={submit} submitLabel="Submit" events={gratitudeLog} focusOnOpen={false} focusAfterTake={false} transcribingLabel="Writing down what you said…" afterTakeHint="Check your words, then tap Submit." replaceOnTake/>
-    </>}
-    {view?.phase==='follow-up'&&view.followUp&&<>
-      <p className="gratitude-program__first" id={`gratitude-first-${view.attemptId}`}>You said: “{view.followUp.firstText}”</p>
-      <ReflectionResponse key={`${view.studyDay}:follow-up:${view.attemptId}`} prompt={{id:'gratitude-follow-up',text:view.followUp.question,required:true}} describedBy={`gratitude-first-${view.attemptId}`} initial={view.draft?.text??''} initialAudioRef={view.draft?.audioRef??null} initialVia={view.draft?.via??null} initialEdited={view.draft?.edited??false} busy={busy} onDraft={saveDraft} onTake={take} onRetryTake={view.draft?.takeId?retryTake:undefined} onSubmit={answer=>submit({...answer,followUpOf:view.attemptId})} submitLabel="Submit" events={gratitudeLog} focusOnOpen={false} focusAfterTake={false} transcribingLabel="Writing down what you said…" afterTakeHint="Check your words, then tap Submit." replaceOnTake/>
-    </>}
-    {view?.phase==='cooldown'&&<div className="gratitude-program__message" role="status"><h2>Take a little break</h2><p>{view.reason==='repetition'?'You already used that gratitude topic recently. Think of something different.':'Please take some time to think of something you are grateful for.'}</p><p>Try again in {Math.max(1,Math.ceil(remaining/60000))} minutes.</p></div>}
-    {['pending','assessing'].includes(view?.phase)&&<div className="gratitude-program__message"><p role="status">Your answer is saved and waiting to be processed.</p><TouchButton disabled={busy} onClick={retry}>Try saved answer again</TouchButton></div>}
-    {view?.phase==='completed'&&<div className="gratitude-program__message"><h2>Thank you!</h2><p>Your gratitude is saved.</p><p className="gratitude-program__subject">{view.subject}</p><p>Gratitude complete for today.</p></div>}
-    {busy&&<p role="status">Saving your answer…</p>}
-  </section>;
+  if (view?.mode === 'preschool') return <SchoolActivityFrame className="gratitude-preschool-workspace"><PreschoolGratitude view={view} learnerId={learnerId} learnerName={learnerName} busy={busy} error={error} onDismissError={()=>{setError(null);open();}} remaining={remaining} onTake={take} onSubmit={submit} onRetry={retry} onClose={close}/></SchoolActivityFrame>;
+  const completed = view?.phase === 'completed';
+  return <SchoolActivityFrame
+    className="gratitude-workspace"
+    title="Gratitude"
+    identity={<span className="gratitude-program__learner"><ProfileAvatar id={learnerId} name={learnerName ?? learnerId} size={160} /><span>{learnerName ?? learnerId}</span></span>}
+    onBack={completed ? undefined : close}
+  >
+    <div className="gratitude-program">
+      {error&&<p role="alert">{error}</p>}
+      {!view&&<>{!error&&<p role="status">Opening Gratitude…</p>}{error&&<ProgramRetryButton onRetry={open}/>}</>}
+      {view&&['draft','not-started','retry','steered','warned'].includes(view.phase)&&<>
+        {view.reason==='unclear'&&<p role="status">Please make your gratitude a little clearer and try again.</p>}
+        <ReflectionResponse key={`${view.studyDay}:${view.attemptId??'new'}`} prompt={view.prompt} initial={view.draft?.text??''} initialAudioRef={view.draft?.audioRef??null} initialVia={view.draft?.via??null} initialEdited={view.draft?.edited??false} busy={busy} onDraft={saveDraft} onTake={take} onRetryTake={view.draft?.takeId?retryTake:undefined} onSubmit={submit} submitLabel="Submit" events={gratitudeLog} focusOnOpen={false} focusAfterTake={false} transcribingLabel="Writing down what you said…" afterTakeHint="Check your words, then tap Submit." replaceOnTake/>
+      </>}
+      {view?.phase==='follow-up'&&view.followUp&&<>
+        <p className="gratitude-program__first" id={`gratitude-first-${view.attemptId}`}>You said: “{view.followUp.firstText}”</p>
+        <ReflectionResponse key={`${view.studyDay}:follow-up:${view.attemptId}`} prompt={{id:'gratitude-follow-up',text:view.followUp.question,required:true}} describedBy={`gratitude-first-${view.attemptId}`} initial={view.draft?.text??''} initialAudioRef={view.draft?.audioRef??null} initialVia={view.draft?.via??null} initialEdited={view.draft?.edited??false} busy={busy} onDraft={saveDraft} onTake={take} onRetryTake={view.draft?.takeId?retryTake:undefined} onSubmit={answer=>submit({...answer,followUpOf:view.attemptId})} submitLabel="Submit" events={gratitudeLog} focusOnOpen={false} focusAfterTake={false} transcribingLabel="Writing down what you said…" afterTakeHint="Check your words, then tap Submit." replaceOnTake/>
+      </>}
+      {view?.phase==='cooldown'&&<div className="gratitude-program__message" role="status"><h2>Take a little break</h2><p>{view.reason==='repetition'?'You already used that gratitude topic recently. When you come back, try a different one.':'Please take some time to think of something you are grateful for.'}</p><p>Try again in {Math.max(1,Math.ceil(remaining/60000))} minutes.</p></div>}
+      {['pending','assessing'].includes(view?.phase)&&<div className="gratitude-program__message"><h2>Answer saved</h2><p role="status">Your answer hasn’t been checked yet. You can retry the check without recording again.</p><SchoolButton variant="secondary" busy={busy} onClick={retry}>Retry check</SchoolButton></div>}
+      {view?.phase==='completed'&&<div className="gratitude-program__message"><h2>Thank you!</h2><p>Your gratitude is saved for today.</p>{view.subject && <p className="gratitude-program__subject">{view.subject}</p>}<SchoolButton onClick={close}>Back to School</SchoolButton></div>}
+      {busy&&<p role="status">Saving your answer…</p>}
+    </div>
+  </SchoolActivityFrame>;
 }

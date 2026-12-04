@@ -48,14 +48,20 @@ describe('LearningProbeRunner', () => {
     render(<LearningProbeRunner module={module} learning={{ lessonId: 'rates' }} onExit={() => {}} />);
     await confirmChoice('Addition');
     expect(await screen.findByText(/Divide by the second quantity/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(screen.queryByTestId('mc-verdict')).toBeNull();
+    expect(screen.getByText('Correct answer:')).toHaveTextContent('Division');
+    const retry = screen.getByRole('button', { name: 'Try again' });
+    expect(retry.closest('[data-layout=focus]')).toBeInTheDocument();
+    expect(retry).toHaveClass('ds-touch--primary');
+    expect(screen.getByRole('button', { name: 'Continue without retry' })).toHaveClass('ds-touch--secondary');
+    fireEvent.click(retry);
     await screen.findByText(/attempt 2/);
     await confirmChoice('Division');
     fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
 
     const summary = await screen.findByTestId('probe-summary');
     expect(summary).toHaveTextContent('Initial check: 0 / 1');
-    expect(summary).toHaveTextContent('1 of 1 retry responses were correct');
+    expect(summary).toHaveTextContent('You got it right on the second try.');
     expect(answer).toHaveBeenNthCalledWith(1, 'ses_1', expect.objectContaining({
       itemId: 'q1', probeAttemptNumber: 1, responseId: 'ses_1:0:1',
     }));

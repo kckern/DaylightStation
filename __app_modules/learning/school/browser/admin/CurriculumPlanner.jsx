@@ -1,5 +1,6 @@
+import { SchoolButton } from '../portal/SchoolButton.jsx';
 import { useSchoolAdminApi } from '../runtime/useSchoolFeatureApi.js';
-import { SchoolSurfaceProvider } from '../portal/SchoolSurface.jsx';
+import SchoolAdminFrame from './SchoolAdminFrame.jsx';
 /**
  * CurriculumPlanner — what a learner is expected to work through.
  *
@@ -24,9 +25,9 @@ import { SchoolSurfaceProvider } from '../portal/SchoolSurface.jsx';
  *
  * @module Admin/School/CurriculumPlanner
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActionIcon, Alert, Autocomplete, Badge, Button, Card, Code, Group, Loader,
+  Alert, Autocomplete, Badge, Card, Code, Group, Loader,
   Radio, Select, Stack, Switch, Text, Title, Tooltip,
 } from '@mantine/core';
 import { IconArrowDown, IconArrowUp, IconPlus, IconTrash } from '@tabler/icons-react';
@@ -41,7 +42,6 @@ import {
   READING_PROGRAM_OPTIONS,
   readingEnrollments,
 } from "../readingPrograms.js";
-import "./SchoolAdmin.scss";
 
 /**
  * The store accepts a bare string or `{courseId|unitId, elective}`. Normalise
@@ -53,14 +53,14 @@ function toEntries(list, key) {
     .map((entry) => {
       if (typeof entry === 'string' && entry.trim()) return { id: entry.trim(), elective: false };
       if (entry && typeof entry === 'object' && typeof entry[key] === 'string' && entry[key].trim()) {
-        return { id: entry[key].trim(), elective: entry.elective === true };
+        return { id: entry[key].trim(), elective: entry.elective === true, stored: entry };
       }
       return null;
     })
     .filter(Boolean);
 }
 
-const toStored = (entries, key) => entries.map((e) => ({ [key]: e.id, elective: e.elective === true }));
+const toStored = (entries, key) => entries.map((e) => ({ ...e.stored, [key]: e.id, elective: e.elective === true }));
 
 const move = (list, from, to) => {
   if (to < 0 || to >= list.length) return list;
@@ -72,10 +72,16 @@ const move = (list, from, to) => {
 
 /** One assignable list (courses or units) with its priority controls. */
 function EntryList({
-  title, entries, suggestions, editable, keyName, onChange, adding, setAdding,
+  title, entries, suggestions, labels, editable, keyName, onChange, adding, setAdding,
 }) {
+  const searchRow = useRef(null);
+  const options = suggestions.map((id) => ({
+    value: id,
+    label: labels.has(id) ? `${labels.get(id)} · ${id}` : id,
+  }));
   const add = () => {
-    const id = (adding || '').trim();
+    const input = (adding || '').trim();
+    const id = options.find((option) => option.label === input)?.value ?? input;
     if (!id || entries.some((e) => e.id === id)) return;
     onChange([...entries, { id, elective: false }]);
     setAdding('');
@@ -96,11 +102,14 @@ function EntryList({
 
       <Stack gap={6}>
         {entries.map((entry, index) => (
-          <Group key={entry.id} gap="xs" wrap="nowrap" data-testid={`entry-${keyName}`}>
+          <Group key={entry.id} gap="xs" wrap="wrap" className="school-admin__plan-entry" data-testid={`entry-${keyName}`}>
             <Tooltip label="Priority — the agenda offers required work in this order" withArrow>
               <Badge variant="outline" color="gray" w={34}>{index + 1}</Badge>
             </Tooltip>
-            <Code className="school-admin__entry-id">{entry.id}</Code>
+            <div className="school-admin__entry-id">
+              <strong>{labels.get(entry.id) ?? entry.id}</strong>
+              {labels.has(entry.id) && <Code>{entry.id}</Code>}
+            </div>
             <Switch
               size="xs"
               label="Elective"
@@ -110,45 +119,47 @@ function EntryList({
                 i === index ? { ...e, elective: event.currentTarget.checked } : e
               )))}
             />
-            <ActionIcon
-              variant="subtle" size="sm" aria-label={`Move ${entry.id} up`}
+            <SchoolButton
+              variant="plain" className="school-admin__entry-action" aria-label={`Move ${entry.id} up`}
               disabled={!editable || index === 0}
               onClick={() => onChange(move(entries, index, index - 1))}
             >
-              <IconArrowUp size={16} />
-            </ActionIcon>
-            <ActionIcon
-              variant="subtle" size="sm" aria-label={`Move ${entry.id} down`}
+              <IconArrowUp size={16} aria-hidden="true" />
+            </SchoolButton>
+            <SchoolButton
+              variant="plain" className="school-admin__entry-action" aria-label={`Move ${entry.id} down`}
               disabled={!editable || index === entries.length - 1}
               onClick={() => onChange(move(entries, index, index + 1))}
             >
-              <IconArrowDown size={16} />
-            </ActionIcon>
-            <ActionIcon
-              variant="subtle" size="sm" color="red" aria-label={`Remove ${entry.id}`}
+              <IconArrowDown size={16} aria-hidden="true" />
+            </SchoolButton>
+            <SchoolButton
+              variant="plain" className="school-admin__entry-action" aria-label={`Remove ${entry.id}`}
               disabled={!editable}
               onClick={() => onChange(entries.filter((_, i) => i !== index))}
             >
-              <IconTrash size={16} />
-            </ActionIcon>
+              <IconTrash size={16} aria-hidden="true" />
+            </SchoolButton>
           </Group>
         ))}
       </Stack>
 
       {editable && (
-        <Group gap="xs" mt="sm" align="flex-end">
+        <Group ref={searchRow} className="school-admin__plan-search" gap="xs" mt="sm" align="flex-end">
           <Autocomplete
-            label={`Add ${keyName === 'courseId' ? 'a course' : 'a unit'} by id`}
-            placeholder={keyName === 'courseId' ? 'math-fractions' : 'math-fractions.03'}
-            data={suggestions}
+            label={keyName === 'courseId' ? 'Find a course' : 'Find a lesson'}
+            placeholder="Search by title or ID"
+            comboboxProps={{ withinPortal: false, position: 'top-start', offset: 26 }}
+            data={options}
             value={adding}
+            onFocus={() => searchRow.current.scrollIntoView?.({ block: 'nearest' })}
             onChange={setAdding}
-            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } }}
-            w={280}
+            w="min(100%, 280px)"
           />
-          <Button size="sm" leftSection={<IconPlus size={16} />} onClick={add} disabled={!adding.trim()}>
+          <SchoolButton variant="secondary" onClick={add} disabled={!adding.trim()}>
+            <IconPlus size={16} aria-hidden="true" />
             Add
-          </Button>
+          </SchoolButton>
         </Group>
       )}
     </Card>
@@ -171,6 +182,7 @@ export default function CurriculumPlanner() {
   const { adults, graderId, grader, canSignOff, setGraderId } = useGrader(roster, teachersRead);
 
   const [records, setRecords] = useState([]);
+  const [catalog, setCatalog] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
   const [learnerId, setLearnerId] = useState(null);
@@ -206,10 +218,14 @@ export default function CurriculumPlanner() {
   }, [logger, schoolAdminApi]);
 
   useEffect(() => {
+    let live = true;
     logger.info('mounted', {});
     loadAssignments();
-    return () => logger.info('unmounted', {});
-  }, [logger, loadAssignments]);
+    schoolAdminApi.curriculumUnits()
+      .then((data) => { if (live && Array.isArray(data?.units)) setCatalog(data.units); })
+      .catch((err) => { if (live) logger.warn('curriculum-failed', { error: err.message }); });
+    return () => { live = false; logger.info('unmounted', {}); };
+  }, [logger, loadAssignments, schoolAdminApi]);
 
   // Default learner: the first non-adult on the roster, else the first record.
   useEffect(() => {
@@ -230,20 +246,19 @@ export default function CurriculumPlanner() {
     setPrograms(Array.isArray(record?.programs) ? record.programs : []);
     setDirty(false);
     setSaveError(null);
-    setSaved(null);
     setAddingCourse('');
     setAddingUnit('');
   }, [learnerId, records]);
 
   const suggestions = useMemo(() => {
-    const courseIds = new Set();
-    const unitIds = new Set();
+    const courseIds = new Set(catalog.map((unit) => unit.courseId).filter(Boolean));
+    const unitIds = new Set(catalog.map((unit) => unit.unitId).filter(Boolean));
     records.forEach((r) => {
       toEntries(r.courses, 'courseId').forEach((e) => courseIds.add(e.id));
       toEntries(r.units, 'unitId').forEach((e) => unitIds.add(e.id));
     });
     return { courses: [...courseIds].sort(), units: [...unitIds].sort() };
-  }, [records]);
+  }, [records, catalog]);
 
   const editCourses = useCallback((next) => { setCourses(next); setDirty(true); setSaved(null); }, []);
   const editUnits = useCallback((next) => { setUnits(next); setDirty(true); setSaved(null); }, []);
@@ -296,6 +311,8 @@ export default function CurriculumPlanner() {
     }
   }, [learnerId, grader, graderId, courses, units, programs, records, logger, loadAssignments, schoolAdminApi]);
 
+  const courseLabels = new Map(catalog.filter((unit) => unit.courseId && unit.courseTitle).map((unit) => [unit.courseId, unit.courseTitle]));
+  const unitLabels = new Map(catalog.filter((unit) => unit.unitId && unit.title).map((unit) => [unit.unitId, unit.title]));
   const learnerOptions = useMemo(() => {
     const ids = new Set(roster.map((u) => u.id));
     // A learner with an assignment but no roster profile still has to be
@@ -308,18 +325,19 @@ export default function CurriculumPlanner() {
   }, [roster, records]);
 
   return (
-    <SchoolSurfaceProvider surfaceId="admin-curriculum" density="compact"><Stack gap="md" p="md" className="school-admin">
-      <Group justify="space-between" align="flex-start" wrap="wrap">
-        <Stack gap={2}>
-          <Title order={3}>What each learner is working through</Title>
-          <Text size="sm" c="dimmed">
-            This writes the plan only. The published curriculum — units, sheets and answer
-            keys — is never touched from here.
-          </Text>
-        </Stack>
-        <Button variant="subtle" size="xs" onClick={loadAssignments}>Refresh</Button>
-      </Group>
-
+    <SchoolAdminFrame section="planning" title="Curriculum planning"
+      description="Set what a learner works on and in what order." onRefresh={() => { setSaved(null); loadAssignments(); }} refreshing={loading} actions={!loading && (
+        <>
+          <div className="school-admin__save-context">
+            <Text size="sm" fw={600}>{learnerOptions.find((option) => option.value === learnerId)?.label}</Text>
+            {dirty && <Text size="xs" c="orange" role="status">Unsaved changes</Text>}
+            {saved && !dirty && <Text size="xs" c="green" role="status">{saved}</Text>}
+          </div>
+          <SchoolButton variant="primary" type="button" onClick={save} busy={saving} disabled={!canSignOff || !dirty || !learnerId || readingConflict}>
+            Save plan
+          </SchoolButton>
+        </>
+      )}>
       <GraderBar
         adults={adults}
         graderId={graderId}
@@ -340,9 +358,9 @@ export default function CurriculumPlanner() {
             placeholder="Choose a learner"
             data={learnerOptions}
             value={learnerId}
-            onChange={setLearnerId}
+            onChange={(id) => { setSaved(null); setLearnerId(id); }}
             allowDeselect={false}
-            w={280}
+            w="min(100%, 280px)"
           />
 
           {!canSignOff && (
@@ -355,6 +373,7 @@ export default function CurriculumPlanner() {
             title="Courses"
             entries={courses}
             suggestions={suggestions.courses}
+            labels={courseLabels}
             editable={canSignOff}
             keyName="courseId"
             onChange={editCourses}
@@ -366,6 +385,7 @@ export default function CurriculumPlanner() {
             title="Single units"
             entries={units}
             suggestions={suggestions.units}
+            labels={unitLabels}
             editable={canSignOff}
             keyName="unitId"
             onChange={editUnits}
@@ -424,16 +444,10 @@ export default function CurriculumPlanner() {
           </Text>
 
           {saveError && <Alert color="red" title="The plan did not save">{saveError}</Alert>}
-          {saved && !dirty && <Text size="sm" c="green">{saved}</Text>}
 
-          <Group>
-            <Button onClick={save} loading={saving} disabled={!canSignOff || !dirty || !learnerId || readingConflict}>
-              Save plan
-            </Button>
-            {dirty && <Text size="sm" c="orange">Unsaved changes.</Text>}
-          </Group>
+
         </>
       )}
-    </Stack></SchoolSurfaceProvider>
+    </SchoolAdminFrame>
   );
 }

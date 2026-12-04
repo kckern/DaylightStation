@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSentenceAudio, clipsFor } from "../useSentenceAudio.js";
 import { languageLog } from "../languageLog.js";
 import Icon from "../../../home/icons/Icon.jsx";
+import SaveNotice from './SaveNotice.jsx';
 
 /** A control that owns its own keys — a focused button's Enter. The rung's
  *  keys never fire over one of these. */
@@ -29,11 +30,11 @@ const ownsKeys = (el) => Boolean(el?.closest?.('button, input, select, textarea,
  * could not do was ask for the sentence they had just heard one more time.
  */
 export default function RepetitionRung({
-  entry, audioUrl, nextEntry, onComplete, saving,
-  onHold, onRelease, onAdvance, startOnArrival = false, showShortcuts = false,
+  entry, audioUrl, nextEntry, onComplete, saving, saveIssue,
+  onHold, onAdvance, startOnArrival = false, showShortcuts = false,
 }) {
-  const [phase, setPhase] = useState('idle'); // idle | playing | done
-  const [highlight, setHighlight] = useState(null);
+  const [phase, setPhase] = useState(entry.done ? 'done' : 'idle');
+  const [sounding, setSounding] = useState(null);
   const rootRef = useRef(null);
   const sourceLang = entry.prompt?.[0]?.language;
   const targetLang = entry.prompt?.find((p) => p.role === 'target')?.language;
@@ -47,12 +48,20 @@ export default function RepetitionRung({
   // entry, because a held sentence is a FINISHED one and can be mounted afresh
   // — coming back from the Review shelf, say — with its attempt already saved.
   const credited = useRef(Boolean(entry.done));
+  const save = useCallback(async () => {
+    if (credited.current) return;
+    credited.current = true;
+    const result = await onComplete({ seq: entry.seq, rung: 'repetition' });
+    if (result?.ok === false) {
+      credited.current = false;
+      setPhase('unsaved');
+    } else setPhase('done');
+  }, [entry.seq, onComplete]);
 
   const handleEnd = useCallback(() => {
     setPhase('done');
-    setHighlight(null);
+    setSounding(null);
     if (credited.current) return;
-    credited.current = true;
     languageLog.rung('complete', { rung: 'repetition', seq: entry.seq });
     // Held BEFORE the save resolves, not after: the save re-derives the day,
     // and the parent's ladder would otherwise step to the next rung in the
@@ -64,26 +73,20 @@ export default function RepetitionRung({
     // to tell a child who listened twice from one who was carried along, which
     // is the entire question the change was making answerable.
     languageLog.rung('held', { rung: 'repetition', seq: entry.seq });
-    Promise.resolve(onComplete({ seq: entry.seq, rung: 'repetition' })).then((result) => {
-      if (result?.ok === false) {
-        // Nothing was recorded, so nothing is finished: let the sentence go
-        // back to the queue as the attempt it still needs.
-        credited.current = false;
-        setPhase('idle');
-        onRelease?.();
-      }
-    });
-  }, [entry.seq, onComplete, onHold, onRelease]);
+    void save();
+  }, [entry.seq, onHold, save]);
 
-  const { playSequence, preload, stop, step, blocked } = useSentenceAudio({ onSequenceEnd: handleEnd });
+  const { playSequence, preload, stop, step, blocked } = useSentenceAudio({
+    onSequenceEnd: handleEnd, onClip: setSounding, stopOnLoadError: true,
+  });
   // One line on request, on a player of its own: the sequence above credits the
   // sentence when it ends, and hearing a single line again must credit nothing.
   const { playSequence: listenTo, stop: stopListening } = useSentenceAudio();
 
   useEffect(() => {
-    setPhase('idle');
+    setPhase(entry.done ? 'done' : 'idle');
     credited.current = Boolean(entry.done);
-    setHighlight(null);
+    setSounding(null);
     languageLog.rung('enter', { rung: 'repetition', seq: entry.seq });
     // Take the keyboard on arrival. The tap that brought the child here — a
     // ladder rung, the previous sentence's Next — leaves focus on THAT
@@ -95,13 +98,18 @@ export default function RepetitionRung({
     return () => { stop(); stopListening(); };
   }, [entry.seq, stop]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const interrupt = useCallback(() => {
+    stop();
+    setPhase(credited.current ? 'done' : 'idle');
+  }, [stop]);
+
   /** Hear one line again — the sentence or its meaning — at any point. */
   const hear = useCallback((language) => {
     if (!language) return;
-    if (phaseRef.current === 'playing') { stop(); setPhase('idle'); }
+    if (phaseRef.current === 'playing') interrupt();
     languageLog.rung('hear', { rung: 'repetition', seq: entry.seq, language });
     listenTo([{ url: audioUrl(entry.seq, language), language }]);
-  }, [audioUrl, entry.seq, listenTo, stop]);
+  }, [audioUrl, entry.seq, listenTo, interrupt]);
 
   // Warm the next sentence while this one is on screen. Without this the gap
   // between sentences reads as the app hanging.
@@ -109,12 +117,6 @@ export default function RepetitionRung({
     if (!nextEntry) return;
     preload((nextEntry.prompt || []).map((p) => audioUrl(nextEntry.seq, p.language)));
   }, [nextEntry, audioUrl, preload]);
-
-  // Follow along: highlight whichever line is currently sounding.
-  useEffect(() => {
-    const clips = clipsFor(entry, audioUrl);
-    setHighlight(step >= 0 && clips[step] ? clips[step].language : null);
-  }, [step, entry, audioUrl]);
 
   // Every pass starts from a tap — the first one is what grants the browser the
   // audio activation that makes any of this audible, and nothing here plays
@@ -145,9 +147,8 @@ export default function RepetitionRung({
   // leaving the screen saying “tap Play” while offering only Stop.
   useEffect(() => {
     if (!blocked || phase !== 'playing') return;
-    stop();
-    setPhase('idle');
-  }, [blocked, phase, stop]);
+    interrupt();
+  }, [blocked, phase, interrupt]);
 
   const advance = useCallback(() => {
     languageLog.rung('advanced', { rung: 'repetition', seq: entry.seq });
@@ -163,8 +164,8 @@ export default function RepetitionRung({
 
 
       if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
-      // Tab hears the sentence, Shift+Tab its meaning, whatever holds focus.
-      if (e.key === 'Tab') {
+      // F8 hears the sentence, Shift+F8 its meaning, whatever holds focus.
+      if (e.key === 'F8') {
         e.preventDefault();
         hear(e.shiftKey ? sourceLang : targetLang);
         return;
@@ -178,7 +179,8 @@ export default function RepetitionRung({
       if (go) {
         e.preventDefault();
         if (current === 'idle') start();
-        else if (current === 'playing') { stop(); setPhase('idle'); }
+        else if (current === 'playing') interrupt();
+        else if (current === 'unsaved' && !saving) void save();
         else if (current === 'done' && !saving) advance();
         return;
       }
@@ -193,62 +195,67 @@ export default function RepetitionRung({
     rootRef.current?.focus?.({ preventScroll: true });
   };
 
+  const waitingToRepeat = phase === 'playing' && !sounding && clipsFor(entry, audioUrl)[step]?.gapMs > 0;
+  const instruction = waitingToRepeat ? <><strong>Your turn.</strong> Say the sentence.</>
+    : phase === 'playing' ? (sounding?.role === 'source' ? 'Listen to the meaning' : 'Listen to the sentence')
+      : phase === 'idle' ? 'Listen, then say the sentence' : null;
+
   return (
-    <div ref={rootRef} tabIndex={-1} className="lang-rung lang-rung--repetition">
-      <SchoolButton variant="plain"
+    <div ref={rootRef} tabIndex={-1} className="lang-rung lang-rung--repetition" data-save-issue={saveIssue ? 'true' : undefined}>
+      <SchoolButton variant="plain" density="compact"
         type="button"
         tabIndex={-1}
-        className={`lang-rung__say lang-rung__source${highlight === sourceLang ? ' is-sounding' : ''}`}
+        className={`lang-rung__say lang-rung__source${sounding?.language === sourceLang ? ' is-sounding' : ''}`}
         onClick={tapToHear(sourceLang)}
       >
         {entry.text?.[sourceLang]}
       </SchoolButton>
-      <SchoolButton variant="plain"
+      <SchoolButton variant="plain" density="compact"
         type="button"
         tabIndex={-1}
-        className={`lang-rung__say lang-rung__target${highlight === targetLang ? ' is-sounding' : ''}`}
+        className={`lang-rung__say lang-rung__target${sounding?.language === targetLang ? ' is-sounding' : ''}`}
         onClick={tapToHear(targetLang)}
       >
         {entry.text?.[targetLang]}
       </SchoolButton>
 
-      {blocked && (
-        <p className="lang-rung__notice" role="alert">
-          Audio was blocked — tap Play again.
-        </p>
-      )}
+      {blocked
+        ? <p className="lang-rung__notice lang-rung__playback-error" role="alert">Audio didn’t play. {phase === 'done' ? 'Choose Play again to retry.' : 'Choose Play to retry.'}</p>
+        : instruction && <p className="lang-rung__listen-state" data-turn={waitingToRepeat} role="status">{instruction}</p>}
 
+      <SaveNotice issue={saveIssue} saving={saving} detail="You can save this step without playing the sentence again." />
       <div className="lang-rung__controls">
+        {phase === 'unsaved' && (
+          <SchoolButton density="compact" data-save-retry aria-disabled={saving || undefined} aria-busy={saving || undefined} onClick={save}>
+            {saving ? 'Saving…' : 'Try saving again'}
+          </SchoolButton>
+        )}
         {phase === 'idle' && (
-          <SchoolButton variant="plain" type="button" className="lang-btn lang-btn--disc" onClick={start}>
-            <Icon name="play" className="lang-btn__glyph" />
-            <span className="lang-btn__word">Play</span>
+          <SchoolButton variant="primary" density="compact" onClick={start}>
+            <Icon name="play" className="lang-rung__control-icon" />
+            Play
           </SchoolButton>
         )}
         {phase === 'playing' && (
-          <SchoolButton variant="plain"
-            type="button"
-            className="lang-btn lang-btn--disc lang-btn--disc-quiet"
-            onClick={() => { stop(); setPhase('idle'); }}
+          <SchoolButton variant="secondary" density="compact"
+            onClick={interrupt}
           >
-            <Icon name="pause" className="lang-btn__glyph" />
-            <span className="lang-btn__word">Stop</span>
+            <Icon name="stop" className="lang-rung__control-icon" />
+            Stop
           </SchoolButton>
         )}
         {/* The choice. Repeating is the quiet disc beside Play's, because it is
             the same act; moving on is the deliberate one, so it carries the
             weight. Both wait for the save — an attempt still in flight has
             nothing to offer yet. */}
-        {phase === 'done' && saving && <span className="lang-rung__saved">Saving…</span>}
+        {phase === 'done' && saving && <span className="lang-rung__saved" role="status">Saving…</span>}
         {phase === 'done' && !saving && (
           <>
-            <SchoolButton variant="plain" type="button" className="lang-btn lang-btn--disc lang-btn--disc-quiet" onClick={start}>
-              <Icon name="restart" className="lang-btn__glyph" />
-              <span className="lang-btn__word">Play again</span>
+            <SchoolButton variant="secondary" density="compact" onClick={start}>
+              <Icon name="restart" className="lang-rung__control-icon" />
+              Play again
             </SchoolButton>
-            <SchoolButton variant="plain"
-              type="button"
-              className="lang-btn lang-btn--primary"
+            <SchoolButton variant="primary" density="compact"
               onClick={advance}
             >
               Next
@@ -256,9 +263,9 @@ export default function RepetitionRung({
           </>
         )}
       </div>
-      {showShortcuts && (
-        <p className="lang-rung__keys" aria-hidden="true">
-          Space: play · Backspace: again · →: next · Tab: hear the sentence · Shift+Tab: hear the meaning
+      {showShortcuts && (!saving || phase === 'unsaved') && (
+        <p className="lang-rung__keys" aria-hidden="true" data-pending={saving || undefined}>
+          {phase === 'playing' ? 'Space: stop' : phase === 'done' ? 'Space: next · Backspace: play again' : phase === 'unsaved' ? 'Space: try saving again' : 'Space: play'}
         </p>
       )}
     </div>

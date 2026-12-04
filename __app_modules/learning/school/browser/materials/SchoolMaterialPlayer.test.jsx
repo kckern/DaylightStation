@@ -208,6 +208,8 @@ describe('SchoolMaterialPlayer', () => {
       await findPlayer();
       expect(zones(container).map((z) => z.getAttribute('aria-label')))
         .toEqual(['Back 15 seconds', 'Play', 'Forward 15 seconds']);
+      expect(zones(container).every(zone => zone.tabIndex === -1)).toBe(true);
+      expect(screen.getAllByRole('button', { name: 'Forward 15 seconds' })).toHaveLength(1);
 
       rerender(<SchoolMaterialPlayer material={{ ...material, medium: 'audio' }} unit={unit} userId="kid1" onExit={() => {}} />);
       expect(zones(container)).toHaveLength(0);

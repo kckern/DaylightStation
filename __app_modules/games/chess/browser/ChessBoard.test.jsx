@@ -48,6 +48,17 @@ describe('piece artwork', () => {
 });
 
 describe('ChessBoard', () => {
+  it('shows distinct light and dark symbols if the vendor artwork cannot load', () => {
+    const { container } = render(<ChessBoard fen={INITIAL_FEN} />);
+    for (const [square, color, glyph] of [['e2', '#fff7e6', '♟'], ['e8', '#241b15', '♚']]) {
+      const image = container.querySelector(`[data-square="${square}"] img`);
+      fireEvent.error(image);
+      const source = decodeURIComponent(image.getAttribute('src'));
+      expect(source).toContain(`fill="${color}"`);
+      expect(source).toContain(glyph);
+    }
+  });
+
   it('paints 64 squares and 32 pieces from the opening position', () => {
     const { container } = render(<ChessBoard fen={INITIAL_FEN} />);
     expect(container.querySelectorAll('.chess-board__square')).toHaveLength(64);

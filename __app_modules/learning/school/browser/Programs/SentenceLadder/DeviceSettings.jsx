@@ -60,7 +60,6 @@ export default function DeviceSettings({ languages, capabilities, onToggleLangua
   return (
     <Popover label="Device" ariaLabel="What this device can do">
       <div className="lang-settings" role="none">
-        <p className="lang-settings__title">What this device can do</p>
         {rows.map((row) => (
           <SchoolButton variant="plain"
             key={row.key}
@@ -81,7 +80,7 @@ export default function DeviceSettings({ languages, capabilities, onToggleLangua
             across the gap rather than stalling. Saying so here is what makes
             the mic-denied escape hatch discoverable instead of a dead end. */}
         <p className="lang-settings__note">
-          Turning one off skips that step. Nothing is lost.
+          Changes apply on this device. A required step may still need another device.
         </p>
       </div>
     </Popover>

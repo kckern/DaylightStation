@@ -77,7 +77,7 @@ describe('RecordsTab', () => {
     await waitFor(() => expect(screen.getByText('DRAFT')).toBeTruthy());
     expect(screen.getAllByText('Fractions').length).toBeGreaterThan(0);
     expect(screen.getByText(/88%/)).toBeTruthy();
-    expect(screen.getByText(/best-of-unit-mean-v1/)).toBeTruthy();
+    expect(screen.getByText(/average the best score/)).toBeTruthy();
     // Spec 4.2: materials progress and remediation arcs are part of the card.
     expect(screen.getByText(/3 \/ 24 units/)).toBeTruthy();
     expect(screen.getByText(/remediation passed/)).toBeTruthy();
@@ -116,8 +116,8 @@ describe('RecordsTab', () => {
 
   it('links the report-card PDF for the selected period', async () => {
     mount(<RecordsTab learnerId="user_4" kids={KIDS} />);
-    await waitFor(() => expect(screen.getByRole('link', { name: 'PDF · Report card' })).toBeTruthy());
-    expect(screen.getByRole('link', { name: 'PDF · Report card' }).getAttribute('href'))
+    await waitFor(() => expect(screen.getByRole('link', { name: /PDF · Live report card/ })).toBeTruthy());
+    expect(screen.getByRole('link', { name: /PDF · Live report card/ }).getAttribute('href'))
       .toBe('/api/v1/school/report-card?learnerId=user_4&periodId=2026-fall&format=pdf');
   });
 
@@ -211,7 +211,7 @@ describe('RecordsTab', () => {
       ? Promise.resolve(ok({ courses: [], activeDays: { bySubject: [], total: 1 }, pendingReview: 0 }))
       : Promise.resolve(ok([{ periodId: '2026-fall', closedBy: 'teacher-a', closedAt: 't' }]))));
     mount(<RecordsTab learnerId="user_4" kids={KIDS} />);
-    await waitFor(() => expect(document.querySelector('.teacher-reportcard__mode')?.textContent).toMatch(/^Closed/));
+    await waitFor(() => expect(document.querySelector('.teacher-reportcard__mode')?.textContent).toBe('Live grades'));
     expect(screen.queryByText('DRAFT')).toBeNull();
   });
 
@@ -227,7 +227,7 @@ describe('RecordsTab', () => {
     await waitFor(() => expect(document.querySelector('.teacher-reportcard__mode')?.textContent).toBe('DRAFT'));
     act(() => { fireEvent.click(screen.getByRole('button', { name: 'Close this period' })); });
     act(() => { fireEvent.click(screen.getByRole('button', { name: 'Confirm' })); });
-    await waitFor(() => expect(document.querySelector('.teacher-reportcard__mode').textContent).toMatch(/^Closed/));
+    await waitFor(() => expect(document.querySelector('.teacher-reportcard__mode').textContent).toBe('Live grades'));
     expect(screen.getByText(/Closed by Teacher A/)).toBeTruthy();
   });
 

@@ -233,7 +233,7 @@ describe('BookShelf', () => {
       expect(pips).toHaveAttribute('aria-label', '1 of 2 books today');
       expect(pips.querySelectorAll('.reading-pip')).toHaveLength(2);
       expect(pips.querySelectorAll('.reading-pip--done')).toHaveLength(1);
-      expect(screen.queryByText('1 of 2 books today')).toBeNull();
+      expect(screen.getByText('1 of 2 books today')).toBeVisible();
       // No row headings survive the merge — that was the seam.
       expect(screen.queryByRole('heading', { name: 'Today' })).toBeNull();
       expect(screen.queryByRole('heading', { name: /finished and set aside/i })).toBeNull();
@@ -425,8 +425,8 @@ describe('BookShelf', () => {
       // Each day wears its own colour, cycling.
       expect(groups[0].style.getPropertyValue('--day-colour')).not.toBe(groups[1].style.getPropertyValue('--day-colour'));
       expect(within(groups[2]).getByText('Finished in July')).toBeInTheDocument();
-      // A book still being read is on the Today row, not in the history.
-      expect(within(screen.getByTestId('book-history')).queryByText('Hatchet')).toBeNull();
+      expect(within(screen.getByTestId('book-reading-group')).getByRole('button', { name: 'Open Hatchet' })).toBeVisible();
+      groups.forEach((group) => expect(within(group).queryByRole('button', { name: 'Open Hatchet' })).toBeNull());
     });
 
     it('a finished card carries no date and no bar — the day heading has the date', () => {

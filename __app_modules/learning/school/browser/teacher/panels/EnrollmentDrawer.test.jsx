@@ -41,8 +41,8 @@ describe('EnrollmentDrawer — unenrolled cell', () => {
       />,
     );
     expect(screen.getByRole('button', { name: 'Enroll' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Re-materialize' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Unenroll' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Rebuild from syllabus' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Remove enrollment' })).toBeNull();
     expect(screen.getByRole('option', { name: 'Atlas — upper' })).toBeInTheDocument();
     expect(screen.getByRole('option', { name: 'Atlas — lower' })).toBeInTheDocument();
   });
@@ -59,7 +59,7 @@ describe('EnrollmentDrawer — unenrolled cell', () => {
       />,
     );
     expect(screen.getByText(/No syllabus published for this course yet\./)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Enroll' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Enroll' })).toBeNull();
   });
 
   it('calls schoolApi.enroll with rematerialize:false, the chosen syllabus, and baseUpdatedAt threaded through', async () => {
@@ -80,7 +80,7 @@ describe('EnrollmentDrawer — unenrolled cell', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Enroll' }));
     // Two-tap: the first tap only arms; the api fires on Confirm.
     expect(schoolApi.enroll).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm enrollment' }));
     await waitFor(() => expect(schoolApi.enroll).toHaveBeenCalled());
     expect(schoolApi.enroll).toHaveBeenCalledWith('user_4', {
       syllabusId: 'atlas-upper',
@@ -114,8 +114,8 @@ describe('EnrollmentDrawer — enrolled, managed cell', () => {
     );
     expect(screen.getAllByText('Atlas — upper').length).toBeGreaterThan(0);
     expect(screen.getByText('80%')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Re-materialize' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Unenroll' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Rebuild from syllabus' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Remove enrollment' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Enroll' })).toBeNull();
     expect(screen.queryByText(/written by hand/)).toBeNull();
   });
@@ -137,7 +137,7 @@ describe('EnrollmentDrawer — enrolled, managed cell', () => {
     const profileLink = screen.getByRole('link', { name: 'upper' });
     const passingLink = screen.getByRole('link', { name: '80%' });
     [syllabusLink, profileLink, passingLink].forEach((link) => {
-      expect(link).toHaveAttribute('href', '/school/teacher/curriculum');
+      expect(link).toHaveAttribute('href', '/school/teacher/curriculum#manage-syllabi');
     });
   });
 
@@ -155,8 +155,8 @@ describe('EnrollmentDrawer — enrolled, managed cell', () => {
         onChanged={vi.fn()}
       />,
     );
-    fireEvent.click(screen.getByRole('button', { name: 'Re-materialize' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Rebuild from syllabus' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Rebuild lesson order' }));
     await waitFor(() => expect(schoolApi.enroll).toHaveBeenCalled());
     expect(await screen.findByText('Refused: 2 open sessions on this course.')).toBeInTheDocument();
   });
@@ -175,8 +175,8 @@ describe('EnrollmentDrawer — enrolled, managed cell', () => {
         onChanged={vi.fn()}
       />,
     );
-    fireEvent.click(screen.getByRole('button', { name: 'Unenroll' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove enrollment' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm removal' }));
     await waitFor(() => expect(schoolApi.unenroll).toHaveBeenCalled());
     expect(await screen.findByText('Refused: 1 open session on this course.')).toBeInTheDocument();
   });
@@ -212,11 +212,11 @@ describe('EnrollmentDrawer — enrolled, managed cell', () => {
         onChanged={vi.fn()}
       />,
     );
-    fireEvent.click(screen.getByRole('button', { name: 'Unenroll' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove enrollment' }));
     expect(screen.getByText(/Remove History Capitals from User_4/)).toBeInTheDocument();
     expect(schoolApi.unenroll).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    expect(screen.getByRole('button', { name: 'Unenroll' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Remove enrollment' })).toBeInTheDocument();
     expect(schoolApi.unenroll).not.toHaveBeenCalled();
   });
 });
@@ -241,8 +241,8 @@ describe('EnrollmentDrawer — enrolled, hand-authored (unmanaged) cell', () => 
     );
     expect(screen.getByText(/written by hand/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Enroll' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Re-materialize' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Unenroll' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Rebuild from syllabus' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Remove enrollment' })).toBeInTheDocument();
     // A DOM check, not a text-content check: `teacher-panel__error` is a CSS
     // class, never rendered text, so this must query the element tree.
     expect(container.querySelector('.teacher-panel__error')).toBeNull();

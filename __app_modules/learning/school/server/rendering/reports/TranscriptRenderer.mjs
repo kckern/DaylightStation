@@ -40,17 +40,53 @@ export function createTranscriptPdfRenderer({ theme = documentPdfTheme, fontDir 
         out.font(theme.fonts.regular.name).fontSize(11).fillColor(muted)
           .text('No closed terms yet. When a term is closed, its final grades are recorded here permanently — one section per term.');
       }
+      const { left, right, bottom } = out.page.margins;
+      const width = out.page.width - left - right;
+      const courseWidth = width - 68;
+      const nextPage = () => {
+        out.addPage();
+        const y = out.y;
+        out.font(theme.fonts.bold.name).fontSize(10).fillColor(ink)
+          .text(`Page ${pageCount}`, left + courseWidth, y, { width: width - courseWidth, align: 'right', lineBreak: false });
+        out.text(`Transcript · ${learnerName ?? transcript.learnerId}`, left, y, { width: courseWidth });
+        out.moveDown(0.8);
+      };
+      const available = () => out.page.height - bottom - out.y;
+      const bodyFont = () => out.font(theme.fonts.regular.name).fontSize(11).fillColor(ink);
+
       for (const period of transcript.periods ?? []) {
-        out.font(theme.fonts.bold.name).fontSize(13).fillColor(ink).text(period.label);
-        out.font(theme.fonts.regular.name).fontSize(9).fillColor(muted)
-          .text(`Closed ${String(period.closedAt ?? '').slice(0, 10)} by ${period.closedBy ?? 'unknown'} · ${period.activeDays} active days`);
-        out.moveDown(0.2);
+        const label = period.label;
+        const metadata = `Closed ${String(period.closedAt ?? '').slice(0, 10)} by ${period.closedBy ?? 'unknown'} · ${period.activeDays} active days`;
+        const heading = (continued = false) => {
+          out.font(theme.fonts.bold.name).fontSize(13).fillColor(ink)
+            .text(continued ? `${label} (continued)` : label, left, out.y, { width });
+          out.font(theme.fonts.regular.name).fontSize(9).fillColor(muted).text(metadata, left, out.y, { width });
+          out.moveDown(0.45);
+        };
+        const height = out.font(theme.fonts.bold.name).fontSize(13).heightOfString(label, { width })
+          + out.font(theme.fonts.regular.name).fontSize(9).heightOfString(metadata, { width });
+        const firstCourse = period.courses[0]?.courseId ?? 'Nothing graded this period.';
+        if (height + bodyFont().heightOfString(firstCourse, { width: courseWidth }) + 12 > available()) nextPage();
+        heading();
+
         for (const course of period.courses) {
-          out.font(theme.fonts.regular.name).fontSize(11).fillColor(ink)
-            .text(`${course.courseId}: ${pct(course.coursePercent)}`);
+          const title = course.courseId;
+          const rowHeight = bodyFont().heightOfString(title, { width: courseWidth }) + 4;
+          if (rowHeight > available()) {
+            nextPage();
+            heading(true);
+          }
+          const y = out.y;
+          out.font(theme.fonts.bold.name).fontSize(11).fillColor(ink)
+            .text(pct(course.coursePercent), left + courseWidth, y, {
+              width: width - courseWidth, align: 'right', lineBreak: false,
+            });
+          bodyFont().text(title, left, y, { width: courseWidth });
+          out.x = left;
+          out.y += 4;
         }
         if (!period.courses.length) {
-          out.font(theme.fonts.regular.name).fontSize(11).fillColor(muted).text('Nothing graded this period.');
+          bodyFont().fillColor(muted).text('Nothing graded this period.');
         }
         out.moveDown(0.8);
       }

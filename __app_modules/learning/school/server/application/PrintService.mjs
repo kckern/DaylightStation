@@ -19,6 +19,7 @@ import { shortId } from '#system/utils/id.mjs';
 
 export class PrintService {
   #config; #ds; #printer; #worksheet; #bankReader; #pdfReader; #userService; #logger; #now; #paperCertifyBank; #teacherGate;
+  #approving = new Set();
 
   constructor({
     config, datastore, printerAdapter, worksheetRenderer, bankReader, pdfReader, userService,
@@ -83,7 +84,6 @@ export class PrintService {
     const out = [];
     for (const def of this.#printableDefs()) {
       let pages = null;
-      try { pages = (await this.#resolve(def)).pageCount; } catch { pages = null; }
 
       // Paper-certification gate (spec §9/§11): a `bank` printable whose bank
       // resolves but is incompatible with paper is excluded from the listing
@@ -100,7 +100,13 @@ export class PrintService {
         }
       }
 
-      out.push({ id: def.id, label: def.label, type: def.type, subject: def.subject ?? null, pages });
+      try {
+        const { pageCount } = await this.#resolve(def);
+        if (Number.isInteger(pageCount) && pageCount > 0) pages = pageCount;
+      } catch (error) {
+        this.#logger.warn?.('school.print.printable-unavailable', { printableId: def.id, errorType: error?.name });
+      }
+      out.push({ id: def.id, label: def.label, type: def.type, subject: def.subject ?? null, pages, available: pages !== null });
     }
     return out;
   }
@@ -192,23 +198,29 @@ export class PrintService {
     return this.#ds.readPrintPending().filter((r) => r.status === 'pending');
   }
 
-  /** A grown-up approves a pending request: print it, log it, drop it from pending. */
+  /** A grown-up approves a request and the learner receives a sent status. */
   async approve({ requestId, approver }) {
     if (this.#teacherGate) this.#teacherGate.assert({ userId: approver, action: 'print.approve', context: { requestId } });
     else if (!this.#isAdult(approver)) throw new GuestForbiddenError('Only a grown-up can approve a print');
-    const pending = this.#ds.readPrintPending();
-    const req = pending.find((r) => r.id === requestId && r.status === 'pending');
+    const req = this.#ds.readPrintPending().find((r) => r.id === requestId && r.status === 'pending');
     if (!req) throw new EntityNotFoundError('print-request', requestId);
+    if (this.#approving.has(requestId)) throw new ValidationError('This print request is already being approved.');
+    this.#approving.add(requestId);
+    try {
+      const def = this.#findPrintable(req.printableId);
+      if (!def) throw new EntityNotFoundError('printable', req.printableId);
+      const { pdf } = await this.#resolve(def, { studentName: this.#studentName(req.userId) });
+      await this.#print(pdf, { jobName: `${def.label} — ${this.#studentName(req.userId) || req.userId} (approved)`, user: req.userId, copies: req.copies });
 
-    const def = this.#findPrintable(req.printableId);
-    if (!def) throw new EntityNotFoundError('printable', req.printableId);
-    const { pdf } = await this.#resolve(def, { studentName: this.#studentName(req.userId) });
-    await this.#print(pdf, { jobName: `${def.label} — ${this.#studentName(req.userId) || req.userId} (approved)`, user: req.userId, copies: req.copies });
-
-    this.#ds.savePrintPending(pending.filter((r) => r.id !== requestId));
-    this.#ds.appendPrintLog({ at: new Date(this.#now()).toISOString(), userId: req.userId, printableId: req.printableId, pages: req.pages, label: def.label, approvedBy: approver });
-    this.#logger.info?.('school.print.approved', { requestId, approver, learnerId: req.userId, pages: req.pages });
-    return { decision: 'printed', pages: req.pages };
+      const sentAt = new Date(this.#now()).toISOString();
+      this.#ds.savePrintPending(this.#ds.readPrintPending().map(r => r.id === requestId
+        ? { ...r, status: 'sent', sentAt, approvedBy: approver } : r));
+      this.#ds.appendPrintLog({ at: sentAt, userId: req.userId, printableId: req.printableId, pages: req.pages, label: def.label, approvedBy: approver });
+      this.#logger.info?.('school.print.approved', { requestId, approver, learnerId: req.userId, pages: req.pages });
+      return { decision: 'printed', pages: req.pages };
+    } finally {
+      this.#approving.delete(requestId);
+    }
   }
 
   /**
@@ -220,6 +232,7 @@ export class PrintService {
   async deny({ requestId, approver }) {
     if (this.#teacherGate) this.#teacherGate.assert({ userId: approver, action: 'print.deny', context: { requestId } });
     else if (!this.#isAdult(approver)) throw new GuestForbiddenError('Only a grown-up can deny a print');
+    if (this.#approving.has(requestId)) throw new ValidationError('This print request is already being approved.');
     const pending = this.#ds.readPrintPending();
     const req = pending.find((r) => r.id === requestId && r.status === 'pending');
     if (!req) throw new EntityNotFoundError('print-request', requestId);
@@ -234,7 +247,7 @@ export class PrintService {
   }
 
   /**
-   * One learner's own requests — pending and denied — newest first, so the
+   * One learner's own requests, newest first, so the
    * child's Print Center can answer "what happened to my ask?".
    */
   listRequestsFor(userId) {

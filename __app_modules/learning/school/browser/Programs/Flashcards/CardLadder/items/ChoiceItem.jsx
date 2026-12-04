@@ -1,3 +1,4 @@
+import { SchoolButton } from "../../../../portal/SchoolButton.jsx";
 import { useEffect, useRef, useState } from 'react';
 import { TouchButton } from "../../../../../../../../frontend/src/lib/ui/index.js";
 import Icon from "../../../../home/icons/Icon.jsx";
@@ -12,7 +13,7 @@ import ResultPanel from "./ResultPanel.jsx";
  * server-side. The 2.2 `hear` prompt IS the term — the answer — so it must
  * never render before a result exists; only the speaker button shows.
  */
-export default function ChoiceItem({ item, langs, resolveAssetUrl, onRespond, result = null, onContinue, busy = false }) {
+export default function ChoiceItem({ item, langs, resolveAssetUrl, onRespond, result = null, onContinue, busy = false, saveFailed = false }) {
   const audio = item.assets?.audio ? resolveAssetUrl(item.assets.audio) : null;
   const glossAudio = item.task === '3.1' ? anchorCueAudio(item, resolveAssetUrl) : null;
   const choicesLang = item.task === '2.2' ? langs.anchor : langs.target;
@@ -36,17 +37,17 @@ export default function ChoiceItem({ item, langs, resolveAssetUrl, onRespond, re
   // The result's Listen: the revealed Korean (3.1 — the server sends its clip
   // with the result), else the term the 2.2 prompt already carried.
   const answerAudio = result?.audio ? resolveAssetUrl(result.audio) : audio;
-  // Tab = hear it again (H stays a silent alias — this is not a typing item).
+  // F2 = hear it again (H stays a silent alias — this is not a typing item).
   const hear = result
     ? () => (answerAudio ? playClip(answerAudio, 'term') : glossAudio && playClip(glossAudio, 'gloss'))
     : () => (audio ?? glossAudio) && playClip(audio ?? glossAudio, audio ? 'term' : 'gloss');
   const keys = result
-    ? { ' ': onContinue, enter: onContinue, tab: hear, h: hear }
+    ? { ' ': onContinue, enter: onContinue, f2: hear, h: hear }
     : {
       0: () => !busy && onRespond({ dontKnow: true }),
       // The hunted-for give-up key on every other screen (Skip, Show me).
       '\\': () => !busy && onRespond({ dontKnow: true }),
-      tab: hear,
+      f2: hear,
       h: hear,
       ...Object.fromEntries(item.choices.map((c, i) => [String(i + 1), () => choose(c)])),
     };
@@ -55,13 +56,13 @@ export default function ChoiceItem({ item, langs, resolveAssetUrl, onRespond, re
     <section className="wl-item wl-choice" aria-label={item.source === 'recheck' ? 'Check' : 'Quiz'}>
       <div className="wl-prompt">
         {item.task === '2.2' && item.channel === 'read' && <FitText role="prompt" text={item.prompt} lang={langs.target} />}
-        {item.task === 'D.1' && item.listen && <TouchButton variant="secondary" keyHint="Tab" onClick={() => audio && playClip(audio, 'term')}><Icon name="volume" /> Listen</TouchButton>}
+        {item.task === 'D.1' && item.listen && <TouchButton variant="secondary" keyHint="F2" onClick={() => audio && playClip(audio, 'term')}><Icon name="volume" /> Listen</TouchButton>}
         {item.task === '2.2' && item.channel === 'hear' && (
           result
             ? <FitText role="prompt" text={item.prompt} lang={langs.target} />
-            : <TouchButton variant="secondary" keyHint="Tab" onClick={() => audio && playClip(audio, 'term')}><Icon name="volume" /> Listen</TouchButton>
+            : <TouchButton variant="secondary" keyHint="F2" onClick={() => audio && playClip(audio, 'term')}><Icon name="volume" /> Listen</TouchButton>
         )}
-        {item.task === '3.1' && <AnchorCue item={item} resolveAssetUrl={resolveAssetUrl} lang={langs.anchor} keyHint={result && answerAudio ? null : 'Tab'} />}
+        {item.task === '3.1' && <AnchorCue item={item} resolveAssetUrl={resolveAssetUrl} lang={langs.anchor} keyHint={result && answerAudio ? null : 'F2'} />}
       </div>
       <FitGroup>
         <div className="wl-choices" role="group" aria-label="Choices">
@@ -69,10 +70,12 @@ export default function ChoiceItem({ item, langs, resolveAssetUrl, onRespond, re
             <TouchButton
               key={choice}
               variant="choice"
-              keyHint={String(i + 1)}
+              keyHint={result ? undefined : String(i + 1)}
               lang={choicesLang}
               disabled={busy || Boolean(result)}
-              className={[result && choice === result.answer && 'is-answer', result && choice === chosen && choice !== result.answer && 'is-chosen'].filter(Boolean).join(' ')}
+              aria-pressed={saveFailed ? choice === chosen : undefined}
+              className={[result && choice === result.answer && 'is-answer', result && choice === chosen && choice !== result.answer && 'is-chosen',
+                saveFailed && choice === chosen && 'is-unsaved'].filter(Boolean).join(' ')}
               onClick={() => choose(choice)}
             >
               <FitText role="choice" text={choice} lang={choicesLang} />
@@ -87,14 +90,15 @@ export default function ChoiceItem({ item, langs, resolveAssetUrl, onRespond, re
           score={result.score ?? null}
           answer={result.answer}
           answerLang={choicesLang}
+          chosen={chosen}
           reason={result.reason ?? null}
           audio={answerAudio}
           gaveUp={!result.correct && chosen === null}
         />
       )}
       <div className={`wl-controls${result ? ' has-result' : ''}`}>
-        {!result && <TouchButton variant="secondary" keyHint="0" disabled={busy} onClick={() => onRespond({ dontKnow: true })}>Don&apos;t know</TouchButton>}
-        {result && <TouchButton variant="primary" keyHint="Space" onClick={onContinue}>Next</TouchButton>}
+        {!result && !saveFailed && <TouchButton variant="secondary" keyHint="0" disabled={busy} onClick={() => onRespond({ dontKnow: true })}>Don&apos;t know</TouchButton>}
+        {result && <SchoolButton className="wl-drill__forward" density="compact" keyHint="Space" onClick={onContinue}>Next</SchoolButton>}
       </div>
     </section>
   );

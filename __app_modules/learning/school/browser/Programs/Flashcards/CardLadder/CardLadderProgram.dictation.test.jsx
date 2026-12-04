@@ -56,10 +56,21 @@ async function settledField() {
 afterEach(() => { Object.values(logs).forEach((fn) => fn.mockClear()); });
 
 describe('CardLadderProgram — weekly dictation: the start card (before the flashcards)', () => {
-  it('offers "Dictation: 7 words" beside Start while the week is not done', async () => {
+  it('offers "Practise dictation · 7 words" beside Start while the week is not done', async () => {
     render(<CardLadderProgram descriptor={descriptor} api={fakeApi()} />);
-    expect(await screen.findByRole('button', { name: /Dictation: 7 words/ })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /Practise dictation · 7 words/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^Start/ })).toBeInTheDocument();
+  });
+
+  it('uses Space for the recommended dictation after the daily goal is done', async () => {
+    const api = fakeApi();
+    api.intro.mockResolvedValue({ ok: true, data: { today: { doneToday: true }, dictation: week() } });
+    render(<CardLadderProgram descriptor={descriptor} api={api} />);
+    const action = await screen.findByRole('button', { name: /Practise dictation · 7 words/ });
+    expect(action).toHaveClass('ds-touch--primary');
+    fireEvent.keyDown(window, { key: ' ', code: 'Space' });
+    await screen.findByRole('button', { name: '가방' });
+    expect(api.dictation).toHaveBeenCalledTimes(1);
   });
 
   it('says nothing about dictation when no week is tagged', async () => {
@@ -70,16 +81,16 @@ describe('CardLadderProgram — weekly dictation: the start card (before the fla
     expect(screen.queryByText(/Dictation/)).toBeNull();
   });
 
-  it('shows "Dictation ready ✓" (no drill button) once every word is done', async () => {
+  it('shows "Weekly dictation complete" (no drill button) once every word is done', async () => {
     render(<CardLadderProgram descriptor={descriptor} api={fakeApi({ dictation: week({ remaining: 0, done: true, ready: true }) })} />);
-    expect(await screen.findByText(/Dictation ready ✓/)).toBeInTheDocument();
+    expect(await screen.findByText(/Weekly dictation complete/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Dictation: / })).toBeNull();
   });
 
   it('tapping it opens the sitting, starts the run and serves the D.1 pick with a Listen button', async () => {
     const api = fakeApi();
     render(<CardLadderProgram descriptor={descriptor} api={api} />);
-    fireEvent.click(await screen.findByRole('button', { name: /Dictation: 7 words/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /Practise dictation · 7 words/ }));
     await screen.findByRole('button', { name: '가방' });
     expect(api.open).toHaveBeenCalledTimes(1);
     expect(api.dictation).toHaveBeenCalledWith('s1', { userId: 'test-learner' });
@@ -91,7 +102,7 @@ describe('CardLadderProgram — weekly dictation: the start card (before the fla
 describe('CardLadderProgram — weekly dictation: the run', () => {
   async function startRun(api) {
     render(<CardLadderProgram descriptor={descriptor} api={api} />);
-    fireEvent.click(await screen.findByRole('button', { name: /Dictation: 7 words/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /Practise dictation · 7 words/ }));
   }
 
   it('the header says which word of ten, never the word itself, and offers Stop for now', async () => {
@@ -158,18 +169,18 @@ describe('CardLadderProgram — weekly dictation: the run', () => {
     } finally { window.matchMedia = original; }
   });
 
-  it('the ending renders "Dictation ready ✓"; Done acknowledges it and goes back to the ladder', async () => {
+  it('the ending renders "Weekly dictation complete" and returns to the sitting', async () => {
     const api = fakeApi({ first: ready, respondWith: async () => ({ ok: true, status: 200, data: { result: { done: true }, item: summary, progress } }) });
     await startRun(api);
-    expect(await screen.findByText(/Dictation ready ✓/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /Done/ }));
+    expect(await screen.findByText(/Weekly dictation complete/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Back to cards' }));
     await waitFor(() => expect(api.respond).toHaveBeenCalledWith('s1', expect.objectContaining({ itemId: 'dc1:ready', response: { done: true } })));
   });
 
   it('an ending with words waiting for a recording says so instead of "ready"', async () => {
     await startRun(fakeApi({ first: { ...ready, ready: false, wordsDone: 9, needsRecording: ['ima'] } }));
     expect(await screen.findByText(/needs its recording/)).toBeInTheDocument();
-    expect(screen.queryByText(/Dictation ready ✓/)).toBeNull();
+    expect(screen.queryByText(/Weekly dictation complete/)).toBeNull();
   });
 
   it('a list re-tagged mid-run restarts the run instead of dropping the answer silently', async () => {
@@ -181,14 +192,12 @@ describe('CardLadderProgram — weekly dictation: the run', () => {
 });
 
 describe('CardLadderProgram — weekly dictation: the day-done card (after the flashcards)', () => {
-  it('offers "Dictation: 7 words" on the result card and starts in the same sitting', async () => {
+  it('offers "Practise dictation · 7 words" on the result card and starts in the same sitting', async () => {
     const api = fakeApi({ openItem: summary });
     render(<CardLadderProgram descriptor={descriptor} api={api} />);
     fireEvent.click(await screen.findByRole('button', { name: /^Start/ }));
-    await screen.findByTestId('summary-card');
-    act(() => { fireEvent.keyDown(window, { key: ' ' }); });
     const card = await screen.findByTestId('result-card');
-    const button = within(card).getByRole('button', { name: /Dictation: 7 words/ });
+    const button = within(card).getByRole('button', { name: /Practise dictation · 7 words/ });
     fireEvent.click(button);
     await screen.findByRole('button', { name: '가방' });
     expect(api.open).toHaveBeenCalledTimes(1);
@@ -199,23 +208,21 @@ describe('CardLadderProgram — weekly dictation: the day-done card (after the f
   it('when the week is ready, the day-done card says so and the way on stays the main button', async () => {
     render(<CardLadderProgram descriptor={descriptor} api={fakeApi({ openItem: summary, dictation: week({ remaining: 0, done: true, ready: true }) })} />);
     fireEvent.click(await screen.findByRole('button', { name: /^Start/ }));
-    await screen.findByTestId('summary-card');
-    act(() => { fireEvent.keyDown(window, { key: ' ' }); });
     const card = await screen.findByTestId('result-card');
-    expect(within(card).getByText(/Dictation ready ✓/)).toBeInTheDocument();
+    expect(within(card).getByText(/Weekly dictation complete/)).toBeInTheDocument();
     expect(within(card).queryByRole('button', { name: /Dictation: / })).toBeNull();
   });
 });
 
 describe('CardLadderProgram — weekly dictation: the practice menu', () => {
-  it('lists "Dictation: 7 words" and starts it in the sitting', async () => {
+  it('lists "Practise dictation · 7 words" and starts it in the sitting', async () => {
     const menu = { id: 'menu', type: 'menu', learnMore: 0, modes: ['flashcards'] };
     const api = fakeApi({ openItem: menu });
     api.words = vi.fn(async () => ({ ok: true, status: 200, data: { words: [] } }));
     render(<CardLadderProgram descriptor={descriptor} api={api} />);
     fireEvent.click(await screen.findByRole('button', { name: /^Start/ }));
     await screen.findByRole('heading', { name: 'Practice' });
-    fireEvent.click(screen.getByRole('button', { name: /Dictation: 7 words/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Practise dictation · 7 words/ }));
     await screen.findByRole('button', { name: '가방' });
     expect(api.dictation).toHaveBeenCalledWith('s1', { userId: 'test-learner' });
     expect(logs.dictationStarted).toHaveBeenCalledWith(expect.objectContaining({ from: 'menu' }));
@@ -228,7 +235,7 @@ describe('CardLadderProgram — weekly dictation: final review fixes', () => {
     const api = fakeApi({ openItem: summary });
     api.dictation = vi.fn(() => new Promise((resolve) => { release = resolve; }));
     render(<CardLadderProgram descriptor={descriptor} api={api} />);
-    fireEvent.click(await screen.findByRole('button', { name: /Dictation: 7 words/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /Practise dictation · 7 words/ }));
     await waitFor(() => expect(api.dictation).toHaveBeenCalled());
     expect(screen.queryByText(/You practised/)).toBeNull();
     release({ ok: true, status: 200, data: { item: pick, progress: dictationProgress, dictation: week() } });
@@ -240,14 +247,14 @@ describe('CardLadderProgram — weekly dictation: final review fixes', () => {
     const api = fakeApi({ openItem: flash });
     api.dictation = vi.fn(async () => ({ ok: false, status: 500, data: { error: 'boom' } }));
     render(<CardLadderProgram descriptor={descriptor} api={api} />);
-    fireEvent.click(await screen.findByRole('button', { name: /Dictation: 7 words/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /Practise dictation · 7 words/ }));
     expect(await screen.findByText('가위')).toBeInTheDocument();
   });
 
   it('a finished week offers Review on the start card; it asks the server for a review run (I2)', async () => {
     const api = fakeApi({ dictation: week({ remaining: 0, done: true, ready: true }), first: blind });
     render(<CardLadderProgram descriptor={descriptor} api={api} />);
-    expect(await screen.findByText(/Dictation ready ✓/)).toBeInTheDocument();
+    expect(await screen.findByText(/Weekly dictation complete/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Review dictation/ }));
     await screen.findByLabelText('Your answer');
     expect(api.dictation).toHaveBeenCalledWith('s1', { userId: 'test-learner', review: true });
@@ -257,8 +264,6 @@ describe('CardLadderProgram — weekly dictation: final review fixes', () => {
     const api = fakeApi({ openItem: summary, dictation: week({ remaining: 0, done: true, ready: true }), first: blind });
     render(<CardLadderProgram descriptor={descriptor} api={api} />);
     fireEvent.click(await screen.findByRole('button', { name: /^Start/ }));
-    await screen.findByTestId('summary-card');
-    act(() => { fireEvent.keyDown(window, { key: ' ' }); });
     const card = await screen.findByTestId('result-card');
     fireEvent.click(within(card).getByRole('button', { name: /Review dictation/ }));
     await waitFor(() => expect(api.dictation).toHaveBeenCalledWith('s1', { userId: 'test-learner', review: true }));
@@ -272,7 +277,7 @@ describe('CardLadderProgram — weekly dictation: final review fixes', () => {
   it('D on the start card starts the dictation (M7)', async () => {
     const api = fakeApi();
     render(<CardLadderProgram descriptor={descriptor} api={api} />);
-    await screen.findByRole('button', { name: /Dictation: 7 words/ });
+    await screen.findByRole('button', { name: /Practise dictation · 7 words/ });
     fireEvent.keyDown(window, { key: 'd' });
     await waitFor(() => expect(api.dictation).toHaveBeenCalled());
   });
@@ -288,12 +293,13 @@ describe('CardLadderProgram — weekly dictation: final review fixes', () => {
     await startRunFrom(fakeApi({ first: { ...ready, ready: false, wordCount: 9, wordsDone: 9, needsRecording: ['ima'] } }));
     expect(await screen.findByText('9 of 10 words done')).toBeInTheDocument();
     expect(screen.queryByText('ima')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Back to cards' })).toBeInTheDocument();
   });
 });
 
 async function startRunFrom(api) {
   render(<CardLadderProgram descriptor={descriptor} api={api} />);
-  fireEvent.click(await screen.findByRole('button', { name: /Dictation: 7 words/ }));
+  fireEvent.click(await screen.findByRole('button', { name: /Practise dictation · 7 words/ }));
 }
 
 describe('CardLadderProgram — weekly dictation: deferred minors', () => {
@@ -327,7 +333,7 @@ describe('CardLadderProgram — weekly dictation: deferred minors', () => {
     const api = fakeApi({ openItem: flash });
     api.dictation = vi.fn(async () => ({ ok: false, status: 500, data: { error: 'boom' } }));
     render(<CardLadderProgram descriptor={descriptor} api={api} />);
-    fireEvent.click(await screen.findByRole('button', { name: /Dictation: 7 words/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /Practise dictation · 7 words/ }));
     expect(await screen.findByText("Dictation couldn't start. Tap it again in a moment.")).toBeInTheDocument();
   });
 });
@@ -345,7 +351,7 @@ describe('CardLadderProgram — always available (owner 2026-11-06)', () => {
     expect(api.menu).toHaveBeenCalledWith('s1', { userId: 'test-learner' });
     expect(screen.queryByText('가위')).toBeNull();
   });
-  it('Done on a menu opened before the goal goes back to today\'s cards instead of leaving', async () => {
+  it('Return to cards on a menu opened before the goal goes back to today\'s cards instead of leaving', async () => {
     const api = fakeApi({ dictation: null });
     api.menu = vi.fn(async () => ({ ok: true, status: 200, data: { item: menu, progress } }));
     api.get = vi.fn(async () => ({ ok: true, status: 200, data: { item: flash, progress } }));
@@ -354,14 +360,14 @@ describe('CardLadderProgram — always available (owner 2026-11-06)', () => {
     render(<CardLadderProgram descriptor={descriptor} api={api} onExit={onExit} />);
     fireEvent.click(await screen.findByRole('button', { name: /Review flashcards/ }));
     await screen.findByRole('heading', { name: 'Practice' });
-    fireEvent.click(screen.getByRole('button', { name: /^Done/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Return to cards' }));
     expect(await screen.findByText('가위')).toBeInTheDocument();
     expect(onExit).not.toHaveBeenCalled();
     expect(api.close).not.toHaveBeenCalled();
   });
   it('the start card offers all three whatever the day: Start, Dictation, Review flashcards', async () => {
     render(<CardLadderProgram descriptor={descriptor} api={fakeApi()} />);
-    await screen.findByRole('button', { name: /Dictation: 7 words/ });
+    await screen.findByRole('button', { name: /Practise dictation · 7 words/ });
     expect(screen.getByRole('button', { name: /^Start/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Review flashcards/ })).toBeInTheDocument();
   });

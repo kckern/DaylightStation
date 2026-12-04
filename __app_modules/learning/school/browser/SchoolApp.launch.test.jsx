@@ -814,7 +814,7 @@ describe('SchoolApp — the bank door opens one kid\'s bank on the locked panel'
       bankOpenMock.mockResolvedValue({ ok: false, status: 403, data: { error: 'Choose a current School learner.' } });
       window.history.replaceState({}, '', '/school/go/kid1/bank');
       render(<SchoolApp mode="locked" />);
-      expect(await screen.findByText('The bank would not open for kid1.', {}, slow)).toBeInTheDocument();
+      expect(await screen.findByText('The bank could not open for Alpha.', {}, slow)).toBeInTheDocument();
       expect(screen.queryByTestId('bank-screen')).toBeNull();
     });
 
@@ -917,10 +917,56 @@ describe('SchoolApp — the code-free door', () => {
     window.history.replaceState({}, '', '/school/go/grownup/sentence-ladder/glossika-korean');
     try {
       render(<SchoolApp clear={() => {}} mode="open" />);
-      expect(await screen.findByText(/grownup is not on the School roster/i)).toBeInTheDocument();
+      expect(await screen.findByText(/the learner in this link is not on the School roster/i)).toBeInTheDocument();
       // Refused before anything was minted: no grant was even asked for.
       expect(directLaunchMock).not.toHaveBeenCalled();
       expect(screen.getByRole('button', { name: 'Back to School' })).toBeInTheDocument();
+    } finally {
+      window.history.replaceState({}, '', oldUrl);
+    }
+  });
+
+  it('lets a learner leave while a direct launch is pending and ignores the late response', async () => {
+    let reply;
+    directLaunchMock.mockImplementation(() => new Promise(resolve => { reply = resolve; }));
+    const oldUrl = window.location.pathname;
+    window.history.replaceState({}, '', '/school/go/kid1/sentence-ladder/glossika-korean');
+    try {
+      render(<SchoolApp clear={() => {}} mode="open" />);
+      await waitFor(() => expect(directLaunchMock).toHaveBeenCalledTimes(1));
+      const back = screen.getByRole('button', { name: 'Back to School' });
+      fireEvent.click(back);
+      await act(async () => {
+        reply({ ok: false, status: 404, data: null });
+      });
+      expect(screen.queryByRole('button', { name: 'Back to School' })).toBeNull();
+      expect(screen.queryByText(/sentence ladder isn’t available/i)).toBeNull();
+    } finally {
+      window.history.replaceState({}, '', oldUrl);
+    }
+  });
+
+  it('retries a connection failure once per activation and keeps the retry focused', async () => {
+    let reply;
+    directLaunchMock.mockRejectedValueOnce(new Error('offline'));
+    directLaunchMock.mockImplementationOnce(() => new Promise(resolve => { reply = resolve; }));
+    const oldUrl = window.location.pathname;
+    window.history.replaceState({}, '', '/school/go/kid1/sentence-ladder/glossika-korean');
+    try {
+      render(<SchoolApp clear={() => {}} mode="open" />);
+      expect(await screen.findByRole('alert')).toHaveTextContent('School could not connect.');
+      const retry = screen.getByRole('button', { name: 'Try again' });
+      retry.focus();
+      fireEvent.click(retry);
+      expect(retry).toHaveFocus();
+      expect(retry).toHaveAttribute('aria-disabled', 'true');
+      expect(screen.getByRole('heading', { name: 'Sentence Ladder' })).toBeInTheDocument();
+      fireEvent.click(retry);
+      expect(directLaunchMock).toHaveBeenCalledTimes(2);
+      expect(screen.getByRole('button', { name: 'Back to School' })).toBeInTheDocument();
+      await act(async () => reply({ ok: false, status: 503, data: null }));
+      expect(screen.getByRole('button', { name: 'Try again' })).toHaveFocus();
+      expect(retry).toHaveAttribute('aria-disabled', 'false');
     } finally {
       window.history.replaceState({}, '', oldUrl);
     }
@@ -1145,7 +1191,7 @@ describe('SchoolApp — the /test door', () => {
     window.history.replaceState({}, '', '/school/go/test-learner/book-log/test');
     try {
       render(<SchoolApp clear={() => {}} mode="open" />);
-      expect(await screen.findByText("Test mode isn't available for book-log.")).toBeInTheDocument();
+      expect(await screen.findByText("Test mode isn't available for Reading.")).toBeInTheDocument();
       expect(directLaunchMock).not.toHaveBeenCalled();
     } finally {
       window.history.replaceState({}, '', oldUrl);
@@ -1159,7 +1205,7 @@ describe('SchoolApp — the /test door', () => {
     schoolApi.flashcardDeck.mockClear();
     try {
       render(<SchoolApp clear={() => {}} mode="open" />);
-      expect(await screen.findByText("Test mode isn't available for card-ladder.")).toBeInTheDocument();
+      expect(await screen.findByText("Test mode isn't available for Card Ladder.")).toBeInTheDocument();
       expect(directLaunchMock).toHaveBeenCalledWith('kid1', 'card-ladder', null);
       expect(schoolApi.flashcardDeck).not.toHaveBeenCalled();
       expect(screen.queryByTestId('card-ladder-stub')).toBeNull();
@@ -1310,9 +1356,12 @@ describe('SchoolApp — Gratitude authorization from the real keypad hook', () =
     sessionStorage.setItem('school:gratitude-launch:/screens/portal', JSON.stringify({ mountRequestId: 'before-reload', learnerId: 'kid1', gratitudeGrant: signedGrant, today }));
     try {
       render(<SchoolApp mode="locked" />);
-      expect(await screen.findByTestId('selfservice-keypad')).toBeInTheDocument();
+      expect(await screen.findByRole('alert')).toHaveTextContent('Could not load the learner list.');
       await waitFor(() => expect(sessionStorage.getItem('school:gratitude-launch:/screens/portal')).toBeNull());
       expect(localStorage.getItem('school:user')).toBe('kid1');
+      schoolApi.roster.mockImplementation(roster);
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+      expect(await screen.findByTestId('selfservice-keypad')).toBeInTheDocument();
       expect(service.open).not.toHaveBeenCalled();
     } finally { transport.mockRestore(); schoolApi.roster.mockImplementation(roster); window.history.replaceState({}, '', oldUrl); }
   });

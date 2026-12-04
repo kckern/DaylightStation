@@ -35,7 +35,7 @@ describe('SentenceLadderHistoryPanel', () => {
     expect(api.teacherCourses).toHaveBeenCalledWith('test-learner', 'parent');
     expect(api.teacherHistory).toHaveBeenCalledWith('test-learner', 'korean', 'parent');
     // A course never started is not offered as a tab.
-    expect(screen.queryByRole('tab', { name: 'Spanish' })).toBeNull();
+    expect(screen.queryByRole('option', { name: 'Spanish' })).toBeNull();
   });
 
   it('switches course when the learner has started more than one', async () => {
@@ -44,7 +44,7 @@ describe('SentenceLadderHistoryPanel', () => {
       { id: 'spanish', label: 'Spanish', state: 'idle', lastActivity: '2026-09-01' },
     ] }));
     render(<SentenceLadderHistoryPanel learnerId="test-learner" learnerName="Test Learner" />);
-    fireEvent.click(await screen.findByRole('tab', { name: 'Spanish' }));
+    fireEvent.change(await screen.findByRole('combobox', { name: 'Course' }), { target: { value: 'spanish' } });
     await screen.findByText(/Spanish · Idle/);
     expect(api.teacherHistory).toHaveBeenLastCalledWith('test-learner', 'spanish', 'parent');
   });

@@ -36,6 +36,9 @@ export default {
   ],
   resolve: {
     alias: [
+      { find: '@shared-contracts', replacement: path.join(worktreeRoot, 'shared/contracts') },
+      { find: '#frontend', replacement: path.join(worktreeRoot, 'frontend/src') },
+      { find: '@mantine/core', replacement: path.join(frontendNodeModules, '@mantine/core') },
       { find: 'react-dom', replacement: path.join(frontendNodeModules, 'react-dom') },
       { find: 'react', replacement: path.join(frontendNodeModules, 'react') },
     ],

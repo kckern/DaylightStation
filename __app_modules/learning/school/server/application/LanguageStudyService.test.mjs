@@ -179,6 +179,24 @@ describe('getDay', () => {
     expect(day.summary.done).toBe(0);
   });
 
+  it('reports course completion on the same day from final-rung credit, independent of the device', () => {
+    const request = { userId: 'kckern', corpusId: 'test-korean', capabilities: { microphone: false, textInput: [] } };
+    expect(svc.getDay(request).courseComplete).toBe(false);
+    for (const { seq } of CORPUS.sentences) {
+      ds.appendEvent(request.userId, request.corpusId, {
+        at: new Date(AT).toISOString(), day: 1, seq, rung: 'interpretation', practice: seq === 4,
+      });
+    }
+    expect(svc.getDay(request).courseComplete).toBe(false);
+    ds.appendEvent(request.userId, request.corpusId, {
+      at: new Date(AT).toISOString(), day: 1, seq: 4, rung: 'interpretation',
+    });
+    const completed = svc.getDay(request);
+    expect(completed.courseComplete).toBe(true);
+    expect(completed.day).toBe(1);
+    expect(completed.rollover.reason).toBe('before-boundary');
+  });
+
   it('resolves prompt roles to concrete languages so no component hardcodes them', () => {
     const day = svc.getDay({ userId: 'kckern', corpusId: 'test-korean', capabilities: EQUIPPED });
     const first = day.queue[0];

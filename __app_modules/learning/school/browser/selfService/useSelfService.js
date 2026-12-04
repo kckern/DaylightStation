@@ -90,21 +90,8 @@ export const DEFAULT_IDLE_TIMEOUT_SECONDS = 120;
  * next child then answered about someone else's paper — the exact confusion
  * rule 4's generation guard exists to prevent, arriving by a different door.
  *
- * So the question has a clock, and the clock is VISIBLE: the Yes button fills
- * over this window (`LaunchCard`), so a child can see that the screen will
- * move on by itself and does not have to guess whether tapping is required.
- * 15s is long enough to pick a sheet out of the tray and look at it, short
- * enough that a walk-away is cleared before the next child arrives.
- *
- * IT EXPIRES TO YES, deliberately. The alternative — expiring to "no" — books
- * a reprint of a sheet that is very probably already in a child's hand, which
- * wastes paper and, worse, teaches a child that the panel reprints if they
- * ignore it. A print action only reaches this question after `/act` answered
- * `done` (the printer accepted the job), and the poll below independently
- * rules out the ways a printer fails to turn an accepted job into paper. Yes
- * is the overwhelmingly likely truth, and the failure mode of guessing wrong
- * is one missing sheet the child can print again — against a stranded panel,
- * which is what we had.
+ * The clock clears an unattended panel after the printer accepts the job.
+ * A timeout records no learner response and never requests a reprint.
  */
 export const PRINT_CONFIRM_TIMEOUT_MS = 15000;
 
@@ -285,6 +272,7 @@ export function useSelfService({
   const [message, setMessage] = useState(null);   // shown on the keypad
   const [degraded, setDegraded] = useState(false);
   const [sentence, setSentence] = useState(null); // shown on the card
+  const [printResults, setPrintResults] = useState(null);
   const [busy, setBusy] = useState(false);
   // Rule 5: how much of the "Did it print?" window is left, in ms. `null`
   // whenever the panel is not asking — the LaunchCard reads it as "draw no
@@ -329,6 +317,7 @@ export function useSelfService({
     setView('keypad');
     setCard(null);
     setSentence(null);
+    setPrintResults(null);
     setMessage(null);
     setDegraded(false);
     setBusy(false);
@@ -341,7 +330,8 @@ export function useSelfService({
 
 
   /** Land on words with a Done. The ending every non-mounting path shares. */
-  const say = useCallback((words) => {
+  const say = useCallback((words, results = null) => {
+    setPrintResults(results);
     setSentence(words && String(words).trim() ? words : NO_WORDS_SENTENCE);
     setView('sentence');
   }, []);
@@ -424,6 +414,11 @@ export function useSelfService({
 
     if (transition === 'close') {
       toLock();
+      return;
+    }
+
+    if (action.kind === 'print' && Array.isArray(effect?.results) && effect.results.length > 0) {
+      say(said, effect.results);
       return;
     }
 
@@ -523,6 +518,7 @@ export function useSelfService({
     setMessage(null);
     setCard(res.data);
     setSentence(null);
+    setPrintResults(null);
     schoolLog.selfService('code.resolved', { subject: res.data.subject ?? null });
     const learnerId = res.data.learnerId
       ?? (typeof res.data.learner === 'string' ? res.data.learner : res.data.learner?.id)
@@ -620,13 +616,9 @@ export function useSelfService({
     if (!resolved) say(said ?? DEGRADED_SENTENCE);
   }, [say, submit, toLock]);
 
-  // Both rule-5 effects reach `confirmPrint`/`say` through refs rather than
-  // through the dependency array. `confirmPrint` is rebuilt whenever `submit`
-  // is, and a dependency on it would tear down and restart the countdown
-  // mid-window — resetting a clock a child is watching, and (because the
-  // restart re-reads `Date.now()`) potentially never letting it finish at all.
-  const confirmPrintRef = useRef(confirmPrint);
-  confirmPrintRef.current = confirmPrint;
+  // Keep the timer stable when the host replaces its cancel callback.
+  const lockRef = useRef(toLock);
+  lockRef.current = toLock;
   const sayRef = useRef(say);
   sayRef.current = say;
 
@@ -634,7 +626,7 @@ export function useSelfService({
    * Rule 5, the clock. Armed ONLY on the confirm view, so it can neither
    * outlive the question nor fire against a panel that has moved on: leaving
    * this view (a tap, the Escape key, the idle timeout, an unmount) runs the
-   * cleanup, and `confirmPrint`'s own `workRef` guard covers the remaining
+   * cleanup, and the work guard covers the remaining
    * race where a tap and the expiry land in the same tick.
    */
   useEffect(() => {
@@ -657,10 +649,9 @@ export function useSelfService({
       setConfirmRemainingMs(left);
       if (left > 0) return;
       clearInterval(timer);
+      if (workRef.current) return;
       schoolLog.selfService('print.confirm-timeout', { timeoutMs: total });
-      // YES on expiry — see PRINT_CONFIRM_TIMEOUT_MS for why. This is the
-      // same call a tap on Yes makes, so it inherits every guard that has.
-      confirmPrintRef.current(true);
+      lockRef.current();
     }, PRINT_CONFIRM_TICK_MS);
     return () => clearInterval(timer);
   }, [view, printConfirmTimeoutMs]);
@@ -753,7 +744,7 @@ if (view === 'keypad') return undefined;
   }, []);
 
   return {
-    view, card, message, degraded, sentence, busy,
+    view, card, message, degraded, sentence, printResults, busy,
     // Rule 5's clock, for the card to draw. `confirmTotalMs` rides along so
     // the card can compute a fraction without importing the constant and
     // without any chance of the two disagreeing about the window.

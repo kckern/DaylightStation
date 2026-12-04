@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { TouchButton } from "../../../../../../../frontend/src/lib/ui/index.js";
+import { SchoolButton } from "../../../portal/SchoolButton.jsx";
+import { useCardLadderKeys } from './useCardLadderKeys.js';
 import Icon from "../../../home/icons/Icon.jsx";
 
 /**
@@ -42,7 +43,7 @@ export function startCardProgress(progress) {
   const mastered = progress?.learned;
   if (!Number.isFinite(total) || total <= 0 || !Number.isFinite(mastered)) return null;
   const recognised = Number.isFinite(progress?.recognised) ? progress.recognised : 0;
-  return { total, mastered, recognised, text: `${recognised} recognised · ${mastered} mastered of ${total}` };
+  return { total, mastered, recognised, text: `${mastered} mastered · ${recognised} recognised · ${total} total` };
 }
 
 /**
@@ -55,28 +56,56 @@ export function dictationOffer(dictation) {
   if (!dictation) return null;
   if (dictation.unavailable) return { kind: 'note', text: 'Dictation needs a grown-up to fix it' };
   // A finished week can be reviewed (spec Goals; final review I2).
-  if (dictation.done) return { kind: 'ready', text: 'Dictation ready ✓', action: 'Review dictation' };
+  if (dictation.done) return { kind: 'ready', text: 'Weekly dictation complete', action: 'Review dictation' };
   // Words left only for a grown-up are said, never hidden (final review I3).
   const waiting = (dictation.needsRecording ?? []).length + (dictation.unknown ?? []).length;
   if (!(dictation.remaining > 0)) {
     return waiting ? { kind: 'note', text: `Dictation: ${waiting} ${waiting === 1 ? 'word' : 'words'} waiting for a grown-up` } : null;
   }
-  return { kind: 'drill', text: `Dictation: ${dictation.remaining} ${dictation.remaining === 1 ? 'word' : 'words'}` };
+  return { kind: 'drill', text: `Practise dictation · ${dictation.remaining} ${dictation.remaining === 1 ? 'word' : 'words'}` };
 }
 
-export default function CardLadderStartCard({ intro, fallbackTitle, onStart, onDictation = null, onReview = null, onPosterFailed }) {
+export default function CardLadderStartCard({ intro, fallbackTitle, onStart, onDictation = null, onReview = null, onPosterFailed,
+  assessment = null, assessmentPrimary = Boolean(assessment), startLabel = 'Start', disabled = false }) {
   const offer = onDictation ? dictationOffer(intro?.dictation) : null;
-  const dayDone = Boolean(intro?.today?.doneToday);
+  const dailyDone = Boolean(intro?.today?.doneToday);
+  const dictationPrimary = offer?.kind === 'drill' && dailyDone;
+  const openDictation = offer?.kind === 'drill' || offer?.kind === 'ready'
+    ? () => onDictation(offer.kind === 'ready') : null;
+  const primary = assessmentPrimary ? null : dictationPrimary ? openDictation : onStart;
+  useCardLadderKeys({ ' ': primary, enter: primary, d: openDictation, r: onReview }, { enabled: !disabled });
   const title = intro?.course?.title || fallbackTitle || 'Words';
   const progress = startCardProgress(intro?.progress);
   const pct = (n) => `${Math.min(100, (n / (progress?.total || 1)) * 100)}%`;
+  const drillButton = offer?.kind === 'drill' && (
+    <SchoolButton variant={dictationPrimary && !assessmentPrimary ? 'primary' : 'secondary'}
+      className={dictationPrimary && !assessmentPrimary ? 'wl-drill__forward' : undefined} density="compact"
+      keyHint={dictationPrimary && !assessmentPrimary ? 'Space' : 'D'} onClick={openDictation} disabled={disabled}>
+      {offer.text}
+    </SchoolButton>
+  );
   return (
     <div className="wl-item wl-start">
       <Poster src={typeof intro?.poster === 'string' ? intro.poster : null} title={title} onFailed={onPosterFailed} />
       <div className="wl-start__copy">
-        <h2 className="wl-start__course">{title}</h2>
-        {intro?.unit?.title && <p className="wl-start__unit">{intro.unit.title}</p>}
+        <div className="wl-start__header">
+          <h2 className="wl-start__course">{title}</h2>
+          {intro?.unit?.title && <p className="wl-start__unit">{intro.unit.title}</p>}
+        </div>
         {intro?.today?.line && <p className="wl-start__today">{intro.today.line}</p>}
+        {assessment}
+        <div className="wl-start__action">
+          {dictationPrimary && drillButton}
+          <SchoolButton variant={dictationPrimary || assessmentPrimary ? 'secondary' : 'primary'}
+            className={dictationPrimary || assessmentPrimary ? undefined : 'wl-drill__forward'} density="compact"
+            keyHint={dictationPrimary || assessmentPrimary ? null : 'Space'} onClick={onStart} disabled={disabled}>{dailyDone ? 'Open cards' : startLabel}</SchoolButton>
+          {!dictationPrimary && drillButton}
+          {offer?.kind === 'ready' && (
+            <SchoolButton variant="secondary" density="compact" keyHint="D" onClick={openDictation} disabled={disabled}>{offer.action}</SchoolButton>
+          )}
+          {onReview && <SchoolButton variant="secondary" density="compact" keyHint="R" onClick={onReview} disabled={disabled}>Review flashcards</SchoolButton>}
+        </div>
+        {offer && offer.kind !== 'drill' && <p className="wl-start__dictation" role="status">{offer.text}</p>}
         {progress && (
           <div className="wl-start__progress">
             <span className="wl-start__progress-label">{progress.text}</span>
@@ -89,18 +118,6 @@ export default function CardLadderStartCard({ intro, fallbackTitle, onStart, onD
             </div>
           </div>
         )}
-        {offer && offer.kind !== 'drill' && <p className="wl-start__dictation" role="status">{offer.text}</p>}
-        <div className="wl-start__action">
-          <TouchButton variant={offer?.kind === 'drill' && dayDone ? 'secondary' : 'primary'} keyHint="Space" onClick={onStart}>Start</TouchButton>
-          {offer?.kind === 'drill' && (
-            <TouchButton variant={dayDone ? 'primary' : 'secondary'} keyHint="D" onClick={() => onDictation(false)}>{offer.text}</TouchButton>
-          )}
-          {offer?.kind === 'ready' && (
-            <TouchButton variant="secondary" keyHint="D" onClick={() => onDictation(true)}>{offer.action}</TouchButton>
-          )}
-          {/* Review is open anytime, goal or not (owner, 2026-11-06). */}
-          {onReview && <TouchButton variant="secondary" keyHint="R" onClick={onReview}>Review flashcards</TouchButton>}
-        </div>
       </div>
     </div>
   );

@@ -52,28 +52,47 @@ describe('useCardLadderKeys', () => {
     expect(h).not.toHaveBeenCalled();
   });
 
-  it('matches Tab, Backslash and ArrowLeft by code, preventing the default (focus never moves)', () => {
-    const map = { tab: vi.fn(), '\\': vi.fn(), arrowleft: vi.fn() };
+  it('matches F2, Backslash and ArrowLeft by code, preventing the default (focus never moves)', () => {
+    const map = { f2: vi.fn(), '\\': vi.fn(), arrowleft: vi.fn() };
     render(<Harness map={map} />);
-    expect(fireEvent.keyDown(window, { key: 'Tab', code: 'Tab' })).toBe(false);
+    expect(fireEvent.keyDown(window, { key: 'F2', code: 'F2' })).toBe(false);
     // A Korean or other layout may report something else for the backslash key: code wins.
     fireEvent.keyDown(window, { key: '₩', code: 'Backslash' });
     fireEvent.keyDown(window, { key: 'ArrowLeft', code: 'ArrowLeft' });
-    expect(map.tab).toHaveBeenCalledTimes(1);
+    expect(map.f2).toHaveBeenCalledTimes(1);
     expect(map['\\']).toHaveBeenCalledTimes(1);
     expect(map.arrowleft).toHaveBeenCalledTimes(1);
   });
 
-  it('Tab still reaches the map from inside a typing field; nothing else does', () => {
-    const map = { tab: vi.fn(), '\\': vi.fn(), ' ': vi.fn() };
+  it('F2 still reaches the map from inside a typing field; nothing else does', () => {
+    const map = { f2: vi.fn(), '\\': vi.fn(), ' ': vi.fn() };
     const { getByLabelText } = render(<Harness map={map} />);
     const field = getByLabelText('field');
-    expect(fireEvent.keyDown(field, { key: 'Tab', code: 'Tab' })).toBe(false);
+    expect(fireEvent.keyDown(field, { key: 'F2', code: 'F2' })).toBe(false);
     fireEvent.keyDown(field, { key: '\\', code: 'Backslash' });
     fireEvent.keyDown(field, { key: ' ', code: 'Space' });
-    expect(map.tab).toHaveBeenCalledTimes(1);
+    expect(map.f2).toHaveBeenCalledTimes(1);
     expect(map['\\']).not.toHaveBeenCalled();
     expect(map[' ']).not.toHaveBeenCalled();
+  });
+
+  it('leaves Space and Enter to a focused button', () => {
+    const next = vi.fn();
+    const { getByRole } = render(<><Harness map={{ ' ': next, enter: next }} /><button>Review</button></>);
+    const button = getByRole('button', { name: 'Review' });
+    button.focus();
+    expect(fireEvent.keyDown(button, { key: ' ', code: 'Space' })).toBe(true);
+    expect(fireEvent.keyDown(button, { key: 'Enter', code: 'Enter' })).toBe(true);
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it('allows native focus traversal even if a legacy map claims Tab', () => {
+    const tab = vi.fn();
+    const { getByLabelText } = render(<Harness map={{ tab }} />);
+    const field = getByLabelText('field');
+    expect(fireEvent.keyDown(field, { key: 'Tab', code: 'Tab' })).toBe(true);
+    expect(fireEvent.keyDown(field, { key: 'Tab', code: 'Tab', shiftKey: true })).toBe(true);
+    expect(tab).not.toHaveBeenCalled();
   });
 
   it('leaves Tab alone when the map has no hear-it action (the browser keeps it)', () => {
@@ -81,12 +100,12 @@ describe('useCardLadderKeys', () => {
     expect(fireEvent.keyDown(window, { key: 'Tab', code: 'Tab' })).toBe(true);
   });
 
-  it('ignores Ctrl/Alt/Meta chords, Tab included', () => {
-    const tab = vi.fn();
-    render(<Harness map={{ tab }} />);
-    fireEvent.keyDown(window, { key: 'Tab', code: 'Tab', altKey: true });
-    fireEvent.keyDown(window, { key: 'Tab', code: 'Tab', ctrlKey: true });
-    expect(tab).not.toHaveBeenCalled();
+  it('ignores Ctrl/Alt/Meta chords, F2 included', () => {
+    const f2 = vi.fn();
+    render(<Harness map={{ f2 }} />);
+    fireEvent.keyDown(window, { key: 'F2', code: 'F2', altKey: true });
+    fireEvent.keyDown(window, { key: 'F2', code: 'F2', ctrlKey: true });
+    expect(f2).not.toHaveBeenCalled();
   });
 });
 

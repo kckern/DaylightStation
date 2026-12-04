@@ -32,3 +32,17 @@ export function pieceSource(code, { rotated = false } = {}) {
   const pieces = rotated ? ROTATED : UPRIGHT;
   return pieces[piece.name]?.[piece.color === 'w' ? 'light' : 'dark'] ?? null;
 }
+
+const PIECE_SYMBOLS = { king: '♚', queen: '♛', rook: '♜', bishop: '♝', knight: '♞', pawn: '♟' };
+
+/** Keep a recognizable piece on the square if the installed artwork is unavailable. */
+export function showPieceFallback(image, code) {
+  const piece = parsePieceCode(code);
+  if (!piece) return;
+  const light = piece.color === 'w';
+  const fill = light ? '#fff7e6' : '#241b15';
+  const stroke = light ? '#241b15' : '#fff7e6';
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><text x="32" y="51" font-family="serif" font-size="54" text-anchor="middle" fill="${fill}" stroke="${stroke}" stroke-width="1.5" paint-order="stroke">${PIECE_SYMBOLS[piece.name]}</text></svg>`;
+  const source = `data:image/svg+xml,${encodeURIComponent(svg)}`;
+  if (image.getAttribute('src') !== source) image.setAttribute('src', source);
+}

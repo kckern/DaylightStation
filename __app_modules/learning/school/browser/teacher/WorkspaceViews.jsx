@@ -1,8 +1,10 @@
 import { useSchoolApi } from '../runtime/useSchoolApi.js';
 import { useTeacherWorkspaceApi } from '../runtime/useSchoolFeatureApi.js';
 import { SchoolButton } from '../portal/SchoolButton.jsx';
+import { SchoolActivityFrame } from '../portal/SchoolActivityFrame.jsx';
+import { SchoolDialogFrame } from '../portal/SchoolDialogFrame.jsx';
 import { SchoolSelect } from '../portal/SchoolSelect.jsx';
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 
 import { usePanelFetch } from "./usePanelFetch.js";
@@ -147,13 +149,14 @@ function SessionList({ learnerId, onOpenSession }) {
               return (
                 <li key={id ?? index}>
                   <SchoolButton variant="plain" type="button" onClick={() => id && onOpenSession(id)} disabled={!id}>
-                    <span><LessonIdentity subject={session.subject} courseTitle={session.courseTitle}
+                    <span className="teacher-session-list__identity"><LessonIdentity subject={session.subject} courseTitle={session.courseTitle ?? null}
                       moduleTitle={session.moduleTitle} lessonTitle={session.lessonTitle ?? session.title ?? 'Lesson title unavailable'}
                       posterUrl={session.posterUrl} compact />
-                      {/* No per-row date: the group heading owns the day (IA2). */}
-                      {scoreLine(session) && <small>{scoreLine(session)}</small>}</span>
-                    <span className={`teacher-status teacher-status--${stateOf(session)}`}>
-                      {presentSessionState(session).label}</span>
+                    </span>
+                    <span className="teacher-session-list__status">
+                      <span className={`teacher-status teacher-status--${stateOf(session)}`}>{presentSessionState(session).label}</span>
+                      {scoreLine(session) && <small>{scoreLine(session)}</small>}
+                    </span>
                   </SchoolButton>
                 </li>
               );
@@ -196,19 +199,32 @@ export function QueueView({ kids, onChanged }) {
   const catalog = usePanelFetch(() => schoolApi.curriculumUnits(), { panel: 'queue-catalog', notFoundAs: 'unavailable' });
   const titleFor = useMemo(() => {
     const titles = curriculumTitles(catalog.data?.units ?? []);
-    return (unitId) => { const t = unitId ? titles.lesson(unitId) : null; return t === 'Lesson title unavailable' ? null : t; };
+    return (unitId) => {
+      const title = unitId ? titles.lesson(unitId) : null;
+      return title === 'Lesson title unavailable' ? null : title;
+    };
   }, [catalog.data]);
-  return (
-    <div className="teacher-view">
-      <div className="teacher-view__heading"><div><p className="teacher-view__eyebrow">Action queue</p><h2>Needs a grown-up</h2><p>Review, print, and learner requests in one interruption-friendly list.</p></div></div>
-      <PanelFrame title="Grading & review" state={review.state} retry={review.retry} emptyCopy="Nothing is waiting for a mark." unavailableCopy="The review queue is unavailable.">
-        <ReviewQueueView items={review.data?.items ?? []} kids={kids} titleFor={titleFor} onResolved={() => { review.retry(); onChanged?.(); }} />
-      </PanelFrame>
-      <PanelFrame title="Answer-sheet pairing" state="ok">
-        <AnswerSheetPairingQueue kids={kids} />
-      </PanelFrame>
-      <PrintPendingView kids={kids} onChanged={onChanged} />
-      <QuizRequestBacklog kids={kids} onChanged={onChanged} />
+    return (
+    <div className="teacher-view teacher-queue">
+      <div className="teacher-view__heading"><h2>Needs a grown-up</h2></div>
+      <nav className="teacher-queue__sections" aria-label="Action queue sections">
+        <a href="#queue-grading">Grading</a>
+        <a href="#queue-pairing">Answer sheets</a>
+        <a href="#queue-print">Print requests</a>
+        <a href="#queue-quiz">Quiz requests</a>
+      </nav>
+      <div id="queue-grading">
+        <PanelFrame title="Grading & review" state={review.state} retry={review.retry} emptyCopy="Nothing is waiting for a mark." unavailableCopy="The review queue is unavailable.">
+          <ReviewQueueView items={review.data?.items ?? []} kids={kids} titleFor={titleFor} onResolved={() => { review.retry(); onChanged?.(); }} />
+        </PanelFrame>
+      </div>
+      <div id="queue-pairing">
+        <PanelFrame title="Answer-sheet pairing" state="ok">
+          <AnswerSheetPairingQueue kids={kids} />
+        </PanelFrame>
+      </div>
+      <div id="queue-print"><PrintPendingView kids={kids} onChanged={onChanged} /></div>
+      <div id="queue-quiz"><QuizRequestBacklog kids={kids} onChanged={onChanged} /></div>
     </div>
   );
 }
@@ -240,7 +256,7 @@ export function LearnerDayScreen({ learnerId, learnerName, studyDay = localDay()
   );
 }
 
-function CourseContext({ courseId, lessonId = null, learnerId = null }) {
+function CourseContext({ courseId, lessonId = null, learnerId = null, showLessons = true }) {
   const teacherWorkspaceApi = useTeacherWorkspaceApi();
   const base = teacherBaseFor(globalThis.location?.pathname ?? '');
   const authorizedRead = useAuthorizedTeacherRead();
@@ -251,16 +267,22 @@ function CourseContext({ courseId, lessonId = null, learnerId = null }) {
   });
   const data = context.data;
   const course = data?.course ?? data;
-  const units = (data?.units?.length ? data.units : (data?.lessonId ? [data] : []));
+  const title = lessonId && !showLessons
+    ? data?.lessonTitle ?? data?.title ?? 'Lesson'
+    : course?.courseTitle ?? course?.title ?? 'Course';
+  const contextLine = lessonId && !showLessons
+    ? [course?.courseTitle, course?.moduleTitle]
+    : [course?.moduleTitle, course?.lessonTitle];
+  const units = showLessons ? (data?.units?.length ? data.units : (data?.lessonId ? [data] : [])) : [];
   return (
-    <PanelFrame title={course?.courseTitle ?? course?.title ?? 'Course'} state={context.state} retry={context.retry} unavailableCopy="This course context is unavailable.">
+    <PanelFrame title={title} state={context.state} retry={context.retry} unavailableCopy="This course context is unavailable.">
       <div className="teacher-course-context">
         {(course?.posterUrl ?? data?.posterUrl) && <img src={course.posterUrl ?? data.posterUrl} alt={`${course?.courseTitle ?? course?.title ?? 'Course'} cover`} />}
         <div>
-          <SubjectIdentity subject={course?.subject} />
-          <p>{[course?.moduleTitle, course?.lessonTitle].filter(Boolean).join(' · ')}</p>
+          {(!lessonId || showLessons) && <SubjectIdentity subject={course?.subject} />}
+          {contextLine.some(Boolean) && <p>{contextLine.filter(Boolean).join(' · ')}</p>}
           {data?.total != null && <p><strong>{data.completed} of {data.total}</strong> lessons complete</p>}
-          <ol>
+          {units.length > 0 && <ol>
             {units.map((unit) => (
               <li key={unit.unitId ?? unit.lessonId}>
                 <a href={`${base}/curriculum/${encodeURIComponent(courseId)}/lessons/${encodeURIComponent(unit.unitId ?? unit.lessonId)}`}>
@@ -281,7 +303,7 @@ function CourseContext({ courseId, lessonId = null, learnerId = null }) {
                 <span className={`teacher-status teacher-status--${unit.status ?? 'remaining'}`}>{labelize(unit.status ?? 'remaining')}</span>
               </li>
             ))}
-          </ol>
+          </ol>}
         </div>
       </div>
     </PanelFrame>
@@ -386,17 +408,28 @@ export function CoursesView({ learnerId, learnerName, courseId, kids, PianoProgr
   // re-reads the other, so one screen never shows two versions of it.
   const [assignmentsRefresh, setAssignmentsRefresh] = useState(0);
   const [matrixRefresh, setMatrixRefresh] = useState(0);
+  const pianoTools = useRef(null);
   return (
     <div className="teacher-view">
       <div className="teacher-view__heading"><div><p className="teacher-view__eyebrow">Courses & enrollment</p><h2>{courseId ? 'Course details' : `${learnerName}’s program`}</h2><p>Operate published courses, enrollment, timing, pass bars, and milestones.</p></div></div>
       {courseId && <CourseContext courseId={courseId} learnerId={learnerId} />}
-      <AssignmentsView learnerId={learnerId} learnerName={learnerName} refreshKey={assignmentsRefresh} onSaved={() => setMatrixRefresh((n) => n + 1)} />
-      {/* Enrolling used to live only on the Curriculum page's whole-school
-          grid; the same grid, scoped to this child, puts it next to the
-          courses it changes. */}
-      <SchoolMatrix kids={kids} learnerId={learnerId} title={`Enroll ${learnerName} in courses`} refreshKey={matrixRefresh} onChanged={() => setAssignmentsRefresh((n) => n + 1)} />
-      <PianoProgramsPanel learnerId={learnerId} />
-      <MilestonesPanel learnerId={learnerId} />
+      <nav className="teacher-manage__links" aria-label="Student course tools">
+        <a href="#student-enrollment">Enrollment</a>
+        <a href="#student-assignments">Assignments</a>
+        <a href="#student-milestones">Milestones</a>
+        <a href="#student-piano" onClick={() => { pianoTools.current.open = true; }}>Piano</a>
+      </nav>
+      <div id="student-enrollment" className="teacher-manage__section" tabIndex={-1}>
+        <SchoolMatrix kids={kids} learnerId={learnerId} title="Course enrollment" refreshKey={matrixRefresh} onChanged={() => setAssignmentsRefresh((n) => n + 1)} />
+      </div>
+      <div id="student-assignments" className="teacher-manage__section" tabIndex={-1}>
+        <AssignmentsView learnerId={learnerId} learnerName={learnerName} refreshKey={assignmentsRefresh} onSaved={() => setMatrixRefresh((n) => n + 1)} />
+      </div>
+      <div id="student-milestones" className="teacher-manage__section" tabIndex={-1}><MilestonesPanel learnerId={learnerId} learnerName={learnerName} /></div>
+      <details id="student-piano" ref={pianoTools} className="teacher-panel teacher-fold teacher-manage__section teacher-course-piano">
+        <summary><h3 className="teacher-panel__title">Piano</h3></summary>
+        <PianoProgramsPanel learnerId={learnerId} learnerName={learnerName} />
+      </details>
     </div>
   );
 }
@@ -435,6 +468,9 @@ function openReadingParam() {
 export function ReadingView({ learnerId, learnerName, kids = [] }) {
   const [openReading, setOpenReading] = useState(openReadingParam);
   const [shelf, setShelf] = useState({ state: 'loading' });
+  const shelfRef = useRef(null);
+  const detailRef = useRef(null);
+  const openerRef = useRef(null);
   // Bumped by every successful correction, so the shelf's counts and
   // projections come from the server rather than from a guess about what the
   // edit did to them.
@@ -450,7 +486,8 @@ export function ReadingView({ learnerId, learnerName, kids = [] }) {
   // must not survive the switch.
   useEffect(() => { setOpenReading(openReadingParam()); }, [learnerId]);
 
-  const show = useCallback((readingId) => {
+  const show = useCallback((readingId, opener = null) => {
+    if (opener) openerRef.current = opener;
     const url = new URL(window.location.href);
     if (readingId) url.searchParams.set('reading', readingId);
     else url.searchParams.delete('reading');
@@ -458,28 +495,41 @@ export function ReadingView({ learnerId, learnerName, kids = [] }) {
     setOpenReading(readingId);
   }, []);
 
-  const readable = shelf.state === 'ok';
+  const detailOpen = shelf.state === 'ok' && Boolean(openReading);
+  useLayoutEffect(() => {
+    if (detailOpen) {
+      detailRef.current?.focus();
+    } else if (openerRef.current) {
+      const opener = openerRef.current;
+      openerRef.current = null;
+      (opener.isConnected ? opener : shelfRef.current)?.focus();
+    }
+  }, [detailOpen, openReading]);
 
   return (
     <div className="teacher-view">
       <div className="teacher-view__heading"><div><p className="teacher-view__eyebrow">Reading</p><h2>{learnerName}’s shelf</h2><p>What they are reading, how much, and how consistently — and, from any row, the record itself.</p></div></div>
-      <ReadingShelfPanel
-        learnerId={learnerId}
-        refreshToken={refresh}
-        onShelf={setShelf}
-        onOpenReading={show}
-        onAdded={() => setRefresh((value) => value + 1)}
-      />
-      {readable && openReading && (
-        <ReadingDetailPanel
-          key={openReading}
+      <div hidden={detailOpen} ref={shelfRef} tabIndex={-1}>
+        <ReadingShelfPanel
           learnerId={learnerId}
-          learnerName={learnerName}
-          readingId={openReading}
-          kids={kids}
-          onClose={() => show(null)}
-          onChanged={() => setRefresh((value) => value + 1)}
+          refreshToken={refresh}
+          onShelf={setShelf}
+          onOpenReading={show}
+          onAdded={() => setRefresh((value) => value + 1)}
         />
+      </div>
+      {detailOpen && (
+        <div className="teacher-reading-record" ref={detailRef} tabIndex={-1}>
+          <ReadingDetailPanel
+            key={openReading}
+            learnerId={learnerId}
+            learnerName={learnerName}
+            readingId={openReading}
+            kids={kids}
+            onClose={() => show(null)}
+            onChanged={() => setRefresh((value) => value + 1)}
+          />
+        </div>
       )}
     </div>
   );
@@ -506,7 +556,7 @@ export function WordsView({ learnerId, learnerName }) {
   // Each panel's new-word pool lists decks by name, its siblings' included.
   const deckTitles = Object.fromEntries(decks.filter((entry) => entry.title).map((entry) => [entry.deckId, entry.title]));
   return (
-    <div className="teacher-view">
+    <div className="teacher-view teacher-card-records">
       <div className="teacher-view__heading"><div><p className="teacher-view__eyebrow">Cards</p><h2>{learnerName}’s card ladder</h2><p>Every card this learner can meet, the controls to reset, master, exclude, or re-grade one by hand, and every answer they gave, day by day.</p></div></div>
       <PanelFrame title="Card-ladder decks" state={assignment.state} retry={assignment.retry}
         emptyCopy={`${learnerName ?? learnerId} is not enrolled in a card-ladder deck.`}
@@ -583,10 +633,12 @@ export function LearnerOperationsView({ learnerId, learnerName, kids }) {
     <div className="teacher-view">
       <div className="teacher-view__heading"><div><p className="teacher-view__eyebrow">Student operations</p><h2>Repair {learnerName}’s record</h2><p>Use the narrowest intervention that matches what actually happened. Every write is attributed and auditable.</p></div></div>
       {focus.reason && <OpsFocusNotice focus={focus} learnerId={learnerId} learnerName={learnerName} />}
-      <InterventionsIndex learnerId={learnerId} />
-      <AttestationPanel learnerId={learnerId} learnerName={learnerName} initialUnitId={focus.unit} />
+      <div id="fix-credit" className="teacher-fix-target" tabIndex={-1}>
+        <AttestationPanel learnerId={learnerId} learnerName={learnerName} initialUnitId={focus.unit} />
+      </div>
       <ProgramDayBypassPanel learnerId={learnerId} learnerName={learnerName} />
       <ReassignPanel learnerId={learnerId} learnerName={learnerName} kids={kids} initialDay={focus.day} />
+      <InterventionsIndex learnerId={learnerId} />
     </div>
   );
 }
@@ -600,7 +652,7 @@ function OpsFocusNotice({ focus, learnerId, learnerName }) {
     <section className="teacher-panel teacher-ops-focus" role="status">
       <h3 className="teacher-panel__title">{labelize(focus.subject ?? 'Lesson')}: {action.headline}</h3>
       <ul>
-        <li>{learnerName} did the work, but the tech lost it? <strong>Give credit</strong> below{focus.unit ? ' — the lesson is already picked' : ''}.</li>
+        <li>{learnerName} did the work, but the tech lost it? <a href="#fix-credit">Give credit</a>{focus.unit ? ' (lesson selected)' : ''}.</li>
         <li>The lesson itself is the problem? <a href={schoolFix}>Excuse or pause {focus.unit ? 'this' : 'a'} lesson for everyone →</a></li>
       </ul>
     </section>
@@ -608,33 +660,46 @@ function OpsFocusNotice({ focus, learnerId, learnerName }) {
 }
 
 export function CurriculumView({ kids, courseId = null, lessonId = null }) {
-  // Landing state = the course catalog (cards, one per course). Lessons and
-  // per-lesson pass bars live on the drill-in page only (UX audit C10).
-  // Curriculum INSPECTS; the repair tools — and their one interventions
-  // index — live once, on School Operations, one click away via the global
-  // nav rail. This page does not re-render them (IA4, trim wave 5.3: the
-  // index rendering on both Curriculum branches AND Operations was the
-  // duplication the index exists to prevent).
-  return <div className="teacher-view"><div className="teacher-view__heading"><div><p className="teacher-view__eyebrow">Published curriculum</p><h2>{courseId ? 'Course curriculum' : 'Courses, units, and policy'}</h2><p>Inspect and operate published curriculum. Authoring remains in reviewed source files.</p></div></div>
-    {courseId ? <>
-      <CourseContext courseId={courseId} lessonId={lessonId} />
-      <CurriculumBrowser courseId={courseId} />
-    </> : <>
-      <CurriculumCatalog />
-      {/* Enrolling lives once, on each child's page (Courses fold — audit
-          2026-10-29: the same matrix rendered here and there). */}
-      {kids.length > 0 && (
-        <p className="teacher-manage-enroll">
-          Enroll or change a child’s courses:{' '}
-          {kids.map((kid, index) => (
-            <Fragment key={kid.id}>{index > 0 ? ' · ' : ''}<a href={teacherLearnerPath(kid.id, 'courses', null, teacherBaseFor(globalThis.location?.pathname ?? ''))}>{kid.name}</a></Fragment>
-          ))}
-        </p>
+  const base = teacherBaseFor(globalThis.location?.pathname ?? '');
+  return (
+    <div className="teacher-view teacher-manage">
+      {courseId ? (
+        <>
+          <nav className="teacher-manage__links" aria-label="Curriculum navigation">
+            <a href={`${base}/curriculum`}>All courses</a>
+            {lessonId && <a href={`${base}/curriculum/${encodeURIComponent(courseId)}`}>All lessons in this course</a>}
+          </nav>
+          <CourseContext courseId={courseId} lessonId={lessonId} showLessons={false} />
+          <CurriculumBrowser courseId={courseId} lessonId={lessonId} />
+        </>
+      ) : (
+        <>
+          <div className="teacher-view__heading"><div><h2>Manage curriculum</h2></div></div>
+          <nav className="teacher-manage__links" aria-label="Manage sections">
+            <a href="#manage-courses">Courses</a>
+            {kids.length > 0 && <a href="#manage-enrollment">Enrollment</a>}
+            <a href="#manage-syllabi">Syllabi</a>
+            <a href="#manage-enrichment">Enrichment</a>
+          </nav>
+          <section id="manage-courses" className="teacher-manage__section" tabIndex={-1}>
+            <CurriculumCatalog />
+          </section>
+          {kids.length > 0 && (
+            <section id="manage-enrollment" className="teacher-panel teacher-manage__section" aria-labelledby="manage-enrollment-heading" tabIndex={-1}>
+              <h3 id="manage-enrollment-heading" className="teacher-panel__title">Student enrollment</h3>
+              <ul className="teacher-manage__students">
+                {kids.map((kid) => (
+                  <li key={kid.id}><a href={teacherLearnerPath(kid.id, 'courses', null, base)}>{kid.name}</a></li>
+                ))}
+              </ul>
+            </section>
+          )}
+          <div id="manage-syllabi" className="teacher-manage__section" tabIndex={-1}><SyllabiPanel /></div>
+          <div id="manage-enrichment" className="teacher-manage__section" tabIndex={-1}><EnrichmentPanel kids={kids} /></div>
+        </>
       )}
-      <SyllabiPanel />
-      <EnrichmentPanel kids={kids} />
-    </>}
-  </div>;
+    </div>
+  );
 }
 
 /**
@@ -668,29 +733,63 @@ export function OperationsView({ kids }) {
   };
   return (
     <div className="teacher-view">
-      <div className="teacher-view__heading"><div><p className="teacher-view__eyebrow">Fix</p><h2>What went wrong?</h2></div></div>
-      <div className="teacher-fix-picker" role="group" aria-label="For which child?">
-        <span>For</span>
-        <SchoolButton variant="plain" type="button" aria-pressed={!chosen} onClick={() => pick('')}>the whole school</SchoolButton>
-        {kids.map((kid) => (
-          <SchoolButton variant="plain" key={kid.id} type="button" aria-pressed={chosen?.id === kid.id} onClick={() => pick(kid.id)}>{kid.name}</SchoolButton>
-        ))}
+      <div className="teacher-view__heading">
+        <div><h2>Fix schoolwork</h2><p>Give credit, correct a record, or change what schoolwork is due.</p></div>
       </div>
-      <InterventionsIndex learnerId={chosen?.id ?? null} />
+      <div className="teacher-fix-picker teacher-fix-target" id="fix-sections" tabIndex={-1}>
+        <label htmlFor="teacher-fix-learner">Student repairs</label>
+        <SchoolSelect id="teacher-fix-learner" value={chosen?.id ?? ''} onChange={(event) => pick(event.target.value)}>
+          <option value="">Choose a student</option>
+          {kids.map((kid) => <option key={kid.id} value={kid.id}>{kid.name}</option>)}
+        </SchoolSelect>
+      </div>
+      <nav className="teacher-fix-nav" aria-label="Fix tools">
+        {chosen && <a href="#fix-student">Student record</a>}
+        <a href="#fix-lessons">Lesson tools</a>
+        <a href="#fix-calendar">School calendar</a>
+        <a href="#fix-maintenance">Maintenance</a>
+        <a href="#fix-guide">Repair guide</a>
+      </nav>
       {chosen && (
-        <div className="teacher-fix-learner" key={chosen.id}>
+        <section className="teacher-fix-section" id="fix-student" aria-labelledby="fix-student-title" key={chosen.id}>
+          <div className="teacher-fix-section__heading">
+            <h3 id="fix-student-title">{chosen.name}’s record</h3>
+            <a href="#fix-sections" onClick={() => document.getElementById('teacher-fix-learner')?.focus()}>Change student</a>
+          </div>
           <AttestationPanel learnerId={chosen.id} learnerName={chosen.name} initialUnitId={unit || null} />
           <ProgramDayBypassPanel learnerId={chosen.id} learnerName={chosen.name} />
           <ReassignPanel learnerId={chosen.id} learnerName={chosen.name} kids={kids} />
-        </div>
+        </section>
       )}
-      <CurriculumExceptionPanel kids={kids} lessonId={unit} learnerId={chosen?.id ?? ''} />
-      <StaleSessions kids={kids} />
-      <ActiveOverrides kids={kids} />
-      <DaysOffPanel kids={kids} />
-      <PeriodsTimeline />
-      <BulkRegradePanel />
-      <SystemHealthPanel kids={kids} />
+      <section className="teacher-fix-section" id="fix-lessons" aria-labelledby="fix-lessons-title">
+        <div className="teacher-fix-section__heading">
+          <h3 id="fix-lessons-title">School lesson tools</h3>
+          <a href="#fix-sections">Back to sections</a>
+        </div>
+        <CurriculumExceptionPanel kids={kids} lessonId={unit} learnerId={chosen?.id ?? ''} />
+        <StaleSessions kids={kids} />
+        <ActiveOverrides kids={kids} />
+      </section>
+      <section className="teacher-fix-section" id="fix-calendar" aria-labelledby="fix-calendar-title">
+        <div className="teacher-fix-section__heading">
+          <h3 id="fix-calendar-title">School calendar</h3>
+          <a href="#fix-sections">Back to sections</a>
+        </div>
+        <DaysOffPanel kids={kids} />
+        <PeriodsTimeline />
+      </section>
+      <section className="teacher-fix-section" id="fix-maintenance" aria-labelledby="fix-maintenance-title">
+        <div className="teacher-fix-section__heading">
+          <h3 id="fix-maintenance-title">Maintenance</h3>
+          <a href="#fix-sections">Back to sections</a>
+        </div>
+        <BulkRegradePanel />
+        <SystemHealthPanel kids={kids} />
+      </section>
+      <div className="teacher-fix-section" id="fix-guide">
+        <InterventionsIndex learnerId={chosen?.id ?? null} schoolSections />
+        <a href="#fix-sections">Back to sections</a>
+      </div>
     </div>
   );
 }
@@ -719,10 +818,10 @@ function BulkRegradePanel() {
   const applyRegrade = () => run(key, (auth) => schoolApi.regradeAttempts(body(auth, true)), { onSuccess: setPreview });
   return (
     <section className="teacher-panel teacher-bulk-regrade">
-      <h3 className="teacher-panel__title">Systematic regrade</h3>
-      <p>Re-run the current bank grader over a bounded date range. Previewing changes nothing; applying appends corrective evidence.</p>
+      <h3 className="teacher-panel__title">Recheck past answers</h3>
+      <p>Use the current grading rules to preview changes to past answers. Applying the preview records the revised grades.</p>
       <div className="teacher-form-grid">
-        <label>Bank ID<input value={form.bankId} onChange={change('bankId')} placeholder="subject/course/bank" /></label>
+        <label>Question bank ID <small>(subject/course/bank)</small><input value={form.bankId} onChange={change('bankId')} /></label>
         <label>From<input type="date" value={form.fromDay} onChange={change('fromDay')} /></label>
         <label>Through<input type="date" value={form.toDay} onChange={change('toDay')} /></label>
         <label>Reason<input value={form.reason} onChange={change('reason')} maxLength="240" placeholder="What systematic grading rule changed?" /></label>
@@ -737,76 +836,223 @@ function BulkRegradePanel() {
   );
 }
 
-function GradeCorrection({ sessionId, revision, currentPercent, items = [], onApplied }) {
+function GradeImpactPreview({ preview, reason, headingRef, children, scoreLabel = 'Corrected score', reasonLabel = 'Correction reason' }) {
+  const gradeText = (grade) => Number.isFinite(grade?.percent) ? `${Math.round(grade.percent)}%` : 'Ungraded';
+  const delta = preview?.rewardReconciliation?.delta;
+  const amount = Math.abs(delta);
+  const rewardText = Number.isFinite(delta) && delta !== 0
+    ? `This change will ${delta > 0 ? 'add' : 'remove'} ${amount} ${amount === 1 ? 'coin' : 'coins'}.`
+    : preview?.rewardChanged ? 'This change will affect the reward.' : 'Rewards stay the same.';
+  const outcome = preview.outcome?.result;
+  return (
+    <section className="teacher-grade-editor__preview" aria-label="Impact preview">
+      <h3 ref={headingRef} tabIndex={-1}>Impact preview</h3>
+      <dl>
+        <div><dt>Current score</dt><dd>{gradeText(preview.previousEffectiveGrade)}</dd></div>
+        <div><dt>{scoreLabel}</dt><dd>{gradeText(preview.effectiveGrade)}</dd></div>
+        <div className="teacher-grade-editor__outcome"><dt>Outcome</dt><dd>{outcome === 'needs_remediation' ? 'Needs another try' : labelize(outcome ?? 'unchanged')}</dd></div>
+      </dl>
+      <p>{rewardText}</p>
+      <p className="teacher-grade-editor__reason"><strong>{reasonLabel}</strong>{reason}</p>
+      {children}
+    </section>
+  );
+}
+
+function GradeCorrection({ sessionId, revision, currentPercent, items = [], onApplied, primary = true }) {
   const teacherWorkspaceApi = useTeacherWorkspaceApi();
+  const { pickerOpen } = useTeacherProfile();
   const [open, setOpen] = useState(false);
-  const [percent, setPercent] = useState(currentPercent == null ? '' : String(Math.round(currentPercent)));
+  const [percent, setPercent] = useState('');
   const [reason, setReason] = useState('');
-  const [verdicts, setVerdicts] = useState(() => Object.fromEntries(items.map((item) => [item.itemId, 'unchanged'])));
+  const [verdicts, setVerdicts] = useState({});
   const [preview, setPreview] = useState(null);
-  const { run, busy, errors } = useTeacherWrite({ panel: 'grade-adjustment' });
+  const [operation, setOperation] = useState(null);
+  const [submitted, setSubmitted] = useState(false);
+  const opener = useRef(null);
+  const previewHeading = useRef(null);
+  const reasonInput = useRef(null);
+  const returnToDraft = useRef(false);
+  const { run, errors } = useTeacherWrite({ panel: 'grade-adjustment' });
   const key = `grade:${sessionId}`;
   const itemLevel = items.length > 0;
-  const valid = reason.trim() && (itemLevel || (Number.isFinite(Number(percent)) && Number(percent) >= 0 && Number(percent) <= 100));
-  const body = ({ actorId }, apply) => ({
-    ...(itemLevel ? { itemVerdicts: items.map((item) => ({ itemId: item.itemId, verdict: verdicts[item.itemId] ?? 'unchanged' })) }
-      : { percent: Number(percent) }),
-    reason: reason.trim(), adjustedBy: actorId,
-    baseSeq: preview?.baseSeq ?? revision, adjustmentId: preview?.adjustmentId, apply,
-  });
-  const previewChange = () => run(key, (auth) => teacherWorkspaceApi.adjustGrade(sessionId, body(auth, false)), { onSuccess: setPreview });
-  const applyChange = () => run(key, (auth) => teacherWorkspaceApi.adjustGrade(sessionId, body(auth, true)), {
-    onSuccess: () => { setPreview(null); setOpen(false); onApplied?.(); },
-  });
-  if (!open) return <SchoolButton variant="plain" type="button" className="teacher-btn teacher-btn--primary" onClick={() => setOpen(true)}>Fix a marked answer</SchoolButton>;
+  const title = itemLevel ? 'Fix a marked answer' : 'Correct the score';
+  const editedItems = items.filter((item) => verdicts[item.itemId] && verdicts[item.itemId] !== 'unchanged');
+  const valid = Boolean(reason.trim()) && (itemLevel ? editedItems.length > 0
+    : percent.trim() !== '' && Number.isFinite(Number(percent)) && Number(percent) >= 0 && Number(percent) <= 100);
+  useLayoutEffect(() => {
+    if (!open) return;
+    if (preview) previewHeading.current?.focus({ preventScroll: true });
+    else if (returnToDraft.current) {
+      returnToDraft.current = false;
+      reasonInput.current?.focus();
+    }
+  }, [open, preview]);
+  const edit = () => {
+    setPercent(currentPercent == null ? '' : String(Math.round(currentPercent)));
+    setReason('');
+    setVerdicts({});
+    setPreview(null);
+    setSubmitted(false);
+    setOpen(true);
+  };
+  const submit = async (apply) => {
+    if (operation || !valid || (apply && !preview)) return;
+    const payload = {
+      ...(itemLevel ? { itemVerdicts: items.map((item) => ({ itemId: item.itemId, verdict: verdicts[item.itemId] ?? 'unchanged' })) }
+        : { percent: Number(percent) }),
+      reason: reason.trim(),
+      baseSeq: preview?.baseSeq ?? revision,
+      adjustmentId: preview?.adjustmentId,
+      apply,
+    };
+    setOperation(apply ? 'apply' : 'preview');
+    setSubmitted(true);
+    try {
+      await run(key, ({ actorId }) => teacherWorkspaceApi.adjustGrade(sessionId, { ...payload, adjustedBy: actorId }), {
+        awaitClaim: true,
+        onSuccess: apply ? () => { setOpen(false); onApplied?.(); } : setPreview,
+      });
+    } finally {
+      setOperation(null);
+    }
+  };
   return (
-    <div className="teacher-grade-correction">
-      {!itemLevel && <label>Effective percent <input aria-label="Effective percent" type="number" min="0" max="100" value={percent} onChange={(event) => { setPercent(event.target.value); setPreview(null); }} /></label>}
-      <label>Reason <input aria-label="Grade correction reason" maxLength="240" placeholder="What did the machine get wrong?" value={reason} onChange={(event) => { setReason(event.target.value); setPreview(null); }} /></label>
-      {itemLevel && <fieldset className="teacher-item-verdicts"><legend>Printed questions</legend>{items.map((item, index) => <label key={item.itemId}><span>Question {item.questionNumber ?? index + 1}<small>Machine: {labelize(item.verdict ?? 'unresolved')}</small></span><SchoolSelect aria-label={`Verdict for ${item.itemId}`} value={verdicts[item.itemId] ?? 'unchanged'} onChange={(event) => { setVerdicts((current) => ({ ...current, [item.itemId]: event.target.value })); setPreview(null); }}><option value="unchanged">Unchanged</option><option value="correct">Correct</option><option value="incorrect">Incorrect</option></SchoolSelect></label>)}</fieldset>}
-      {preview && <p className="teacher-action-preview"><strong>Impact preview:</strong> {preview.previousEffectiveGrade?.percent ?? 'ungraded'}% → {preview.effectiveGrade?.percent ?? Number(percent)}%; outcome {labelize(preview.outcome?.result ?? preview.outcome ?? 'unchanged')}. {preview.rewardChanged ? 'The reward reconciliation will change.' : 'Rewards remain unchanged.'}</p>}
-      <div className="teacher-action-row">
-        {!preview && <SchoolButton variant="plain" type="button" disabled={!valid || busy === key} onClick={previewChange}>Preview correction</SchoolButton>}
-        {preview && <SchoolButton variant="plain" type="button" disabled={busy === key} onClick={applyChange}>Apply correction</SchoolButton>}
-        <SchoolButton variant="plain" type="button" onClick={() => { setOpen(false); setPreview(null); }}>Cancel</SchoolButton>
-      </div>
-      {errors[key] && <p className="teacher-panel__error">{errors[key]}</p>}
-    </div>
+    <>
+      <SchoolButton ref={opener} variant={primary ? 'primary' : 'secondary'} density="compact" type="button"
+        onClick={edit}>{title}</SchoolButton>
+      {open && (
+        <SchoolDialogFrame title={title} closeLabel="Cancel"
+          description={preview ? undefined : 'Preview the impact before applying the correction.'}
+          className="teacher-course-editor teacher-grade-editor" onClose={() => setOpen(false)}
+          returnFocusRef={opener} active={!pickerOpen} closeDisabled={Boolean(operation)}
+          feedback={pickerOpen ? undefined : operation === 'apply' ? 'Applying correction…' : operation ? 'Preparing impact preview…' : undefined}
+          actions={<>
+            {preview && <SchoolButton variant="secondary" disabled={Boolean(operation)} onClick={() => {
+              returnToDraft.current = true;
+              setPreview(null);
+            }}>Edit correction</SchoolButton>}
+            <SchoolButton variant="primary" disabled={!valid || Boolean(operation)} onClick={() => submit(Boolean(preview))}>
+              {preview ? 'Apply correction' : 'Preview correction'}
+            </SchoolButton>
+          </>}>
+          {preview ? (
+            <GradeImpactPreview preview={preview} reason={reason.trim()} headingRef={previewHeading}>
+              {editedItems.length > 0 && <ul>
+                {editedItems.map(item => <li key={item.itemId}>Question {item.questionNumber ?? items.indexOf(item) + 1} changes to {verdicts[item.itemId]}.</li>)}
+              </ul>}
+            </GradeImpactPreview>
+          ) : (
+            <div className="teacher-grade-editor__fields">
+              {!itemLevel && <label>Effective percent <input type="number" min="0" max="100" value={percent}
+                disabled={Boolean(operation)} onChange={event => setPercent(event.target.value)} /></label>}
+              <label>Grade correction reason <input ref={reasonInput} maxLength={240} placeholder="What did the machine get wrong?" value={reason}
+                disabled={Boolean(operation)} onChange={event => setReason(event.target.value)} /></label>
+              {itemLevel && <fieldset className="teacher-item-verdicts" disabled={Boolean(operation)}>
+                <legend>Printed questions</legend>
+                {items.map((item, index) => (
+                  <label key={item.itemId}>
+                    <span>Question {item.questionNumber ?? index + 1}<small>Machine mark: {labelize(item.verdict ?? 'unresolved')}</small></span>
+                    <SchoolSelect aria-label={`Verdict for question ${item.questionNumber ?? index + 1}`} value={verdicts[item.itemId] ?? 'unchanged'}
+                      onChange={event => setVerdicts(current => ({ ...current, [item.itemId]: event.target.value }))}>
+                      <option value="unchanged">Unchanged</option><option value="correct">Correct</option><option value="incorrect">Incorrect</option>
+                    </SchoolSelect>
+                  </label>
+                ))}
+              </fieldset>}
+            </div>
+          )}
+          {submitted && errors[key] && <p className="teacher-panel__error" role="alert">{errors[key]}</p>}
+        </SchoolDialogFrame>
+      )}
+    </>
   );
 }
 
 function GradeAdjustmentRetraction({ sessionId, adjustment, revision, onApplied }) {
   const teacherWorkspaceApi = useTeacherWorkspaceApi();
+  const { pickerOpen } = useTeacherProfile();
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState('');
   const [preview, setPreview] = useState(null);
-  const { run, busy, errors } = useTeacherWrite({ panel: 'grade-adjustment-retraction' });
+  const [operation, setOperation] = useState(null);
+  const [submitted, setSubmitted] = useState(false);
+  const opener = useRef(null);
+  const previewHeading = useRef(null);
+  const reasonInput = useRef(null);
+  const returnToDraft = useRef(false);
+  const retracted = useRef(null);
+  const appliedHere = useRef(false);
+  const { run, errors } = useTeacherWrite({ panel: 'grade-adjustment-retraction' });
   const key = `retract-grade:${adjustment.adjustmentId}`;
-  const body = ({ actorId }, apply) => ({
-    reason: reason.trim(), retractedBy: actorId,
-    baseSeq: preview?.baseSeq ?? revision, apply,
-  });
-  const previewRetraction = () => run(key, (auth) => teacherWorkspaceApi.retractGradeAdjustment(
-    sessionId, adjustment.adjustmentId, body(auth, false),
-  ), { onSuccess: setPreview });
-  const applyRetraction = () => run(key, (auth) => teacherWorkspaceApi.retractGradeAdjustment(
-    sessionId, adjustment.adjustmentId, body(auth, true),
-  ), {
-    onSuccess: () => { setOpen(false); setPreview(null); onApplied?.(); },
-  });
-  if (adjustment.retracted) return <span className="teacher-muted">Retracted</span>;
-  if (!open) return <SchoolButton variant="plain" type="button" onClick={() => setOpen(true)}>Retract…</SchoolButton>;
+  useLayoutEffect(() => {
+    if (preview && open) previewHeading.current?.focus({ preventScroll: true });
+    else if (open && returnToDraft.current) {
+      returnToDraft.current = false;
+      reasonInput.current?.focus();
+    }
+  }, [open, preview]);
+  useLayoutEffect(() => {
+    if (adjustment.retracted && appliedHere.current) {
+      appliedHere.current = false;
+      retracted.current?.focus({ preventScroll: true });
+    }
+  }, [adjustment.retracted]);
+  const edit = () => {
+    setReason('');
+    setPreview(null);
+    setSubmitted(false);
+    setOpen(true);
+  };
+  const submit = async (apply) => {
+    if (operation || !reason.trim() || (apply && !preview)) return;
+    setOperation(apply ? 'apply' : 'preview');
+    setSubmitted(true);
+    try {
+      await run(key, ({ actorId }) => teacherWorkspaceApi.retractGradeAdjustment(sessionId, adjustment.adjustmentId, {
+        reason: reason.trim(), retractedBy: actorId, baseSeq: preview?.baseSeq ?? revision, apply,
+      }), { awaitClaim: true, onSuccess: apply ? () => {
+        appliedHere.current = true;
+        setOpen(false);
+        onApplied?.();
+      } : setPreview });
+    } finally {
+      setOperation(null);
+    }
+  };
+  if (adjustment.retracted) return <span className="teacher-muted teacher-grade-editor__retracted" ref={retracted} tabIndex={-1}>Retracted</span>;
   return (
-    <div className="teacher-grade-correction">
-      <label>Retraction reason<input aria-label={`Retraction reason for ${adjustment.adjustmentId}`} value={reason} onChange={(event) => { setReason(event.target.value); setPreview(null); }} maxLength="240" /></label>
-      {preview && <p className="teacher-action-preview"><strong>Impact preview:</strong> effective grade becomes {preview.effectiveGrade?.percent ?? 'ungraded'}%. The original correction remains in history.</p>}
-      <div className="teacher-action-row">
-        {!preview && <SchoolButton variant="plain" type="button" disabled={!reason.trim() || busy === key} onClick={previewRetraction}>Preview retraction</SchoolButton>}
-        {preview && <SchoolButton variant="plain" type="button" className="teacher-danger-btn" disabled={busy === key} onClick={applyRetraction}>Apply retraction</SchoolButton>}
-        <SchoolButton variant="plain" type="button" onClick={() => { setOpen(false); setPreview(null); }}>Cancel</SchoolButton>
-      </div>
-      {errors[key] && <p className="teacher-panel__error">{errors[key]}</p>}
-    </div>
+    <>
+      <SchoolButton ref={opener} variant="secondary" density="compact" type="button" onClick={edit}>Retract…</SchoolButton>
+      {open && (
+        <SchoolDialogFrame title="Retract grade correction" closeLabel="Cancel"
+          description={Number.isFinite(adjustment.percent) ? `${Math.round(adjustment.percent)}% correction` : 'Evidence correction'}
+          className="teacher-course-editor teacher-grade-editor" onClose={() => setOpen(false)}
+          returnFocusRef={opener} active={!pickerOpen} closeDisabled={Boolean(operation)}
+          feedback={pickerOpen ? undefined : operation === 'apply' ? 'Retracting correction…' : operation ? 'Preparing impact preview…' : undefined}
+          actions={<>
+            {preview && <SchoolButton variant="secondary" disabled={Boolean(operation)} onClick={() => {
+              returnToDraft.current = true;
+              setPreview(null);
+            }}>Edit reason</SchoolButton>}
+            <SchoolButton variant="primary" bare={Boolean(preview)} className={preview ? 'teacher-danger-btn' : ''}
+              disabled={!reason.trim() || Boolean(operation)} onClick={() => submit(Boolean(preview))}>
+              {operation === 'apply' ? 'Retracting…' : preview ? 'Apply retraction' : 'Preview retraction'}
+            </SchoolButton>
+          </>}>
+          {preview ? <GradeImpactPreview preview={preview} reason={reason.trim()} headingRef={previewHeading}
+              scoreLabel="After retraction" reasonLabel="Retraction reason">
+              <p>The correction stays in history.</p>
+            </GradeImpactPreview>
+            : <div className="teacher-grade-editor__fields">
+              {adjustment.reason && <p className="teacher-grade-editor__original"><strong>Original reason</strong> {adjustment.reason}</p>}
+              <label>Retraction reason<input ref={reasonInput} value={reason} maxLength={240}
+                disabled={Boolean(operation)} onChange={event => setReason(event.target.value)} /></label>
+            </div>}
+          {submitted && errors[key] && <p className="teacher-panel__error" role="alert">{errors[key]}</p>}
+        </SchoolDialogFrame>
+      )}
+    </>
   );
 }
 
@@ -871,92 +1117,197 @@ const saidBy = (response, fallback) => {
  */
 function SettleByHand({ sessionId, learnerId, learnerName, currentPercent, onSettled }) {
   const schoolApi = useSchoolApi();
+  const { pickerOpen } = useTeacherProfile();
+  const [open, setOpen] = useState(false);
   const [reason, setReason] = useState('');
   const [preview, setPreview] = useState(false);
-  // Whether this SESSION's note is already on record — keyed to the session id,
-  // never to the reason text. A teacher stuck at a refusing close will reword
-  // and try again; the child must get one note, not two.
-  const deliveredRef = useRef(null);
-  const { run, busy, errors } = useTeacherWrite({ panel: 'session-settle' });
+  const [saving, setSaving] = useState(false);
+  const [completed, setCompleted] = useState(false);
+  const [markRecorded, setMarkRecorded] = useState(false);
+  const [deliveredNote, setDeliveredNote] = useState(null);
+  const opener = useRef(null);
+  const noteInput = useRef(null);
+  const previewHeading = useRef(null);
+  const failure = useRef(null);
+  const returnToDraft = useRef(false);
+  const { run, errors } = useTeacherWrite({ panel: 'session-settle' });
   const key = `settle:${sessionId}`;
-  const alreadyMarked = typeof currentPercent === 'number';
-  const valid = Boolean(reason.trim());
+  const error = errors[key];
+  const alreadyMarked = Number.isFinite(currentPercent);
+  const note = deliveredNote ?? reason.trim();
+  useLayoutEffect(() => {
+    if (open && preview) previewHeading.current?.focus({ preventScroll: true });
+    else if (open && returnToDraft.current) {
+      returnToDraft.current = false;
+      noteInput.current?.focus();
+    }
+  }, [open, preview]);
+  useLayoutEffect(() => {
+    if (open && preview && !saving && error) failure.current?.focus({ preventScroll: true });
+  }, [open, preview, saving, error]);
 
-  const settle = () => run(key, async ({ actorId }) => {
-    const graded = await schoolApi.gradeSession(sessionId, {
-      gradedBy: actorId, settle: true, settledBy: actorId,
-    });
-    if (!MARKED_OUTCOMES.has(graded.data?.status)) {
-      // Nothing was written and nothing was said: a refused grade means no
-      // decision was taken about this child, so there is nothing to tell them.
-      // The use case's own sentence says why.
-      return { ok: false, status: graded.status, data: { error:
-        `Nothing was changed — the marking didn’t go through: ${saidBy(graded, 'that work could not be marked')}` } };
-    }
-    if (deliveredRef.current !== sessionId) {
-      const delivered = await schoolApi.postTeacherNote({
-        learnerId, note: reason.trim(), from: actorId,
+  const settle = async () => {
+    if (saving || completed || !note || !preview) return;
+    setSaving(true);
+    try {
+      await run(key, async ({ actorId }) => {
+        const graded = await schoolApi.gradeSession(sessionId, {
+          gradedBy: actorId, settle: true, settledBy: actorId,
+        });
+        if (!MARKED_OUTCOMES.has(graded.data?.status)) {
+          return { ok: false, status: graded.status, data: { error:
+            `Nothing was changed — the marking didn’t go through: ${saidBy(graded, 'that work could not be marked')}` } };
+        }
+        setMarkRecorded(true);
+        if (deliveredNote == null) {
+          const delivered = await schoolApi.postTeacherNote({ learnerId, note, from: actorId });
+          if (!delivered.ok) {
+            return { ...delivered, data: { error:
+              `The mark is recorded, but the note could not be sent: ${saidBy(delivered, 'try sending it again')}` } };
+          }
+          setDeliveredNote(note);
+        }
+        const closed = await schoolApi.closeSession(sessionId, {});
+        if (!SETTLED_OUTCOMES.has(closed.data?.status)) {
+          return { ok: false, status: closed.status, data: { error:
+            `Couldn’t close the lesson. ${saidBy(closed, 'Try settling again to finish.')}` } };
+        }
+        return { ok: true, status: closed.status, data: closed.data };
+      }, {
+        awaitClaim: true,
+        onSuccess: data => {
+          setCompleted(true);
+          setOpen(false);
+          onSettled?.(data);
+        },
       });
-      if (!delivered.ok) return delivered;
-      deliveredRef.current = sessionId;
+    } finally {
+      setSaving(false);
     }
-    const closed = await schoolApi.closeSession(sessionId, {});
-    if (!SETTLED_OUTCOMES.has(closed.data?.status)) {
-      return { ok: false, status: closed.status, data: { error:
-        `It is marked, but closing it out didn’t go through: ${saidBy(closed, 'the close was refused')}. Settle it again to finish.` } };
-    }
-    return { ok: true, status: closed.status, data: closed.data };
-  }, {
-    onSuccess: () => { setPreview(false); setReason(''); deliveredRef.current = null; onSettled?.(); },
-  });
+  };
 
   return (
-    <section className="teacher-panel teacher-session-settle">
+    <section className="teacher-panel">
       <h3 className="teacher-panel__title">Settle this by hand</h3>
       <p>This lesson came back but never finished marking. Record what it earned and close it out.</p>
-      <label>Reason <input aria-label="Settlement reason" maxLength="240"
-        placeholder={`What happened? ${learnerName} will see this.`}
-        value={reason} onChange={(event) => { setReason(event.target.value); setPreview(false); }} /></label>
-      {preview && (
-        <div className="teacher-action-preview">
-          <strong>Settling does three things</strong>
-          <ol>
-            <li>{alreadyMarked
-              ? `The ${Math.round(currentPercent)}% already on record stands.`
-              : 'The mark is finished from the answers already on record.'}</li>
-            <li>{learnerName} gets your note: “{reason.trim()}”</li>
-            <li>The result is recorded and a receipt goes to the printer.</li>
-          </ol>
-        </div>
+      <SchoolButton ref={opener} variant="secondary" density="compact" disabled={completed}
+        onClick={() => { setPreview(deliveredNote != null); setOpen(true); }}>
+        {deliveredNote == null ? 'Review settlement' : 'Resume settlement'}
+      </SchoolButton>
+      {open && (
+        <SchoolDialogFrame title="Settle this by hand" description={learnerName} closeLabel={markRecorded ? 'Close' : 'Cancel'}
+          className="teacher-course-editor teacher-grade-editor" onClose={() => setOpen(false)}
+          returnFocusRef={opener} active={!pickerOpen} closeDisabled={saving}
+          feedback={saving && !pickerOpen ? 'Settling the lesson…' : undefined}
+          actions={<>
+            {preview && deliveredNote == null && <SchoolButton variant="secondary" disabled={saving} onClick={() => {
+              returnToDraft.current = true;
+              setPreview(false);
+            }}>Edit note</SchoolButton>}
+            <SchoolButton variant="primary" disabled={saving || !note} onClick={preview ? settle : () => setPreview(true)}>
+              {saving ? 'Settling…' : preview ? (errors[key] ? 'Try settling again' : 'Settle it') : 'Preview settlement'}
+            </SchoolButton>
+          </>}>
+          {preview ? (
+            <section className="teacher-grade-editor__preview" aria-label="Settlement preview">
+              {!saving && error ? (
+                <div className="teacher-settlement-alert" ref={failure} role="alert" tabIndex={-1}>
+                  <strong>{markRecorded ? 'Lesson marked. Settlement incomplete.' : 'Settlement incomplete'}</strong>
+                  <p>{error}</p>
+                </div>
+              ) : <h3 ref={previewHeading} tabIndex={-1}>Settlement preview</h3>}
+              {!markRecorded && <p>{alreadyMarked ? `The ${Math.round(currentPercent)}% already on record stands.`
+                : 'The recorded answers will determine the score.'}</p>}
+              <p className="teacher-grade-editor__reason">
+                <strong>{deliveredNote == null ? `${learnerName} gets your note` : `Note sent to ${learnerName}`}</strong>
+                {note}
+              </p>
+              {!error && <p>The lesson result will be recorded. School will try to print a receipt.</p>}
+            </section>
+          ) : (
+            <div className="teacher-grade-editor__fields">
+              <label>Note to {learnerName}
+                <textarea ref={noteInput} rows={3} maxLength={240} value={reason} placeholder="Explain what happened."
+                  onChange={event => setReason(event.target.value)} />
+              </label>
+            </div>
+          )}
+        </SchoolDialogFrame>
       )}
-      <div className="teacher-action-row">
-        {!preview && <SchoolButton variant="plain" type="button" disabled={!valid || busy === key}
-          onClick={() => setPreview(true)}>Preview settlement</SchoolButton>}
-        {preview && <SchoolButton variant="plain" type="button" disabled={!valid || busy === key} onClick={settle}>Settle it</SchoolButton>}
-        {preview && <SchoolButton variant="plain" type="button" onClick={() => setPreview(false)}>Cancel</SchoolButton>}
-      </div>
-      {errors[key] && <p className="teacher-panel__error">{errors[key]}</p>}
     </section>
   );
 }
 
-function ArtifactReprint({ artifactId, kind = 'worksheet', onPrinted }) {
+function ArtifactReprint({ artifactId, kind = 'worksheet', lessonTitle, onPrinted }) {
   const teacherWorkspaceApi = useTeacherWorkspaceApi();
+  const { pickerOpen } = useTeacherProfile();
   const [preview, setPreview] = useState(null);
   const [idempotencyKey, setIdempotencyKey] = useState(null);
-  const { run, busy, errors } = useTeacherWrite({ panel: 'artifact-reprint' });
+  const [operation, setOperation] = useState(null);
+  const [printed, setPrinted] = useState(false);
+  const opener = useRef(null);
+  const ready = useRef(null);
+  const failure = useRef(null);
+  const { run, errors } = useTeacherWrite({ panel: 'artifact-reprint' });
   const key = `reprint:${artifactId}`;
-  const prepare = () => {
-    const requestKey = newIdempotencyKey(key); setIdempotencyKey(requestKey);
-    run(key, ({ actorId }) => teacherWorkspaceApi.reprintArtifact(artifactId,
-      { reprintedBy: actorId, apply: false }, requestKey), { onSuccess: setPreview });
+  const receipt = kind === 'result-receipt' || kind === 'result-correction';
+  const label = receipt ? 'Result receipt' : 'Worksheet';
+  const error = errors[key];
+  useLayoutEffect(() => {
+    if (idempotencyKey && !operation) (error ? failure : ready).current?.focus({ preventScroll: true });
+  }, [idempotencyKey, operation, preview, error]);
+  const close = () => { setPreview(null); setIdempotencyKey(null); };
+  const submit = async (requestKey, apply) => {
+    if (operation) return;
+    setOperation(apply ? 'print' : 'preview');
+    try {
+      await run(key, ({ actorId }) => teacherWorkspaceApi.reprintArtifact(artifactId,
+        { reprintedBy: actorId, apply }, requestKey), {
+        awaitClaim: true,
+        onSuccess: data => {
+          if (!apply) {
+            setPreview(data);
+            return;
+          }
+          close();
+          setPrinted(true);
+          onPrinted?.();
+        },
+      });
+    } finally {
+      setOperation(null);
+    }
   };
-  const print = () => run(key, ({ actorId }) => teacherWorkspaceApi.reprintArtifact(artifactId,
-    { reprintedBy: actorId, apply: true }, idempotencyKey), {
-    onSuccess: () => { setPreview(null); setIdempotencyKey(null); onPrinted?.(); },
-  });
-  const label = kind === 'result-receipt' || kind === 'result-correction' ? 'Result receipt' : 'Worksheet';
-  return <>{!preview ? <SchoolButton variant="plain" type="button" disabled={busy === key} onClick={prepare}>Print another copy…</SchoolButton> : <span className="teacher-reprint-confirm"><span>{label} ready to print</span><SchoolButton variant="plain" type="button" disabled={busy === key} onClick={print}>Print now</SchoolButton><SchoolButton variant="plain" type="button" onClick={() => { setPreview(null); setIdempotencyKey(null); }}>Cancel</SchoolButton></span>}{errors[key] && <span className="teacher-panel__error">{errors[key]}</span>}</>;
+  const open = () => {
+    const requestKey = newIdempotencyKey(key);
+    setPrinted(false);
+    setIdempotencyKey(requestKey);
+    submit(requestKey, false);
+  };
+  return (
+    <>
+      <SchoolButton ref={opener} variant="secondary" density="compact" type="button" onClick={open}>Print another copy…</SchoolButton>
+      {printed && <span className="teacher-reprint-status" role="status">Copy sent to the printer.</span>}
+      {idempotencyKey && (
+        <SchoolDialogFrame title={`Print another ${label.toLowerCase()}`} description={lessonTitle} closeLabel="Cancel"
+          className="teacher-course-editor teacher-reprint-dialog" onClose={close} returnFocusRef={opener}
+          active={!pickerOpen} closeDisabled={Boolean(operation)}
+          feedback={pickerOpen ? undefined : operation === 'print' ? 'Sending a copy to the printer…'
+            : operation === 'preview' ? 'Checking the issued file…' : undefined}
+          actions={<SchoolButton variant="primary" disabled={Boolean(operation)} onClick={() => submit(idempotencyKey, Boolean(preview))}>
+            {operation === 'print' ? 'Printing…' : operation === 'preview' ? 'Checking…'
+              : preview ? (error ? 'Try printing again' : 'Print now') : 'Check file again'}
+          </SchoolButton>}>
+          {preview && !error && operation !== 'print' && (
+            <p ref={ready} tabIndex={-1} className="teacher-reprint-dialog__ready">
+              {receipt ? 'Prints one copy of the saved receipt.' : 'Prints one copy of the issued worksheet.'}
+            </p>
+          )}
+          {!operation && error && <p ref={failure} tabIndex={-1} className="teacher-panel__error" role="alert">{error}</p>}
+        </SchoolDialogFrame>
+      )}
+    </>
+  );
 }
 
 /**
@@ -1031,6 +1382,16 @@ export function SessionInspector({ learnerId, sessionId, kids, onBack, backLabel
   const teacherWorkspaceApi = useTeacherWorkspaceApi();
   const [result, setResult] = useState({ state: 'loading', session: null, ownerId: learnerId });
   const [attempt, setAttempt] = useState(0);
+  const [settlementNotice, setSettlementNotice] = useState(null);
+  const settlementStatus = useRef(null);
+  useLayoutEffect(() => {
+    if (settlementNotice) settlementStatus.current?.focus({ preventScroll: true });
+  }, [settlementNotice]);
+  const settlementFinished = data => {
+    setSettlementNotice(data?.printed === false ? 'Lesson settled. The printer did not produce a receipt.'
+      : data?.printed === true ? 'Lesson settled. Receipt sent to the printer.' : 'Lesson settled.');
+    setAttempt(value => value + 1);
+  };
   useEffect(() => {
     let alive = true;
     const load = async () => {
@@ -1060,6 +1421,8 @@ export function SessionInspector({ learnerId, sessionId, kids, onBack, backLabel
   const sessionState = session?.schema?.startsWith('school.teacher-session/') ? session.state : session;
   const machineGrade = session?.scores?.machine?.percent ?? sessionState?.machineGrade?.percent ?? sessionState?.gradedPercent ?? sessionState?.percent ?? null;
   const effectiveGrade = session?.scores?.effective?.percent ?? sessionState?.effectiveGrade?.percent ?? sessionState?.gradedPercent ?? sessionState?.percent ?? null;
+  const scoreCorrected = Number.isFinite(machineGrade) && Number.isFinite(effectiveGrade)
+    && Math.round(machineGrade) !== Math.round(effectiveGrade);
   const gradeAdjustments = sessionState?.gradeAdjustments ?? [];
   const presentation = presentSessionState(sessionState);
   const capabilities = session?.capabilities ?? {};
@@ -1079,8 +1442,8 @@ export function SessionInspector({ learnerId, sessionId, kids, onBack, backLabel
   // it means changing the transition table and deciding how `variant` cycles
   // across a second one. Neither is this component's call. Until then the
   // console does not offer a move the domain refuses.
-  const canOfferRetake = capabilities.offerRetake
-    ?? (sessionState?.outcome?.result === 'needs_remediation' && !sessionState?.remediation);
+  const canOfferRetake = !presentation.useExistingSheet && (capabilities.offerRetake
+    ?? (sessionState?.outcome?.result === 'needs_remediation' && !sessionState?.remediation));
   const canCorrectGrade = capabilities.gradeCorrection
     ?? Boolean(session?.scores?.machine ?? sessionState?.machineGrade);
   const canPreviewLaunch = capabilities.launchPreview
@@ -1090,7 +1453,7 @@ export function SessionInspector({ learnerId, sessionId, kids, onBack, backLabel
   // form that cannot name one would write a note nobody receives.
   const settleLearnerId = result.ownerId ?? learnerId ?? null;
   const canSettleByHand = Boolean(settleLearnerId) && (capabilities.manualSettlement
-    ?? (SETTLEABLE_STATES.has(sessionState?.state) && sessionState?.terminal !== true));
+    ?? (SETTLEABLE_STATES.has(sessionState?.state) && sessionState?.terminal !== true && !presentation.complete));
   const { run, busy, errors } = useTeacherWrite({ panel: 'session-retake' });
   // Who did each lifecycle step: a child by the roster's name, a grown-up by
   // the teacher roster's — never the raw id when either knows it.
@@ -1109,11 +1472,26 @@ export function SessionInspector({ learnerId, sessionId, kids, onBack, backLabel
   const createdAt = events.find((event) => event.type === 'created')?.at ?? null;
   const sessionDay = sessionState?.studyDay
     ?? (createdAt && !Number.isNaN(Date.parse(createdAt)) ? localDay(new Date(createdAt)) : null);
+  const companionHelp = hasCompanionRecovery && (
+    <details className="teacher-panel teacher-fold teacher-troubleshoot">
+      <summary><h3 className="teacher-panel__title">{presentation.useExistingSheet ? 'Help with the finish code' : 'Troubleshoot this lesson'}</h3><span>Read-along recovery</span></summary>
+      <CompanionFinishCode sessionId={sessionId} embedded />
+    </details>
+  );
 
   return (
-    <div className="teacher-view teacher-session-inspector">
-      <SchoolButton variant="plain" type="button" className="teacher-back" onClick={onBack}>← {backLabel}</SchoolButton>
-      <div className="teacher-session-heading"><LessonIdentity subject={session?.taxonomy?.subject} courseTitle={session?.taxonomy?.courseTitle} moduleTitle={session?.taxonomy?.moduleTitle} lessonTitle={session?.taxonomy?.lessonTitle ?? sessionState?.title} posterUrl={session?.taxonomy?.posterUrl} heading /><p>{ownerName ? `${ownerName}’s lesson record` : ''}</p></div>
+    <SchoolActivityFrame className="teacher-session-inspector" header={
+      <header className="school-activity__header teacher-session-heading">
+        <SchoolButton variant="plain" type="button" className="teacher-back" onClick={onBack}>← {backLabel}</SchoolButton>
+        <div className="teacher-session-heading__identity">
+          {session ? <LessonIdentity subject={session?.taxonomy?.subject} courseTitle={session?.taxonomy?.courseTitle}
+            moduleTitle={session?.taxonomy?.moduleTitle} lessonTitle={session?.taxonomy?.lessonTitle ?? sessionState?.title}
+            posterUrl={session?.taxonomy?.posterUrl} heading /> : <h2 className="school-activity__title">Lesson record</h2>}
+          {ownerName && <p>{ownerName}’s lesson record</p>}
+        </div>
+      </header>
+    }>
+      {settlementNotice && <p ref={settlementStatus} role="status" tabIndex={-1} className="teacher-action-receipt">{settlementNotice}</p>}
       {result.state === 'loading' && <div className="teacher-panel__skeleton" aria-label="Loading session" />}
       {result.state === 'error' && <p className="teacher-panel__error">Couldn’t load this session. <SchoolButton variant="plain" type="button" onClick={() => setAttempt((n) => n + 1)}>Retry</SchoolButton></p>}
       {result.state === 'empty' && <CapabilityNotice>This session is not present in the available learner-history window. A dedicated session read endpoint is required to inspect older records.</CapabilityNotice>}
@@ -1123,25 +1501,25 @@ export function SessionInspector({ learnerId, sessionId, kids, onBack, backLabel
           <section className={`teacher-panel teacher-session-summary teacher-session-summary--${presentation.tone}`}>
             <h3 className="teacher-panel__title">Status</h3>
             <div className="teacher-session-status">
-              <span className={`teacher-session-status__label is-${presentation.tone}`}>{presentation.label}</span>
-              <p>{presentation.description}</p>
-              <div className="teacher-session-status__facts">
-                {typeof effectiveGrade === 'number' && <span><small>Score</small><strong>{Math.round(effectiveGrade)}%</strong>
-                  {typeof machineGrade === 'number' && Math.round(machineGrade) !== Math.round(effectiveGrade)
-                    && <em>corrected from {Math.round(machineGrade)}%</em>}</span>}
-                {humanDateTime(updatedAt) && <span><small>Last activity</small><strong>{humanDateTime(updatedAt)}</strong></span>}
+              <div className="teacher-session-status__verdict">
+                <strong>{presentation.label}</strong>
+                <p>{presentation.description}</p>
               </div>
+              <dl className="teacher-session-status__facts">
+                {typeof effectiveGrade === 'number' && <div><dt>Score</dt><dd>{Math.round(effectiveGrade)}%
+                  {scoreCorrected
+                    && <em>corrected from {Math.round(machineGrade)}%</em>}</dd></div>}
+                {humanDateTime(updatedAt) && <div><dt>Last activity</dt><dd>{humanDateTime(updatedAt)}</dd></div>}
+              </dl>
             </div>
-            {/* One button vocabulary (UX audit IA4/IA5): the repair you came
-                here for is primary, the conditional retake is a peer, and the
-                cross-page tool is navigation — not a back link, and not a
-                noun-dash-noun label that reads as a form caption. */}
+            {presentation.useExistingSheet && companionHelp}
             <div className="teacher-action-row">
+              {canOfferRetake && <SchoolButton variant="primary" density="compact" type="button" disabled={busy === sessionId}
+                onClick={offerRetake}>{presentation.retakeLabel ?? 'Offer another try'}</SchoolButton>}
               {canPreviewLaunch && <LaunchPreviewAction learnerId={settleLearnerId} subject={previewSubject} />}
               {canCorrectGrade && <GradeCorrection sessionId={sessionId} revision={session?.revision} currentPercent={effectiveGrade}
-                items={session?.reviewEvidence ?? []} onApplied={() => setAttempt((n) => n + 1)} />}
-              {canOfferRetake && <SchoolButton variant="plain" type="button" className="teacher-btn" disabled={busy === sessionId}
-                onClick={offerRetake}>Offer another try</SchoolButton>}
+                items={session?.reviewEvidence ?? []} onApplied={() => setAttempt((n) => n + 1)}
+                primary={!canOfferRetake && !presentation.useExistingSheet} />}
             </div>
             {(result.ownerId ?? learnerId) && (
               <details className="teacher-session-more-actions">
@@ -1167,7 +1545,7 @@ export function SessionInspector({ learnerId, sessionId, kids, onBack, backLabel
           {canSettleByHand && (
             <SettleByHand sessionId={sessionId} learnerId={settleLearnerId}
               learnerName={ownerName} currentPercent={effectiveGrade}
-              onSettled={() => setAttempt((n) => n + 1)} />
+              onSettled={settlementFinished} />
           )}
           {/* Answers still waiting for a mark: the server would refuse the
               settle as `awaiting_review`, so the read model
@@ -1183,19 +1561,17 @@ export function SessionInspector({ learnerId, sessionId, kids, onBack, backLabel
               companion is required, so unrelated sessions do not advertise
               a recovery tool that cannot help them. It shows nothing until
               the teacher opens the fold. */}
-          {hasCompanionRecovery && (
-            <details className="teacher-panel teacher-fold teacher-troubleshoot">
-              <summary><h3 className="teacher-panel__title">Troubleshoot this lesson</h3><span>Read-along recovery</span></summary>
-              <CompanionFinishCode sessionId={sessionId} embedded />
-            </details>
-          )}
+          {!presentation.useExistingSheet && companionHelp}
           {(session?.assignment || session?.assessment?.items?.length > 0) && (
             <section className="teacher-panel">
               <h3 className="teacher-panel__title">Questions and answers</h3>
               {session.assignment?.createdAt && (
                 <p className="teacher-muted">Worksheet issued {humanDateTime(session.assignment.createdAt) ?? 'at session start'}.</p>
               )}
-              <GradedWorksheet assignment={session.assignment} assessment={session.assessment} />
+              {scoreCorrected && session.assessment?.items?.length > 0 && (
+                <p className="teacher-muted">These marks show the recorded answer evidence. The score above includes corrections.</p>
+              )}
+              <GradedWorksheet assignment={session.assignment} assessment={session.assessment} recorded={scoreCorrected} />
             </section>
           )}
           {session?.answerSheets?.length > 0 && (
@@ -1216,7 +1592,8 @@ export function SessionInspector({ learnerId, sessionId, kids, onBack, backLabel
                 // offering any other is a button that only ever refuses.
                 action={<>
                   {artifact.reprintable === true
-                    && <ArtifactReprint artifactId={artifact.artifactId} kind={artifact.kind} onPrinted={() => setAttempt((n) => n + 1)} />}
+                    && <ArtifactReprint artifactId={artifact.artifactId} kind={artifact.kind}
+                      lessonTitle={session.taxonomy?.lessonTitle ?? session.assignment?.title} onPrinted={() => setAttempt((n) => n + 1)} />}
                   {/* The marked sheet exists only once the work has been marked
                       (MARKED_SHEET_STATES), and only for the child's own sheet — a receipt is the
                       result, not the work, and a sheet with no bytes on file
@@ -1228,13 +1605,31 @@ export function SessionInspector({ learnerId, sessionId, kids, onBack, backLabel
               />
             ))}</div>
           </section>}
-          {gradeAdjustments.length > 0 && <section className="teacher-panel"><h3 className="teacher-panel__title">Grade corrections</h3><ol className="teacher-event-list">{gradeAdjustments.map((adjustment) => <li key={adjustment.adjustmentId}><strong>{adjustment.percent == null ? 'Evidence correction' : `${adjustment.percent}% correction`}</strong><span>{adjustment.reason}</span><small>{actorName(adjustment.adjustedBy)}{adjustment.at ? ` · ${humanDateTime(adjustment.at)}` : ''}</small><GradeAdjustmentRetraction sessionId={sessionId} adjustment={adjustment} revision={session.revision} onApplied={() => setAttempt((n) => n + 1)} /></li>)}</ol></section>}
+          {gradeAdjustments.length > 0 && (
+            <section className="teacher-panel">
+              <h3 className="teacher-panel__title">Grade corrections</h3>
+              <ol className="teacher-event-list">
+                {gradeAdjustments.map(adjustment => (
+                  <li key={adjustment.adjustmentId}>
+                    <strong>{adjustment.percent == null ? 'Evidence correction' : `${adjustment.percent}% correction`}</strong>
+                    {adjustment.retractionReason ? <dl className="teacher-grade-editor__reasons">
+                      <div><dt>Original reason</dt><dd>{adjustment.reason}</dd></div>
+                      <div><dt>Retraction reason</dt><dd>{adjustment.retractionReason}</dd></div>
+                    </dl> : <span>{adjustment.reason}</span>}
+                    <small>{actorName(adjustment.adjustedBy)}{adjustment.at ? ` · ${humanDateTime(adjustment.at)}` : ''}</small>
+                    <GradeAdjustmentRetraction sessionId={sessionId} adjustment={adjustment} revision={session.revision}
+                      onApplied={() => setAttempt(n => n + 1)} />
+                  </li>
+                ))}
+              </ol>
+            </section>
+          )}
           <details className="teacher-panel teacher-fold">
             <summary><h3 className="teacher-panel__title">Activity history</h3><span>{events.length} recorded step{events.length === 1 ? '' : 's'}</span></summary>
             {events.length ? <ol className="teacher-event-list">{events.map((event, index) => <li key={event.id ?? `${event.type}:${index}`}><strong>{labelize(event.type ?? event.kind)}</strong><span>{humanDateTime(event.at) ?? ''}</span><small>{eventActor(event.by ?? event.actorId ?? event.gradedBy)}</small></li>)}</ol> : <p className="teacher-panel__empty">Detailed lifecycle events require the session-detail read model.</p>}
           </details>
         </>
       )}
-    </div>
+    </SchoolActivityFrame>
   );
 }

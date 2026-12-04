@@ -7,6 +7,7 @@
 // no subject-specific knowledge.
 .school-overview-detail {
   display: flex; flex-direction: column; gap: 0.55rem;
+  container: school-overview / inline-size;
 
   &__inspector {
     min-height: 7.25rem; padding: 0.75rem;
@@ -48,8 +49,14 @@
     background: var(--school-surface); color: var(--school-fg); font-size: 0.95rem; cursor: pointer;
   }
   &__trail {
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    overflow-wrap: anywhere;
     color: var(--school-muted); font-size: 0.8rem;
+  }
+  &__path {
+    color: var(--school-muted);
+    font-size: 0.85rem;
+    summary { width: fit-content; cursor: pointer; }
+    p { margin: 0.3rem 0 0; }
   }
   &__inspect-main {
     display: grid; grid-template-columns: minmax(8rem, 1fr) minmax(18rem, 2fr);
@@ -57,7 +64,7 @@
   }
   &__inspect-main > div { display: flex; flex-direction: column; gap: 0.12rem; }
   &__inspect-main > div span, &__node-kind { color: var(--school-muted); font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.05em; }
-  &__inspect-main > div strong { font-size: 1.15rem; }
+  &__inspect-main > div strong { font-size: 1.15rem; overflow-wrap: anywhere; }
   &__inspect-main dl { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.5rem; margin: 0; }
   &__inspect-main dl div { min-width: 0; }
   &__inspect-main dt { color: var(--school-muted); font-size: 0.72rem; }
@@ -69,7 +76,8 @@
   }
   .is-selected &__marker { background: var(--school-accent); }
   &__node-kind, &__node-stat, .school-overview-detail__item strong {
-    min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
   &__node-stat { color: var(--school-muted); font-size: 0.78rem; }
   &__unscoped { margin: 0; color: var(--school-muted); font-size: 0.8rem; }
@@ -111,10 +119,28 @@
   &__basis > span, &__basis > small { color: var(--school-muted); font-size: 0.76rem; }
 }
 
-@media (max-width: 700px) {
-  .school-overview-detail__overview { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@container school-overview (max-width: 40rem) {
+  .school-overview-detail__overview { grid-template-columns: repeat(min(2, var(--school-overview-columns)), minmax(0, 1fr)); }
+  .school-progress-history .school-overview-detail__overview {
+    max-block-size: clamp(8rem, 30dvh, 18rem);
+    overflow: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+    padding: 0.2rem;
+  }
+  .school-progress-history .school-overview-detail__item:focus-visible { outline-offset: -3px; }
+  .school-overview-detail.is-list .school-overview-detail__item { padding-inline-start: calc(0.5rem + var(--school-overview-depth) * 0.5rem); }
   .school-progress-history__inspect-main { grid-template-columns: 1fr; }
   .school-progress-history__inspect-main dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .school-insights__inspector { grid-template-columns: 1fr; }
   .school-insights__inspector dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@container school-overview (max-width: 19rem) {
+  .school-overview-detail__overview { grid-template-columns: minmax(0, 1fr); }
+  .school-progress-history .school-overview-detail__inspector { padding: 0.6rem; }
+  .school-progress-history__inspect-main {
+    gap: 0.5rem;
+    strong, dt, dd { line-height: 1.2; }
+  }
 }

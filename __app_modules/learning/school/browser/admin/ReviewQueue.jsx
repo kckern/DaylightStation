@@ -1,5 +1,7 @@
 import { useSchoolAdminApi } from '../runtime/useSchoolFeatureApi.js';
-import { SchoolSurfaceProvider } from '../portal/SchoolSurface.jsx';
+import { IconCheck } from '@tabler/icons-react';
+import { SchoolButton } from '../portal/SchoolButton.jsx';
+import SchoolAdminFrame from './SchoolAdminFrame.jsx';
 /**
  * ReviewQueue — the screen the whole paper loop was waiting for.
  *
@@ -34,15 +36,14 @@ import { SchoolSurfaceProvider } from '../portal/SchoolSurface.jsx';
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Alert, Badge, Button, Card, Code, Divider, Group, Loader, SegmentedControl,
-  Stack, Text, Textarea, Title, Tooltip,
+  Alert, Badge, Card, Code, Divider, Group, Loader, SegmentedControl,
+  Stack, Text, Textarea, Tooltip,
 } from '@mantine/core';
 import getLogger from "../../../../../frontend/src/lib/logging/Logger.js";
 
 import { useRoster } from "./useRoster.js";
 import { useGrader } from "./useGrader.js";
 import GraderBar from "./GraderBar.jsx";
-import "./SchoolAdmin.scss";
 
 const POLL_MS = 20000;
 
@@ -103,7 +104,7 @@ export default function ReviewQueue() {
   const [itemErrors, setItemErrors] = useState({}); // key -> message
   const [notes, setNotes] = useState({});           // key -> what the parent typed
   const [units, setUnits] = useState({});           // unitId -> { title, objectives }
-  const [signedOff, setSignedOff] = useState({});   // key -> confirmation line
+  const [signedOff, setSignedOff] = useState(null);
 
   // Race guard (the house pattern): a slow poll must never overwrite a newer
   // reply, and must never resurrect an item a parent just marked.
@@ -200,10 +201,7 @@ export default function ReviewQueue() {
         sessionId: item.sessionId, itemId: item.itemId,
         verdict: resolved?.verdict ?? verdict, gradedBy: resolved?.gradedBy ?? grader.id,
       });
-      setSignedOff((prev) => ({
-        ...prev,
-        [key]: `Marked ${resolved?.verdict ?? verdict} by ${grader.name}.`,
-      }));
+      setSignedOff(`Marked ${resolved?.verdict ?? verdict} for ${nameFor(item.learnerId)}.`);
       // The server is the authority on what is still pending.
       await refresh();
     } catch (err) {
@@ -218,23 +216,13 @@ export default function ReviewQueue() {
     } finally {
       setBusyKey(null);
     }
-  }, [verdicts, notes, grader, graderId, logger, refresh, schoolAdminApi]);
+  }, [verdicts, notes, grader, graderId, logger, nameFor, refresh, schoolAdminApi]);
 
   const ordered = useMemo(() => newestFirst(items), [items]);
 
   return (
-    <SchoolSurfaceProvider surfaceId="admin-review" density="compact"><Stack gap="md" p="md" className="school-admin">
-      <Group justify="space-between" align="flex-start" wrap="wrap">
-        <Stack gap={2}>
-          <Title order={3}>Work waiting for a grown-up</Title>
-          <Text size="sm" c="dimmed">
-            Anything the console would not score itself. A child&apos;s session stays open until
-            these are marked.
-          </Text>
-        </Stack>
-        <Button variant="subtle" size="xs" onClick={refresh}>Refresh</Button>
-      </Group>
-
+    <SchoolAdminFrame section="review" title="Review queue"
+      description="Mark submitted answers that need a teacher’s review." onRefresh={refresh} refreshing={loading}>
       <GraderBar
         adults={adults}
         graderId={graderId}
@@ -257,6 +245,7 @@ export default function ReviewQueue() {
       )}
 
       {loading && <Loader />}
+      {signedOff && <Text size="sm" c="green" role="status">{signedOff}</Text>}
 
       {!loading && !loadError && ordered.length === 0 && (
         <Card withBorder padding="lg" className="school-admin__empty">
@@ -271,7 +260,7 @@ export default function ReviewQueue() {
         </Card>
       )}
 
-      <Stack gap="md">
+      <Stack gap="md" aria-label="Review items">
         {ordered.map((item) => {
           const key = keyOf(item);
           const reason = reasonOf(item.reason);
@@ -294,15 +283,10 @@ export default function ReviewQueue() {
               </Group>
 
               <Group gap="xs" mt={6} wrap="wrap">
-                <Text size="sm" c="dimmed">Unit</Text>
-                {units[item.unitId]?.title
-                  ? <Text size="sm" fw={600}>{units[item.unitId].title}</Text>
-                  : <Code>{item.unitId || 'unknown'}</Code>}
-                <Text size="sm" c="dimmed">Question</Text>
-                <Code>{item.itemId}</Code>
-                {Number.isFinite(item.questionNumber) && (
-                  <Badge variant="outline" color="gray">Question {item.questionNumber}</Badge>
-                )}
+                <Text size="sm" fw={600}>{units[item.unitId]?.title ?? (item.unitId || 'Unknown lesson')}</Text>
+                {Number.isFinite(item.questionNumber)
+                  ? <Badge variant="outline" color="gray">Question {item.questionNumber}</Badge>
+                  : <Code>{item.itemId}</Code>}
               </Group>
 
               {units[item.unitId]?.objectives?.length > 0 && (
@@ -327,13 +311,13 @@ export default function ReviewQueue() {
                 </Text>
               )}
 
-              <Text size="sm" fw={600} mt="sm" mb={4}>What they put down</Text>
+              <Text size="sm" fw={600} mt="sm" mb={4}>Submitted answer</Text>
               <SubmittedAnswer given={item.given} />
 
               {item.rubric && (
                 <>
                   <Text size="sm" fw={600} mt="sm" mb={4}>How this unit says to mark it</Text>
-                  <Text size="sm" c="dimmed" className="school-admin__rubric">{item.rubric}</Text>
+                  <Text size="sm" className="school-admin__rubric">{item.rubric}</Text>
                 </>
               )}
 
@@ -364,20 +348,23 @@ export default function ReviewQueue() {
                   size="sm"
                   value={chosen ?? ''}
                   onChange={(value) => chooseVerdict(key, value)}
-                  data={[
-                    { label: 'Correct', value: 'correct' },
-                    { label: 'Incorrect', value: 'incorrect' },
-                  ]}
+                  data={['correct', 'incorrect'].map(value => ({
+                    value,
+                    label: <span className="school-admin__verdict">
+                      <IconCheck size={16} aria-hidden="true" data-selected={chosen === value} />
+                      {value === 'correct' ? 'Correct' : 'Incorrect'}
+                    </span>,
+                  }))}
                 />
                 {canSignOff ? (
-                  <Button
-                    size="sm"
+                  <SchoolButton
+                    variant="primary"
                     disabled={!chosen}
-                    loading={busy}
+                    busy={busy}
                     onClick={() => signOff(item)}
                   >
-                    Sign off as {grader.name}
-                  </Button>
+                    {chosen ? `Sign off as ${chosen}` : `Sign off as ${grader.name}`}
+                  </SchoolButton>
                 ) : (
                   <Text size="sm" c="orange">
                     Choose a grown-up&apos;s profile at the top to sign this off.
@@ -391,13 +378,10 @@ export default function ReviewQueue() {
                 </Alert>
               )}
 
-              {signedOff[key] && !itemError && (
-                <Text size="sm" c="green" mt="sm">{signedOff[key]}</Text>
-              )}
             </Card>
           );
         })}
       </Stack>
-    </Stack></SchoolSurfaceProvider>
+    </SchoolAdminFrame>
   );
 }

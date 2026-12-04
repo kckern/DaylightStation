@@ -1,4 +1,5 @@
 import { useSchoolApi } from '../../runtime/useSchoolApi.js';
+import { SchoolDialogFrame } from '../../portal/SchoolDialogFrame.jsx';
 import { SchoolButton } from '../../portal/SchoolButton.jsx';
 import { SchoolSelect } from '../../portal/SchoolSelect.jsx';
 /**
@@ -14,28 +15,31 @@ import { useTeacherWrite } from "../useTeacherWrite.js";
 import { teacherLog } from "../teacherLog.js";
 import { teacherSectionPath } from "../teacherUrl.js";
 
-export default function EnrollmentDrawer({ learner, courseId, courseTitle = 'Course title unavailable', cell, syllabi = [], baseUpdatedAt = null, onClose, onChanged }) {
+export default function EnrollmentDrawer({ learner, courseId, courseTitle = 'Course title unavailable', cell, syllabi = [], baseUpdatedAt = null, returnFocus = null, onClose, onChanged }) {
   const schoolApi = useSchoolApi();
   const { run, busy, errors } = useTeacherWrite({ panel: 'enrollment' });
   const offered = syllabi.filter((s) => s.courseId === courseId);
-  const [choice, setChoice] = useState(cell?.syllabusId ?? offered[0]?.syllabusId ?? '');
+  const [selected, setChoice] = useState(null);
+  const prior = offered.find((syllabus) => syllabus.syllabusId === cell?.syllabusId);
+  const choice = selected ?? prior?.syllabusId ?? offered[0]?.syllabusId ?? '';
+  const syllabiPath = `${teacherSectionPath('curriculum')}#manage-syllabi`;
+  const syllabusTitle = offered.find((syllabus) => syllabus.syllabusId === choice)?.title ?? choice;
   // Structural changes to a child's program are two-tap (the module's
   // arm→confirm house pattern): first tap names the consequence, second acts.
   const [armed, setArmed] = useState(null); // 'enroll' | 'rematerialize' | 'unenroll' | null
-  // A real dialog: focus lands inside on open, Tab wraps, Escape closes.
-  const drawerRef = useRef(null);
-  const closeRef = useRef(null);
-  useEffect(() => { closeRef.current?.focus(); }, []);
-  const onKeyDown = (event) => {
-    if (event.key === 'Escape') { onClose?.(); return; }
-    if (event.key !== 'Tab') return;
-    const focusables = [...(drawerRef.current?.querySelectorAll('button, select, input, [tabindex]:not([tabindex="-1"])') ?? [])]
-      .filter((el) => !el.disabled);
-    if (!focusables.length) return;
-    const first = focusables[0];
-    const last = focusables.at(-1);
-    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); } else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
-  };
+  const opener = useRef(returnFocus);
+  const confirmRef = useRef(null);
+  const primaryRef = useRef(null);
+  const removeRef = useRef(null);
+  const cancelled = useRef(null);
+  useEffect(() => {
+    if (armed) {
+      confirmRef.current?.focus();
+    } else if (cancelled.current) {
+      (cancelled.current === 'unenroll' ? removeRef : primaryRef).current?.focus();
+      cancelled.current = null;
+    }
+  }, [armed]);
 
   // These are state changes, not fetches — and the syllabus is the whole point
   // of the change, so it travels with them. `teacher.write.*` filtered to one
@@ -54,12 +58,38 @@ export default function EnrollmentDrawer({ learner, courseId, courseTitle = 'Cou
     removedBy: actorId, baseUpdatedAt,
   }), { onSuccess: after('enrollment-removed') });
 
+  const actions = armed ? (
+    <div className="teacher-drawer__actions teacher-drawer__confirm">
+      <p role="status">
+        {armed === 'enroll' && `Enroll ${learner.name} using “${syllabusTitle}”?`}
+        {armed === 'rematerialize' && `Rebuild from “${syllabusTitle}”? This replaces the current lesson order.`}
+        {armed === 'unenroll' && `Remove ${courseTitle} from ${learner.name}’s program?`}
+      </p>
+      <SchoolButton ref={confirmRef} variant={armed === 'unenroll' ? 'plain' : 'primary'}
+        className={armed === 'unenroll' ? 'teacher-danger-btn' : ''} type="button" disabled={Boolean(busy)}
+        onClick={() => { const action = armed; setArmed(null); if (action === 'unenroll') unenroll(); else enroll(action === 'rematerialize'); }}>
+        {armed === 'enroll' ? 'Confirm enrollment' : armed === 'rematerialize' ? 'Rebuild lesson order' : 'Confirm removal'}
+      </SchoolButton>
+      <SchoolButton variant="secondary" type="button" onClick={() => { cancelled.current = armed; setArmed(null); }}>Cancel</SchoolButton>
+    </div>
+  ) : !cell?.enrolled && offered.length === 0 ? null : (
+    <div className="teacher-drawer__actions">
+      {!cell?.enrolled ? (
+        <SchoolButton ref={primaryRef} variant="primary" type="button" disabled={!choice || Boolean(busy)} onClick={() => setArmed('enroll')}>Enroll</SchoolButton>
+      ) : (
+        <>
+          <SchoolButton ref={primaryRef} variant="primary" type="button" disabled={!choice || Boolean(busy)} onClick={() => setArmed('rematerialize')}>Rebuild from syllabus</SchoolButton>
+          <SchoolButton ref={removeRef} className="teacher-danger-btn" variant="plain" type="button" disabled={Boolean(busy)} onClick={() => setArmed('unenroll')}>Remove enrollment</SchoolButton>
+        </>
+      )}
+    </div>
+  );
+
   return (
-    <aside className="teacher-drawer" data-testid="enrollment-drawer" role="dialog" aria-modal="true" aria-label={`${learner.name} — ${courseTitle}`} ref={drawerRef} onKeyDown={onKeyDown}>
-      <header className="teacher-drawer__head">
-        <h3>{learner.name} · {courseTitle}</h3>
-        <SchoolButton variant="plain" type="button" onClick={onClose} aria-label="Close" ref={closeRef}>✕</SchoolButton>
-      </header>
+    <SchoolDialogFrame className="teacher-course-editor teacher-drawer" data-testid="enrollment-drawer"
+      title={courseTitle} description={learner.name} label={`${learner.name} — ${courseTitle}`}
+      closeLabel="Close" closeDisabled={Boolean(busy)} returnFocusRef={opener} onClose={() => onClose?.()}
+      feedback={busy ? 'Saving enrollment…' : null} actions={actions}>
 
       {/* These three facts are read-only for a reason: their one home is the
           syllabus (`EnrollLearner.mjs` copies profile/passing off it at
@@ -72,75 +102,57 @@ export default function EnrollmentDrawer({ learner, courseId, courseTitle = 'Cou
           plain text. */}
       {cell?.enrolled && (
         <dl className="teacher-drawer__facts">
-          <dt>Syllabus</dt>
+          <dt>Current syllabus</dt>
           <dd>{cell.managed
-            ? <a href={teacherSectionPath('curriculum')} title="Edit on Manage → Syllabi">{cell.syllabusTitle}</a>
+            ? <a href={syllabiPath} title="Edit on Manage → Syllabi">{cell.syllabusTitle}</a>
             : <em>not managed by a syllabus</em>}</dd>
           <dt>Profile</dt>
           <dd>{cell.profile == null
             ? <em>none</em>
             : cell.managed
-              ? <a href={teacherSectionPath('curriculum')} title="Set by the syllabus — edit on Manage → Syllabi">{cell.profile}</a>
+              ? <a href={syllabiPath} title="Set by the syllabus — edit on Manage → Syllabi">{cell.profile}</a>
               : cell.profile}</dd>
-          <dt>Pass bar</dt>
+          <dt>Pass score</dt>
           <dd>{cell.passing == null
             ? <em>course default</em>
             : cell.managed
-              ? <a href={teacherSectionPath('curriculum')} title="Set by the syllabus — edit on Manage → Syllabi">{`${cell.passing}%`}</a>
+              ? <a href={syllabiPath} title="Set by the syllabus — edit on Manage → Syllabi">{`${cell.passing}%`}</a>
               : `${cell.passing}%`}</dd>
         </dl>
       )}
 
       {cell?.hasEnrollment && !cell?.managed && (
         <p className="teacher-drawer__note">
-          This enrollment was written by hand. Enrolling from a syllabus below will replace its order.
+          This enrollment was written by hand. {offered.length > 0 && 'Rebuilding from a syllabus replaces the current lesson order.'}
         </p>
       )}
 
-      {offered.length === 0 ? (
-        <p className="teacher-panel__empty">No syllabus published for this course yet.</p>
-      ) : (
-        <label className="teacher-drawer__pick">
-          Syllabus
-          <SchoolSelect value={choice} onChange={(e) => setChoice(e.target.value)}>
-            {offered.map((s) => <option key={s.syllabusId} value={s.syllabusId}>{s.title}</option>)}
-          </SchoolSelect>
-        </label>
-      )}
-
-      {armed ? (
-        <div className="teacher-drawer__actions teacher-drawer__confirm" role="alert">
-          <span>
-            {armed === 'enroll' && `Enroll ${learner.name} from "${offered.find((s) => s.syllabusId === choice)?.title ?? choice}"? This replaces any hand-authored order.`}
-            {armed === 'rematerialize' && 'Rebuild from the current syllabus? The existing order is replaced.'}
-            {armed === 'unenroll' && `Remove ${courseTitle} from ${learner.name}’s program?`}
-          </span>
-          <SchoolButton variant="plain"
-            type="button"
-            disabled={busy === armed}
-            onClick={() => { const action = armed; setArmed(null); if (action === 'unenroll') unenroll(); else enroll(action === 'rematerialize'); }}
-          >
-            Confirm
-          </SchoolButton>
-          <SchoolButton variant="plain" type="button" onClick={() => setArmed(null)}>Cancel</SchoolButton>
+      {!armed && (offered.length === 0 ? (
+        <div className="teacher-drawer__unavailable">
+          <p>No syllabus published for this course yet.</p>
+          <a href={syllabiPath}>Manage syllabi</a>
         </div>
       ) : (
-        <div className="teacher-drawer__actions">
-          {!cell?.enrolled && (
-            <SchoolButton variant="plain" type="button" disabled={!choice || busy === 'enroll'} onClick={() => setArmed('enroll')}>Enroll</SchoolButton>
-          )}
-          {cell?.enrolled && (
-            <SchoolButton variant="plain" type="button" disabled={!choice || busy === 'rematerialize'} onClick={() => setArmed('rematerialize')}>Re-materialize</SchoolButton>
-          )}
-          {cell?.enrolled && (
-            <SchoolButton variant="plain" type="button" disabled={busy === 'unenroll'} onClick={() => setArmed('unenroll')}>Unenroll</SchoolButton>
+        <div className="teacher-drawer__pick">
+          {offered.length > 1 ? (
+            <>
+              <label>
+                {cell?.enrolled ? 'Syllabus to rebuild from' : 'Syllabus for enrollment'}
+                <SchoolSelect disabled={Boolean(busy)} value={choice} onChange={(e) => setChoice(e.target.value)}>
+                  {offered.map((s) => <option key={s.syllabusId} value={s.syllabusId}>{s.title}</option>)}
+                </SchoolSelect>
+              </label>
+              <p>{syllabusTitle}</p>
+            </>
+          ) : (
+            <p>{cell?.enrolled ? 'Syllabus to rebuild from' : 'Syllabus for enrollment'}<strong>{syllabusTitle}</strong></p>
           )}
         </div>
-      )}
+      ))}
 
       {['enroll', 'rematerialize', 'unenroll'].map((key) => errors[key] && (
-        <p key={key} className="teacher-panel__error">{errors[key]}</p>
+        <p key={key} className="teacher-panel__error" role="alert">{errors[key]}</p>
       ))}
-    </aside>
+    </SchoolDialogFrame>
   );
 }

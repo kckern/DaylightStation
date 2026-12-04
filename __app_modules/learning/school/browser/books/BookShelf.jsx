@@ -1,9 +1,10 @@
+import { SchoolActivityFrame } from '../portal/SchoolActivityFrame.jsx';
 import { SchoolButton } from '../portal/SchoolButton.jsx';
 /** Learner reading workspace: bounded collections, focused editors, and inline save results. */
 import { useCallback, useEffect, useRef } from 'react';
 import { useBookShelf } from "./useBookShelf.js";
 import BookHistory from "./BookHistory.jsx";
-import ReadingPips from "../reading/ReadingPips.jsx";
+import ReadingPips, { MAX_PIPS } from "../reading/ReadingPips.jsx";
 import UpdateBook from "./UpdateBook.jsx";
 import AddBook from "./AddBook.jsx";
 import SaveReceipt from "./SaveReceipt.jsx";
@@ -121,6 +122,9 @@ function Shelf({ shelf, error, actions, receipt, busy, needsRefresh, today, manu
             longer exists. */}
         {obligation && (
           <div className="school-books__shelf-heading">
+            {Number.isFinite(obligation.target) && obligation.target >= 1 && obligation.target <= MAX_PIPS && sentence && (
+              <p className="school-books__goal" aria-hidden="true">{sentence}</p>
+            )}
             <ReadingPips
               count={Number.isFinite(obligation.actual) ? obligation.actual : 0}
               target={Number.isFinite(obligation.target) ? obligation.target : null}
@@ -244,21 +248,23 @@ export default function BookShelf({ learnerId, grant, idleTimeoutSeconds, onExit
   }
 
   return (
-    <section className="school-books" data-testid="book-shelf" onClickCapture={actions.noteActivity} onPointerDownCapture={actions.noteActivity} onInputCapture={actions.noteActivity}>
-      {/* ONE HEADER, ONE EXIT. `Done` leaves the shelf; `Back` appears only
-          inside a sub-view, as the step back to the shelf. The sub-views draw
-          no back of their own — the header owns it, so every screen puts it
-          in the same place. */}
-      <ScreenHeader
-        className="school-books__header"
-        title="Reading"
-        identity={<LearnerChip learner={learner} />}
-        onBack={['completed', 'update', 'add'].includes(view) ? actions.back : null}
-        backDisabled={busy}
-        onDone={actions.done}
-        status={<ScanStatusChip acknowledging={Boolean(chip.acknowledging)} waiting={chip.waiting} superseded={chip.superseded} />}
-      />
-      {body}
-    </section>
+    <div className="school-books" data-testid="book-shelf" onClickCapture={actions.noteActivity} onPointerDownCapture={actions.noteActivity} onInputCapture={actions.noteActivity}>
+      <SchoolActivityFrame
+        className="school-books__workspace"
+        header={
+          <ScreenHeader
+            className="school-books__header"
+            title="Reading"
+            identity={<LearnerChip learner={learner} />}
+            onBack={['completed', 'update', 'add'].includes(view) ? actions.back : null}
+            backDisabled={busy}
+            onDone={actions.done}
+            status={<ScanStatusChip acknowledging={Boolean(chip.acknowledging)} waiting={chip.waiting} superseded={chip.superseded} />}
+          />
+        }
+      >
+        <div className="school-books__body">{body}</div>
+      </SchoolActivityFrame>
+    </div>
   );
 }

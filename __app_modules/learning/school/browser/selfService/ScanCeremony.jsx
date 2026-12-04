@@ -10,7 +10,9 @@
  * blocked/silent AudioContext must never take the visible banner down with
  * it — the effect below never gates rendering on the sound's result.
  */
+import { SchoolButton } from '../portal/SchoolButton.jsx';
 import { useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { playScanCeremonyTone } from "./scanCeremonySound.js";
 
 /**
@@ -25,7 +27,7 @@ import { playScanCeremonyTone } from "./scanCeremonySound.js";
  * @param {() => void} props.onDismiss - tap-to-dismiss early, before the
  *   ~12s auto-clear.
  */
-export function ScanCeremony({ tone, title, detail, at, code = null, onDismiss }) {
+export function ScanCeremony({ tone, title, detail, at, code = null, nextStep = null, target = null, onDismiss }) {
   const playedAtRef = useRef(null);
 
   useEffect(() => {
@@ -36,18 +38,29 @@ export function ScanCeremony({ tone, title, detail, at, code = null, onDismiss }
     playScanCeremonyTone(tone);
   }, [tone, at]);
 
-  return (
+  const notice = (
     <div
       className={`school-scan-ceremony school-scan-ceremony--${tone}`}
-      role="status"
       data-testid="scan-ceremony"
-      onClick={onDismiss}
     >
-      <p className="school-scan-ceremony__title">{title}</p>
-      <p className="school-scan-ceremony__detail">{detail}</p>
-      {code && <p className="school-scan-ceremony__code">{code}</p>}
+      <div className="school-scan-ceremony__body" role="status">
+        <p className="school-scan-ceremony__title">{title}</p>
+        {(detail || (code && tone === 'error')) && (
+          <div className="school-scan-ceremony__instructions" tabIndex={nextStep ? 0 : undefined}>
+            {detail && <p className="school-scan-ceremony__detail">{detail}</p>}
+            {code && tone === 'error' && <p className="school-scan-ceremony__code">{code}</p>}
+          </div>
+        )}
+        {nextStep && <p className="school-scan-ceremony__next">{nextStep}</p>}
+      </div>
+      {onDismiss && (
+        <SchoolButton variant="secondary" density="compact" type="button" className="school-scan-ceremony__dismiss"
+          onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') event.stopPropagation(); }}
+          onClick={onDismiss}>Dismiss</SchoolButton>
+      )}
     </div>
   );
+  return target ? createPortal(notice, target) : notice;
 }
 
 export default ScanCeremony;

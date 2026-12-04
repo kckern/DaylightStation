@@ -41,14 +41,14 @@ export function ledgerEntry(line) {
   const source = typeof line?.source === 'string' && line.source ? line.source : null;
   const after = line?.balanceAfter && typeof line.balanceAfter === 'object' ? line.balanceAfter : null;
   const currencies = [...new Set(legs.map((l) => l.currency))];
-  const balanceText = after && currencies.length
+  const balances = after
     ? currencies.map((c) => {
       // Gold is fractional on the ledger; a kid sees whole coins (5.6 → 5),
       // and a real balance under one coin reads "<1 gold", never "0 gold".
       const n = coinFigure(after[c]);
       return `${coinMagnitudeText(after[c])} ${coinWord(c, n)}`;
-    }).join(' \u00b7 ')
-    : null;
+    })
+    : [];
   const at = Date.parse(line?.at ?? '');
   return {
     key: (line?.ids ?? []).join('|') || `${line?.at ?? ''}:${line?.text ?? ''}`,
@@ -58,7 +58,7 @@ export function ledgerEntry(line) {
     detail: typeof line?.detail === 'string' && line.detail ? line.detail : null,
     amounts: legs.map(({ currency, delta }) => ({ currency, delta, text: `${delta < 0 ? MINUS : '+'}${coinMagnitudeText(delta)} ${coinWord(currency, delta)}`, figure: `${delta < 0 ? MINUS : '+'}${coinMagnitudeText(delta)}` })),
     sign: legs.length === 1 ? Math.sign(legs[0].delta) : 0,
-    balanceText,
+    balances,
   };
 }
 

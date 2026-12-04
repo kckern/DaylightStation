@@ -162,8 +162,8 @@ export function useCapabilities(corpusId, languages) {
 
   // Whether keyboard SHORTCUTS are worth mentioning — distinct from whether a
   // script can be typed. A touch panel may well have a Hangul IME on its
-  // on-screen keyboard while having no Tab or Enter key at all, so telling
-  // that learner "Tab replays · Enter submits" is instructions for hardware
+  // on-screen keyboard while having no F8 or Enter key at all, so telling
+  // that learner "F8 replays · Enter submits" is instructions for hardware
   // they do not have.
   const hasHardwareKeyboard = keyboard;
 

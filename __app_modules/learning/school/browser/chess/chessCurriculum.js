@@ -31,7 +31,7 @@ export const CHESS_UNITS = Object.freeze([
     summary: 'Squares, files, ranks, and how to name them.',
     lessons: [
       { id: 'board-squares', title: 'Sixty-four squares', kind: 'demonstration', fen: BARE_BOARD, summary: 'Light and dark, and why the right-hand corner is always light.' },
-      { id: 'board-names', title: 'Naming a square', kind: 'drill', fen: BARE_BOARD, summary: 'Files are letters, ranks are numbers. Find the square you are asked for.' },
+      { id: 'board-names', title: 'Naming a square', kind: 'drill', fen: BARE_BOARD, summary: 'Explore how files and ranks name each square.' },
       { id: 'board-setup', title: 'Setting up', kind: 'demonstration', fen: INITIAL_FEN, summary: 'Where each piece starts, and the queen on her own colour.' },
     ],
   },

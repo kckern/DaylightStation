@@ -315,6 +315,7 @@ describe('MediaLessonScreen', () => {
     await act(async () => { h.player.clear(); });
 
     expect(screen.queryByTestId('checkpoint-quiz')).toBeNull();
+    expect(screen.queryByTestId('media-lesson')).toBeNull();
     expect(h.overlay.get()).toBeNull();
     expect(h.posts.some((p) => p.href.endsWith('/ended'))).toBe(false);
     expect(h.interceptor).toBeNull();
@@ -326,12 +327,31 @@ describe('MediaLessonScreen', () => {
     render(<><MediaLessonScreen /><OverlaySlot /></>);
     await deliver({ type: 'lesson.open', sessionId: 'sess-gone' });
     await waitFor(() => expect(screen.getByTestId('media-lesson-notice'))
-      .toHaveTextContent('That lesson is finished'));
+      .toHaveTextContent('This lesson session has ended'));
     // Nothing was mounted, so there is no picture to strand — and no Player to
     // tear down when the child presses back.
     expect(h.shown).toHaveLength(0);
+    expect(screen.getByRole('button', { name: 'Dismiss' })).toHaveFocus();
     await emit('escape');
     expect(screen.queryByTestId('media-lesson-notice')).toBeNull();
+
+    await deliver({ type: 'lesson.open', sessionId: 'sess-gone-again' });
+    expect(await screen.findByRole('button', { name: 'Dismiss' })).toHaveFocus();
+    await act(async () => { expect(getActionBus().emit('select')).toBe(true); });
+    expect(screen.queryByTestId('media-lesson')).toBeNull();
+    expect(getActionBus().hasCapture('select')).toBe(false);
+  });
+
+  it('keeps an existing keyboard focus when an idle lesson notice arrives', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 410, json: async () => ({}) })));
+    render(<><button type="button">Screen menu</button><MediaLessonScreen /><OverlaySlot /></>);
+    const menu = screen.getByRole('button', { name: 'Screen menu' });
+    menu.focus();
+    await deliver({ type: 'lesson.open', sessionId: 'sess-gone' });
+    expect(await screen.findByRole('button', { name: 'Dismiss' })).toBeInTheDocument();
+    expect(menu).toHaveFocus();
+    await act(async () => { expect(getActionBus().emit('select')).toBe(false); });
+    expect(screen.getByRole('button', { name: 'Dismiss' })).toBeInTheDocument();
   });
 
   // ── the end ─────────────────────────────────────────────────────────────

@@ -102,7 +102,7 @@ it('pauses and revokes a recorded preview before replacing its media elements', 
     const view = mount(); fireEvent.click(await screen.findByRole('button', { name: 'Record my line' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Stop recording' }));
     await screen.findByRole('button', { name: 'Record again' });
-    const audio = view.container.querySelector('audio'); const pause = vi.spyOn(audio, 'pause').mockImplementation(() => {});
+    const audio = screen.getByLabelText('Your recording'); const pause = vi.spyOn(audio, 'pause').mockImplementation(() => {});
     fireEvent.click(screen.getByRole('button', { name: 'Record again' }));
     expect(pause).toHaveBeenCalledTimes(1);
     expect(revoke).toHaveBeenCalledWith('blob:reel-take');

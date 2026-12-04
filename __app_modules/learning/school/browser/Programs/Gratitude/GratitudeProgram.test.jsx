@@ -62,7 +62,7 @@ it('disables new answers during a server-enforced cooldown and permits leaving',
   const exit=vi.fn();render(<GratitudeProgram learnerId="child" gratitudeGrant="grant" today="2026-11-16" onExit={exit} />);
   await waitFor(()=>expect(screen.getByText(/already used/i)).toBeVisible());
   expect(screen.queryByRole('textbox')).toBeNull();
-  fireEvent.click(screen.getByRole('button',{name:'Close'}));expect(exit).toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button',{name:'Back'}));expect(exit).toHaveBeenCalled();
   expect(log.closed).toHaveBeenCalledWith({phase:'cooldown'});
 });
 it('opens without raising the keyboard and offers one close control', async () => {
@@ -70,7 +70,7 @@ it('opens without raising the keyboard and offers one close control', async () =
   render(<GratitudeProgram learnerId="child" gratitudeGrant="grant" today="2026-11-16" onExit={()=>{}}/>);
   const box=await screen.findByRole('textbox');
   expect(document.activeElement).not.toBe(box);
-  expect(screen.getByRole('button',{name:'Close'})).toBeVisible();
+  expect(screen.getByRole('button',{name:'Back'})).toBeVisible();
   expect(screen.queryByRole('button',{name:/Back to School/})).toBeNull();
 });
 it('says the recording is being written down, then what to do next', async () => {
@@ -130,7 +130,7 @@ it('starts a new attempt after a saved answer is retried into an unclear verdict
   render(<GratitudeProgram learnerId="child" gratitudeGrant="grant" today="2026-11-16" onExit={()=>{}}/>);
   fireEvent.change(await screen.findByRole('textbox'),{target:{value:'my toys'}});
   await clickSubmit();
-  fireEvent.click(await screen.findByRole('button',{name:'Try saved answer again'}));
+  fireEvent.click(await screen.findByRole('button',{name:'Retry check'}));
   await screen.findByText(/a little clearer/);
   expect(screen.getByRole('textbox')).toHaveValue('');
   fireEvent.change(screen.getByRole('textbox'),{target:{value:'my toys'}});

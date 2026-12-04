@@ -9,11 +9,11 @@ import { SchoolSelect } from '../../portal/SchoolSelect.jsx';
  *
  * Reads `GET /card-ladder/admin/words` — every word the learner can meet in
  * this package, its ladder state, and its judged typed (3.3) answers from the
- * last 14 study days, newest first. Every write here re-reads the table
+ * last 14 study days, newest first. Every write here re-reads the deck
  * afterward rather than guessing what the write changed, the same contract
  * `ReadingShelfPanel` uses.
  *
- * Below the table, a **Tuning** section (`GET /card-ladder/admin/tuning`):
+ * Below the words, a **Tuning** section (`GET /card-ladder/admin/tuning`):
  * the tuning agent's current values vs defaults, its last status and notes,
  * and its history with Undo per applied change (card-ladder.md "Tuning").
  *
@@ -33,6 +33,7 @@ import { labelize } from "../labelize.js";
 import { isCardLadderPolicy } from "../../Programs/Flashcards/CardLadder/cardLadderMode.js";
 
 const PANEL = 'card-ladder-words';
+const TUNING_LABEL = { 'batch.newPerDay': 'New words per day', 'round.size': 'Words per round' };
 
 /** `markMastered`'s stage argument: `GAPS[min(n,5)]` bounds it at 5. */
 const STAGES = [0, 1, 2, 3, 4, 5];
@@ -58,6 +59,7 @@ function TypedAnswer({ term, answer, onRegrade, busy, error }) {
   const [open, setOpen] = useState(false);
   // An empty answer is the child's Don't know: nothing to re-grade.
   const dontKnow = answer.judge === 'dont-know' || !String(answer.typed ?? '').trim();
+  const savedVerdict = answer.regraded?.pass;
   return (
     <li className="teacher-card-ladder__typed">
       <SchoolButton variant="plain"
@@ -67,7 +69,7 @@ function TypedAnswer({ term, answer, onRegrade, busy, error }) {
         onClick={() => setOpen((value) => !value)}
         title={`${answer.score != null ? `score ${answer.score}` : 'unscored'} · ${answer.reason ?? ''}`}
       >
-        {answer.day} · {dontKnow ? 'Don\u2019t know' : `“${answer.typed}”`}{answer.regraded ? ' (re-graded)' : ''}
+        {answer.day} · {dontKnow ? 'Don\u2019t know' : `“${answer.typed}”`}{typeof savedVerdict === 'boolean' ? ` · Regraded to ${savedVerdict ? 'Pass' : 'Fail'}` : null}
       </SchoolButton>
       {open && (
         <div className="teacher-card-ladder__typed-detail">
@@ -118,10 +120,11 @@ function DictationSummary({ dictation, words }) {
   );
 }
 
-function WordRow({ word, cards, learnerId, deckId, run, busy, errors }) {
+function WordCard({ word, cards, learnerId, deckId, run, busy, errors }) {
   const cardLadderAdminApi = useCardLadderAdminApi();
+  const [controlsOpen, setControlsOpen] = useState(false);
   const [stagePick, setStagePick] = useState(String(word.stage ?? 0));
-  // Every write re-reads the table, and a refetch can change this word's
+  // Every write re-reads the deck, and a refetch can change this word's
   // stage out from under a picker nobody has touched yet (a Reset from a
   // moment ago, another teacher's edit, mark-mastered elsewhere). The picker
   // must follow the server, not freeze at whatever it was seeded with on the
@@ -169,16 +172,20 @@ function WordRow({ word, cards, learnerId, deckId, run, busy, errors }) {
   const term = word.term;
 
   return (
-    <tr className="teacher-card-ladder__row" data-excluded={word.excluded ? 'true' : 'false'}>
-      <td>{word.term}</td>
-      <td>{word.gloss}</td>
-      <td><StateChip word={word} cards={cards} /></td>
-      <td>{word.stage ?? '—'}</td>
-      <td>{humanDate(word.dueDay) ?? '—'}</td>
-      <td>{word.missStreak ?? 0}</td>
-      <td>{word.tricky ? 'Yes' : '—'}</td>
-      <td>{word.excluded ? 'Yes' : '—'}</td>
-      <td>
+    <li className="teacher-card-ladder__row" data-excluded={word.excluded ? 'true' : 'false'}>
+      <header className="teacher-card-ladder__word-head">
+        <div><h3>{word.term}</h3>{word.gloss && <p>{word.gloss}</p>}</div>
+        <StateChip word={word} cards={cards} />
+      </header>
+      <dl className="teacher-card-ladder__facts">
+        <div><dt>Stage</dt><dd>{word.stage ?? '—'}</dd></div>
+        <div><dt>Due</dt><dd>{humanDate(word.dueDay) ?? '—'}</dd></div>
+        <div><dt>Miss streak</dt><dd>{word.missStreak ?? 0}</dd></div>
+      </dl>
+      {(word.tricky || word.excluded) && (
+        <p className="teacher-card-ladder__flags">{[word.tricky && 'Tricky', word.excluded && 'Excluded'].filter(Boolean).join(' · ')}</p>
+      )}
+      <div className="teacher-card-ladder__answers">
         {word.recentTyped?.length ? (
           <ul className="teacher-card-ladder__typed-list">
             {word.recentTyped.map((answer) => (
@@ -193,11 +200,16 @@ function WordRow({ word, cards, learnerId, deckId, run, busy, errors }) {
             ))}
           </ul>
         ) : <span className="teacher-muted">No typed answers yet.</span>}
-      </td>
-      <td className="teacher-card-ladder__actions">
+      </div>
+      <SchoolButton variant="secondary" density="compact" type="button" className="teacher-card-ladder__controls-toggle"
+        aria-expanded={controlsOpen} onClick={() => { setControlsOpen(!controlsOpen); setResetArmed(false); }}>
+        Word controls
+      </SchoolButton>
+      {controlsOpen && <div className="teacher-card-ladder__actions">
         <div className="teacher-action-row">
           {resetArmed ? (
             <>
+              <p className="teacher-card-ladder__reset-note">Reset <strong>{term}</strong>? This marks it New and clears its review schedule.</p>
               <SchoolButton variant="plain" type="button" aria-label={`Confirm reset ${term}`} disabled={busy === resetKey} onClick={reset}>Confirm reset</SchoolButton>
               <SchoolButton variant="plain" type="button" aria-label={`Cancel reset ${term}`} onClick={() => setResetArmed(false)}>Cancel</SchoolButton>
             </>
@@ -220,8 +232,8 @@ function WordRow({ word, cards, learnerId, deckId, run, busy, errors }) {
           </SchoolButton>
         </div>
         {rowError && <p className="teacher-panel__error">{rowError}</p>}
-      </td>
-    </tr>
+      </div>}
+    </li>
   );
 }
 
@@ -319,19 +331,18 @@ function TuningSection({ learnerId, deckId, actorId, rawRun, busy, errors, nameO
         {last?.notes?.length ? (
           <ul className="teacher-card-ladder__tuning-notes">{last.notes.map((note) => <li key={note}>{note}</li>)}</ul>
         ) : null}
-        <table className="teacher-card-ladder__table teacher-card-ladder__tuning-table">
-          <thead><tr><th>Setting</th><th>Current</th><th>Default</th><th>Bounds</th></tr></thead>
-          <tbody>
-            {(data.settings ?? []).map((row) => (
-              <tr key={row.setting} data-tuned={row.tuned ? 'true' : 'false'}>
-                <td>{row.setting}</td>
-                <td>{fmt(row.current)}</td>
-                <td>{fmt(row.default)}</td>
-                <td>{fmt(row.min)}–{fmt(row.max)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <ul className="teacher-card-ladder__settings" aria-label="Tuning settings">
+          {(data.settings ?? []).map(row => (
+            <li key={row.setting} data-tuned={row.tuned ? 'true' : 'false'}>
+              <h4>{TUNING_LABEL[row.setting] ?? row.setting}</h4>
+              <dl className="teacher-card-ladder__facts">
+                <div><dt>Current</dt><dd>{fmt(row.current)}</dd></div>
+                <div><dt>Default</dt><dd>{fmt(row.default)}</dd></div>
+                <div><dt>Bounds</dt><dd>{fmt(row.min)}–{fmt(row.max)}</dd></div>
+              </dl>
+            </li>
+          ))}
+        </ul>
         {data.history?.length ? (
           <ol className="teacher-card-ladder__tuning-history">
             {data.history.map((entry, index) => (
@@ -404,7 +415,7 @@ export default function CardLadderWordsPanel({ learnerId, deckId, title = null, 
   });
   const { run: rawRun, busy, errors } = useTeacherWrite({ panel: PANEL });
 
-  // Every write re-reads the table instead of guessing what it changed
+  // Every write re-reads the deck instead of guessing what it changed
   // (ReadingShelfPanel's contract). Wrapping `run` here, rather than passing
   // `record.retry` into every caller, keeps that rule in one place.
   const run = (key, call) => rawRun(key, call, {
@@ -412,6 +423,10 @@ export default function CardLadderWordsPanel({ learnerId, deckId, title = null, 
   });
 
   const words = record.data?.words ?? [];
+  const [query, setQuery] = useState('');
+  const search = query.trim().normalize('NFC').toLocaleLowerCase();
+  const visibleWords = search ? words.filter(word => [word.term, word.gloss].some(value =>
+    String(value ?? '').normalize('NFC').toLocaleLowerCase().includes(search))) : words;
   const decksSeen = record.data?.decksSeen ?? [];
   const droppableDecks = record.data?.droppableDecks ?? [];
   // A pool deck by its enrollment title. A deck the learner has left has no
@@ -431,23 +446,19 @@ export default function CardLadderWordsPanel({ learnerId, deckId, title = null, 
     >
       <div className="teacher-card-ladder">
         <DictationSummary dictation={record.data?.dictation ?? null} words={words} />
-        {/* Scrolls inside the panel: ten columns never fit a phone, and the
-            page itself must not scroll sideways (audit 2026-10-29). */}
-        <div className="teacher-card-ladder__scroll">
-        <table className="teacher-card-ladder__table">
-          <thead>
-            <tr>
-              <th>Term</th><th>Gloss</th><th>State</th><th>Stage</th><th>Due</th>
-              <th>Streak</th><th>Tricky</th><th>Excluded</th><th>Typed answers</th><th>Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {words.map((word) => (
-              <WordRow key={word.wordId} word={word} cards={record.data?.cards} learnerId={learnerId} deckId={deckId} run={run} busy={busy} errors={errors} />
+        {(words.length > 1 || query) && (
+          <label className="teacher-card-ladder__search">
+            Find a word
+            <input type="search" value={query} onChange={event => setQuery(event.target.value)} />
+          </label>
+        )}
+        {visibleWords.length ? (
+          <ul className="teacher-card-ladder__words" aria-label="Deck words">
+            {visibleWords.map(word => (
+              <WordCard key={word.wordId} word={word} cards={record.data?.cards} learnerId={learnerId} deckId={deckId} run={run} busy={busy} errors={errors} />
             ))}
-          </tbody>
-        </table>
-        </div>
+          </ul>
+        ) : <p className="teacher-muted" role="status">No words match your search.</p>}
         <DeckPool decksSeen={decksSeen} droppableDecks={droppableDecks} learnerId={learnerId} deckId={deckId} deckLabel={deckLabel} run={run} busy={busy} errors={errors} />
         <TuningSection learnerId={learnerId} deckId={deckId} actorId={actorId} rawRun={rawRun} busy={busy} errors={errors} nameOf={nameOf} />
       </div>

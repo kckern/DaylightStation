@@ -1,12 +1,4 @@
-/**
- * ShelfTile — THE COVER IS THE CARD.
- *
- * What these pin: the tile is its art and nothing else, so the title survives
- * only where it cannot cost layout (the accessible name and the tooltip); a
- * book with no art gets a DRAWN cover rather than a blank placeholder, because
- * on a shelf of covers a blank is the one book a child cannot find; progress
- * rides on the art; a finished book is marked, not captioned; and the tap.
- */
+/** Shelf cards expose the cover, title, progress, and outcome. */
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import ShelfTile from "./ShelfTile.jsx";
@@ -31,20 +23,15 @@ const item = (overrides = {}, projection = {}) => ({
 });
 
 describe('ShelfTile', () => {
-  describe('the cover is the card', () => {
-    it('draws the art and no text column at all', () => {
+  describe('tile identity', () => {
+    it('shows the title alongside the cover art', () => {
       const { container } = render(<ShelfTile item={item()} onSelect={() => {}} />);
-      // The title used to sit under the art in up to three wrapped lines. On a
-      // shelf of picture books that was a grid mostly made of words.
-      expect(container.querySelector('.school-books-tile__text')).toBeNull();
-      expect(container.querySelector('.school-books-tile__title')).toBeNull();
+      expect(container.querySelector('.school-books-tile__title')).toHaveTextContent('Hatchet');
       expect(container.querySelector('.school-books-tile__caption')).toBeNull();
       expect(container.querySelector('.school-books-tile__art .school-books-tile__cover')).not.toBeNull();
     });
 
-    it('keeps the title as the accessible name and the tooltip, so nothing is lost', () => {
-      // Removing the words from the layout must not remove them from the page:
-      // a screen reader and a hovering mouse both still get the title.
+    it('uses the title in the accessible name and tooltip', () => {
       render(<ShelfTile item={item()} onSelect={() => {}} />);
       const tile = screen.getByRole('button', { name: 'Open Hatchet' });
       expect(tile).toHaveAttribute('title', 'Hatchet');
@@ -55,7 +42,7 @@ describe('ShelfTile', () => {
       expect(container.querySelector('.school-books-tile')).toHaveAttribute('title', 'Hatchet');
     });
 
-    it('a title that cannot break costs the tile no layout, because it is not in it', () => {
+    it('keeps the accessible name for an unbroken title', () => {
       const title = 'Supercalifragilisticexpialidociousness'.padEnd(40, 'x');
       expect(title).not.toMatch(/\s/);
       render(<ShelfTile item={item({ title })} onSelect={() => {}} />);

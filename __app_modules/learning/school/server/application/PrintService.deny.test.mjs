@@ -9,7 +9,7 @@ import { PrintService } from "./PrintService.mjs";
 
 const NOW = Date.parse('2026-08-06T18:00:00.000Z');
 
-function makeService({ pending }) {
+function makeService({ pending, printPdf = vi.fn(async () => ({ ok: true })) }) {
   let rows = pending;
   const ds = {
     readPrintPending: () => rows,
@@ -18,12 +18,12 @@ function makeService({ pending }) {
     readPrintLog: () => [],
   };
   const svc = new PrintService({
-    config: {},
+    config: { printables: [{ id: 'maze', label: 'Maze', type: 'pdf', file: 'maze.pdf' }] },
     datastore: ds,
-    printerAdapter: { print: vi.fn() },
+    printerAdapter: { printPdf },
     worksheetRenderer: null,
     bankReader: null,
-    pdfReader: null,
+    pdfReader: { read: () => ({ pdf: Buffer.from('%PDF-1.4'), pageCount: 1 }) },
     userService: {
       getProfile: (id) => ({ id, birthyear: id === 'dad' ? 1980 : 2016 }),
       getHouseholdRoster: () => [{ id: 'dad', birthyear: 1980 }, { id: 'learner4', birthyear: 2016 }, { id: 'learner3', birthyear: 2018 }],
@@ -64,5 +64,36 @@ describe('PrintService.deny keeps a denied record', () => {
       { id: 'pr_c', at: '2026-08-05T00:00:00.000Z', userId: 'learner3', status: 'pending' },
     ] });
     expect(svc.listRequestsFor('learner4').map((r) => r.id)).toEqual(['pr_b', 'pr_a']);
+  });
+});
+
+describe('print approval outcomes', () => {
+  const req = { id: 'pr_1', userId: 'learner4', printableId: 'maze', label: 'Maze', pages: 1, status: 'pending' };
+
+  it('retains a sent outcome and preserves other requests changed during printing', async () => {
+    let finish;
+    const printPdf = vi.fn(() => new Promise(resolve => { finish = resolve; }));
+    const { svc, ds } = makeService({ pending: [req, { ...req, id: 'pr_2' }], printPdf });
+    const approval = svc.approve({ requestId: req.id, approver: 'dad' });
+    await expect(svc.approve({ requestId: req.id, approver: 'dad' })).rejects.toThrow('already being approved');
+    await svc.deny({ requestId: 'pr_2', approver: 'dad' });
+    finish({ ok: true });
+    await expect(approval).resolves.toEqual({ decision: 'printed', pages: 1 });
+    expect(svc.listPending()).toEqual([]);
+    expect(svc.listRequestsFor('learner4')).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: req.id, status: 'sent', sentAt: new Date(NOW).toISOString() }),
+      expect.objectContaining({ id: 'pr_2', status: 'denied' }),
+    ]));
+    expect(svc.listRequestsFor('learner3')).toEqual([]);
+    expect(printPdf).toHaveBeenCalledTimes(1);
+    expect(ds.appendPrintLog).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the request pending after a printer error', async () => {
+    const printPdf = vi.fn().mockRejectedValueOnce(new Error('Printer offline')).mockResolvedValue({ ok: true });
+    const { svc } = makeService({ pending: [req], printPdf });
+    await expect(svc.approve({ requestId: req.id, approver: 'dad' })).rejects.toThrow('Printer offline');
+    expect(svc.listPending()).toEqual([req]);
+    await expect(svc.approve({ requestId: req.id, approver: 'dad' })).resolves.toMatchObject({ decision: 'printed' });
   });
 });

@@ -27,8 +27,8 @@ function BankCard({ bank, launch }) {
         {bank.itemCount} questions{bank.audience === 'generic' ? ' · for everyone' : ''}
       </p>
       <div className="school-browse__actions">
-        <SchoolButton variant="plain" type="button" onClick={() => launch(bank, 'quiz')}>Quiz</SchoolButton>
-        <SchoolButton variant="plain" type="button" onClick={() => launch(bank, 'flashcard')}>Cards</SchoolButton>
+        <SchoolButton variant="secondary" density="compact" onClick={() => launch(bank, 'quiz')}>Take quiz</SchoolButton>
+        <SchoolButton variant="secondary" density="compact" onClick={() => launch(bank, 'flashcard')}>Study cards</SchoolButton>
       </div>
     </div>
   );
@@ -59,9 +59,11 @@ export default function BankBrowser({ guestOnly, onLaunch, notice, subjectFilter
   const schoolApi = useSchoolApi();
   const [banks, setBanks] = useState(null);
   const [failed, setFailed] = useState(false);
+  const [reload, setReload] = useState(0);
   useEffect(() => {
     let alive = true;
     setFailed(false);
+    setBanks(null);
     schoolApi.banks(guestOnly ? 'generic' : undefined).then(({ ok, data }) => {
       if (!alive) return;
       // A failed fetch must not masquerade as an empty library (advocacy:
@@ -70,7 +72,7 @@ export default function BankBrowser({ guestOnly, onLaunch, notice, subjectFilter
       setBanks(data);
     });
     return () => { alive = false; };
-  }, [guestOnly, schoolApi]);
+  }, [guestOnly, schoolApi, reload]);
 
   // Guards against a double-tap firing onLaunch twice before the parent's
   // start() (which does the actual schoolApi.bank() GET) resolves. A ref
@@ -95,7 +97,8 @@ export default function BankBrowser({ guestOnly, onLaunch, notice, subjectFilter
       <EmptyState
         icon="kind-deck"
         title="The quiz shelf wouldn’t load."
-        hint="Tell a grown-up, or try again in a bit."
+        actionLabel="Try again"
+        onAction={() => setReload((value) => value + 1)}
       />
     );
   }

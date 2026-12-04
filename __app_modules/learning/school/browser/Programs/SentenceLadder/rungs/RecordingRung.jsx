@@ -17,11 +17,12 @@ import {
   pieceSpans, spanMs, pieceCount, nextToSay, saidTakes, isPartial,
 } from "./pieces.js";
 import { joinTake } from "./joinTake.js";
+import SaveNotice from './SaveNotice.jsx';
 
 /**
  * Recording — say it yourself (design §1), in chunks the learner chooses.
  *
- * 2026-09-23 owner: Space pauses to chunk; Tab never destroys; ← start over;
+ * Space pauses to chunk; replay never discards a recorded take; ← starts over;
  * Backspace redo chunk; silence auto-stop.
  *
  * Space is the one forward key and never destroys anything:
@@ -37,7 +38,7 @@ import { joinTake } from "./joinTake.js";
  * Said in one go, that is simply a single chunk: Space, let it finish, ding,
  * mic, Space, Keep.
  *
- *   Tab        hear it again — the sentence, or the chunk's span; with a take,
+ *   F8        hear it again — the sentence, or the chunk's span; with a take,
  *              the span then the take. At a live mic it STOPS AND KEEPS the take
  *              and then plays span + take. Never throws anything away.
  *   Backspace  redo this chunk (its span, the ding, the mic); others are kept
@@ -114,7 +115,7 @@ async function decodeTake(blob) {
 const KEY_VIA = {
   ' ': 'key:Space',
   Enter: 'key:Enter',
-  Tab: 'key:Tab',
+  F8: 'key:F8',
   Backspace: 'key:Backspace',
   ArrowRight: 'key:ArrowRight',
   ArrowLeft: 'key:ArrowLeft',
@@ -128,13 +129,14 @@ function sumVoice(takes) {
 }
 
 export default function RecordingRung({
-  entry, audioUrl, cueUrl = null, onComplete, saving, onDisableMicrophone, showShortcuts = false,
+  entry, audioUrl, cueUrl = null, onComplete, saving, saveIssue, onDiscardSaveIssue, onDisableMicrophone, showShortcuts = false,
   /** Told every phase change — the ladder's `rung.stalled` names the phase. */
   onPhase = null,
 }) {
   // idle → prompting → recording → playback → review
   const [phase, setPhase] = useState('idle');
   const [error, setError] = useState(null);
+  const [audioNotice, setAudioNotice] = useState(null);
   const [take, setTake] = useState(null);
   const [silent, setSilent] = useState(false);
   /**
@@ -179,11 +181,11 @@ export default function RecordingRung({
 
   /**
    * OBSERVABILITY (2026-09-23). A stuck sitting has to be explainable from the
-   * capture lines alone — a live test of seq 16 had three Tab restarts in 5s
+   * capture lines alone — a live test of seq 16 had three replay restarts in 5s
    * and a 19s gap before a join, and the log could not say which key did what
    * or what filled the gap. So every capture line carries:
    *
-   *  - `via`: the key or touch that drove it (`key:Space`, `key:Tab`, …,
+   *  - `via`: the key or touch that drove it (`key:Space`, `key:F8`, …,
    *    `touch`), or `auto` when the rung did it by itself (the mic opening
    *    after the ding, a playback ending). Set ONCE, in `dispatch`, which every
    *    key and every tile goes through — never guessed at a call site.
@@ -328,7 +330,7 @@ export default function RecordingRung({
   const sentenceMsRef = useRef(null);
   /**
    * What happens when the take now being recorded arrives, instead of the
-   * plain playback: `'compare'` (Tab stopped it — the learner wanted to HEAR
+   * plain playback: `'compare'` (F8 stopped it — the learner wanted to HEAR
    * it again, so they hear the model, then the take they just made, and keep
    * it) or `'finish'` (Enter stopped it — join now). Null otherwise.
    */
@@ -389,6 +391,7 @@ export default function RecordingRung({
     takeUrlRef.current = null;
     blobRef.current = null;
     setTake(null);
+    setAudioNotice(null);
   }, []);
 
   const dropPieces = useCallback(() => {
@@ -420,6 +423,7 @@ export default function RecordingRung({
     phaseRef.current = 'playback';
     heldRef.current = false;
     setPhase('playback');
+    setAudioNotice(null);
     openPlay('take', 'take', piece != null ? { piece } : {});
     const el = new Audio(url);
     // The take plays back at the panel's master volume, like the prompt.
@@ -437,6 +441,7 @@ export default function RecordingRung({
       unbindPlaybackRef.current?.();
       unbindPlaybackRef.current = null;
       playbackRef.current = null;
+      if (outcome === 'blocked' || outcome === 'timeout') setAudioNotice('take');
       toReview();
     };
     el.onended = finish('ended');
@@ -570,12 +575,11 @@ export default function RecordingRung({
 
   const onDenied = useCallback((err) => {
     languageLog.captureError('denied', { seq: entry.seq, error: err?.message });
-    // The old copy told the learner to "skip this one" — and no skip existed
-    // anywhere in this component, so a denied mic stranded the recording
-    // badge forever pointing at a control that was never built. The real
-    // escape hatch is the ladder's own: drop the rung from this device and
-    // sentences graduate across the gap.
-    setError('The microphone is unavailable on this device.');
+    const title = err?.name === 'NotAllowedError' ? 'Microphone access is blocked'
+      : err?.name === 'NotFoundError' ? 'No microphone found' : 'Recording couldn’t start';
+    const detail = err?.name === 'NotAllowedError' ? 'Allow microphone access in the browser, then try again.'
+      : err?.name === 'NotFoundError' ? 'Connect a microphone, then try again.' : 'Check the microphone and try again.';
+    setError({ title, detail });
     // Pieces said so far go too: the sentence cannot be finished without the
     // mic, and a later start begins it whole.
     abandonPieces();
@@ -593,6 +597,7 @@ export default function RecordingRung({
 
   const beginCapture = useCallback(async () => {
     setError(null);
+    setAudioNotice(null);
     setSilent(false);
     setTakeVerdict(null);
     silenceRef.current = createVoiceMeter(Date.now());
@@ -616,7 +621,7 @@ export default function RecordingRung({
   // between hearing and speaking.
   const {
     playSequence, stop: stopPromptPlayer, blocked, position,
-  } = useSentenceAudio({ onSequenceEnd: onPromptEnd, onClip: setSounding });
+  } = useSentenceAudio({ onSequenceEnd: onPromptEnd, onClip: setSounding, stopOnLoadError: true });
   /** Stop the prompt player, closing its playback line as `outcome`. */
   const stop = useCallback((outcome = 'stopped') => {
     closePlay('prompt', outcome);
@@ -627,16 +632,21 @@ export default function RecordingRung({
   // line once more must never find the mic live at the end of it.
   const {
     playSequence: listenTo, stop: stopListenPlayer, blocked: listenBlocked,
-  } = useSentenceAudio({ onSequenceEnd: onListenEnd });
+  } = useSentenceAudio({ onSequenceEnd: onListenEnd, stopOnLoadError: true });
   const stopListening = useCallback(() => {
     closePlay('listen', 'stopped');
     stopListenPlayer();
   }, [closePlay, stopListenPlayer]);
-  useEffect(() => { if (listenBlocked) closePlay('listen', 'blocked'); }, [listenBlocked, closePlay]);
+  useEffect(() => {
+    if (!listenBlocked) return;
+    closePlay('listen', 'blocked');
+    setAudioNotice('listen');
+  }, [listenBlocked, closePlay]);
 
   useEffect(() => {
     setPhase('idle');
     setError(null);
+    setAudioNotice(null);
     // A new sentence may be cut again, whatever happened to the last one.
     noPiecesRef.current = false;
     joinedRef.current = false;
@@ -699,10 +709,11 @@ export default function RecordingRung({
   // in one go, so a bare ding would ask for exactly that; it starts over from
   // the sentence, and can be cut again.
   //
-  // A COMPARE MAY STILL BE SOUNDING (Tab, then Backspace). It is silenced
+  // A COMPARE MAY STILL BE SOUNDING (F8, then Backspace). It is silenced
   // before anything else: left running, the speaker plays the model and the
   // old take into the new take, and its level passes the too-quiet gate.
   const recordAgain = useCallback(() => {
+    if (saveIssue) onDiscardSaveIssue?.();
     stopListening();
     if (joinedRef.current) {
       stopPlayback();
@@ -716,7 +727,7 @@ export default function RecordingRung({
     setPhase('prompting');
     log('retake');
     playSequence(cue());
-  }, [log, cue, playSequence, stopPlayback, stopListening, dropTake, start]);
+  }, [log, cue, playSequence, stopPlayback, stopListening, dropTake, start, saveIssue, onDiscardSaveIssue]);
 
   /** Piece i's part of the model, as a clip: from its start to its cut, or to
    *  the end of the sentence for the open-ended last piece. */
@@ -897,6 +908,7 @@ export default function RecordingRung({
     if (!language) return;
     const current = phaseRef.current;
     if (current === 'recording' || current === 'prompting' || current === 'joining') return;
+    setAudioNotice(null);
     stopPlayback();
     if (current === 'playback') toReview();
     languageLog.rung('hear', { rung: 'recording', seq: entry.seq, language });
@@ -909,6 +921,7 @@ export default function RecordingRung({
   const compare = useCallback((i, from) => {
     const url = i != null ? pieceUrlRef.current : takeUrlRef.current;
     if (!url) return;
+    setAudioNotice(null);
     stopPlayback();
     toReview();
     log('compare', { from, ...(i != null ? { piece: i } : {}) });
@@ -920,6 +933,16 @@ export default function RecordingRung({
   }, [audioUrl, entry.seq, listenTo, log, openPlay, spanClip, stopPlayback, targetLang, toReview]);
   routeRef.current = { compare, finish: finishPieces };
 
+  const replayTake = useCallback(() => {
+    if (phaseRef.current !== 'review') return;
+    const currentPiece = pieceRef.current;
+    const url = currentPiece == null ? takeUrlRef.current : pieceUrlRef.current;
+    if (!url) return;
+    stopListening();
+    stopPlayback();
+    playBack(url, currentPiece);
+  }, [playBack, stopListening, stopPlayback]);
+
   /**
    * TAB = HEAR IT AGAIN, AND NEVER DESTROYS ANYTHING (owner ruling 2026-09-23).
    *
@@ -927,13 +950,13 @@ export default function RecordingRung({
    *  - while the sentence or a span sounds: that sound again from its start —
    *    there is no take yet, so nothing is lost;
    *  - WHILE RECORDING: the take is STOPPED AND KEPT, and the learner hears the
-   *    model then that take. Ignoring Tab at a live mic was the other option;
+   *    model then that take. Ignoring F8 at a live mic was the other option;
    *    it was not chosen because a child who presses "hear it again" and hears
    *    nothing presses it again — which is exactly the three presses in 5s
    *    that, until this ruling, wiped the take three times on seq 16;
    *  - with a take: a compare, as before.
    *
-   * Backspace is the retake key. Tab never is.
+   * Backspace is the retake key. F8 never is.
    */
   const replaySentence = useCallback(() => {
     const current = phaseRef.current;
@@ -941,6 +964,7 @@ export default function RecordingRung({
     if (current === 'joining') return;
     if (current === 'idle') {
       if (i == null) { hear(targetLang); return; }
+      setAudioNotice(null);
       log('hear', { from: current, piece: i, what: 'span' });
       openPlay('listen', 'span', { piece: i });
       listenTo([spanClip(i)]);
@@ -995,6 +1019,7 @@ export default function RecordingRung({
   useEffect(() => {
     if (!blocked || phase !== 'prompting') return;
     stop('blocked');
+    setAudioNotice('prompt');
     setPhase('idle');
   }, [blocked, phase, stop]);
 
@@ -1073,26 +1098,26 @@ export default function RecordingRung({
    * THE KEYS (owner ruling 2026-09-23):
    *
    *   Space      forward, never destructive — play / pause here / stop / next / join / keep
-   *   Tab        hear it again, never destructive (see `replaySentence`)
+   *   F8        hear it again, never destructive (see `replaySentence`)
    *   Backspace  redo this chunk (with no chunks: record again)
    *   ←          start the whole sentence over
    *   Enter      done — join what is said, even mid-sentence (no chunks: as Space)
    *   →          pause here, kept as an alias of Space while the sentence plays
    *
-   * Tab belongs to the rung whatever holds focus; every other key is left to a
+   * F8 belongs to the rung whatever holds focus; every other key is left to a
    * focused control that owns it (a tabbed-to button's Enter, a field's
    * Backspace).
    */
   useSchoolCommandListener((e) => {
 
 
-      if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
-      if (e.key === 'Tab') {
+      if (saving || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
+      if (e.key === 'F8') {
         e.preventDefault();
-        // Shift+Tab: the meaning — or, in chunk mode, where Tab is the chunk's
+        // Shift+F8: the meaning — or, in chunk mode, where F8 is the chunk's
         // span, the WHOLE sentence. A listen either way; nothing is lost.
-        if (e.shiftKey) dispatch('key:Shift+Tab', () => hear(pieceRef.current != null ? targetLang : sourceLang));
-        else dispatch('key:Tab', replaySentence);
+        if (e.shiftKey) dispatch('key:Shift+F8', () => hear(pieceRef.current != null ? targetLang : sourceLang));
+        else dispatch('key:F8', replaySentence);
         return;
       }
       const via = KEY_VIA[e.key];
@@ -1157,6 +1182,19 @@ export default function RecordingRung({
   const lastPiece = inPieces && nextToSay(chunks, piece) == null;
   const said = saidTakes(chunks).length;
   const hasTake = phase === 'playback' || phase === 'review';
+  const idleRecovery = phase === 'idle' && (error || audioNotice === 'prompt');
+  const saveRecovery = Boolean(saveIssue) && phase === 'review' && !inPieces;
+  const reviewing = phase === 'review' && !saveRecovery;
+  const reviewAudio = inPieces ? pieceUrlRef.current : takeUrlRef.current;
+  const playbackRecovery = reviewing && audioNotice === 'take';
+  useLayoutEffect(() => {
+    if (!idleRecovery && !playbackRecovery) return;
+    const rung = rootRef.current;
+    const viewport = rung?.closest('.school-activity__content');
+    if (viewport) {
+      viewport.scrollTop += rung.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
+    }
+  }, [idleRecovery, playbackRecovery]);
   const key = (hint) => (showShortcuts ? <kbd className="lang-tile__key" aria-hidden="true">{hint}</kbd> : null);
 
   /**
@@ -1190,10 +1228,10 @@ export default function RecordingRung({
   };
 
   return (
-    <div ref={rootRef} tabIndex={-1} className={`lang-rung lang-rung--recording is-${phase}`}>
+    <div ref={rootRef} tabIndex={-1} className={`lang-rung lang-rung--recording is-${phase}`}
+      data-review={reviewing ? 'true' : undefined} data-playback-error={playbackRecovery ? 'true' : undefined} data-recovery={idleRecovery ? 'true' : undefined} data-save-issue={saveIssue ? 'true' : undefined}>
       {/* The meaning, small, above the sentence — reinforcement, never spoken
-          unless asked for. Both lines can be tapped to hear them; Tab never
-          lands on them, because Tab is "hear it again". */}
+          unless asked for. Both lines can be tapped to hear them. The playback controls also provide keyboard access. */}
       {sourceLang && entry.text?.[sourceLang] && (
         <SchoolButton variant="plain" type="button" tabIndex={-1} className="lang-rung__say lang-rung__source" onClick={tapToHear(sourceLang)}>
           {entry.text[sourceLang]}
@@ -1203,20 +1241,24 @@ export default function RecordingRung({
         {entry.text?.[targetLang]}
       </SchoolButton>
       {showShortcuts && inPieces && (
-        <p className="lang-rung__keys" aria-hidden="true">Shift+Tab: whole sentence</p>
+        <p className="lang-rung__keys" aria-hidden="true">Shift+F8: whole sentence</p>
       )}
 
       {/* Always on the stage — a bare line before anything has been said, so
           the sentence does not move when the voice starts filling it. */}
-      <VoiceBand
+      {!idleRecovery && !saveRecovery && !playbackRecovery && <VoiceBand
         stream={phase === 'recording' ? stream : null}
         take={take}
         getPlayhead={phase === 'playback' ? getPlayhead : null}
         onLevel={phase === 'recording' ? onLevel : null}
-      />
+      />}
 
-      {blocked && (
-        <p className="lang-rung__notice" role="alert">The sound didn’t start — try again.</p>
+      {audioNotice && !error && !idleRecovery && (phase === 'idle' || phase === 'review') && (
+        <div className="lang-rung__notice" role="alert">
+          <strong>{audioNotice === 'take' ? 'Couldn’t play your recording' : 'Audio didn’t play'}</strong>
+          <p>{audioNotice === 'take' ? (takeVerdict ? 'Record again to make a new take.' : 'Your recording is still here. Hear it again, keep it, or record again.')
+            : 'Choose Hear it again to retry the audio.'}</p>
+        </div>
       )}
       {silent && phase === 'recording' && (
         <p className="lang-rung__notice" role="alert">Nothing’s coming through — is the microphone on?</p>
@@ -1242,18 +1284,24 @@ export default function RecordingRung({
       {joinFailed && phase === 'idle' && (
         <p className="lang-rung__notice" role="alert">Couldn’t put the parts together — say it in one go.</p>
       )}
-      {error && (
-        <div className="lang-rung__notice" role="alert">
-          <p>{error}</p>
-          {onDisableMicrophone && (
-            <SchoolButton variant="plain" type="button" className="lang-btn" onClick={onDisableMicrophone}>
-              Skip recording on this device
-            </SchoolButton>
-          )}
+      {idleRecovery && (
+        <div className="lang-rung__notice">
+          <div className="lang-rung__notice-copy" role="alert">
+            <strong>{error?.title ?? 'Audio didn’t play'}</strong>
+            <p>{error?.detail ?? 'Try again to hear the prompt before you record.'}</p>
+          </div>
+          <div className="lang-rung__recovery-actions">
+            <SchoolButton variant="primary" density="compact" onClick={onTap(begin)}>Try recording again</SchoolButton>
+            {error && onDisableMicrophone && (
+              <SchoolButton variant="secondary" density="compact" type="button" onClick={onDisableMicrophone}>
+                Skip recording on this device
+              </SchoolButton>
+            )}
+          </div>
         </div>
       )}
 
-      <div className="lang-chunks" role="group" aria-label="The sentence, in parts">
+      {((!idleRecovery && !saveRecovery && !hasTake) || inPieces || segments.length > 1) && <div className="lang-chunks" role="group" aria-label="The sentence, in parts">
         {segments.map(({
           j, grow, filled, current,
         }) => (
@@ -1268,15 +1316,23 @@ export default function RecordingRung({
             aria-label={`Part ${j + 1}${filled ? ', recorded' : ''}${current ? ', now' : ''}`}
           />
         ))}
-      </div>
+      </div>}
       {inPieces && (phase === 'playback' || phase === 'review') && (
         <p className="lang-rung__part">Part {piece + 1}</p>
       )}
-      <div className="lang-rung__controls">
+      <SaveNotice issue={saveIssue} saving={saving} detail="Your recording is still here." />
+      {!idleRecovery && <div className="lang-rung__controls">
+        {saveRecovery && <>
+          <SchoolButton density="compact" data-save-retry aria-disabled={saving || undefined} aria-busy={saving || undefined} onClick={() => dispatch('touch', accept)}>
+            {saving ? 'Saving…' : 'Try saving again'}
+          </SchoolButton>
+          <SchoolButton variant="secondary" density="compact" disabled={saving} onClick={onTap(recordAgain)}>Record again</SchoolButton>
+          <SchoolButton variant="plain" density="compact" disabled={saving} onClick={onTap(replaySentence)}>Hear prompt and recording</SchoolButton>
+        </>}
         {phase === 'idle' && (
-          <SchoolButton variant="plain" type="button" className="lang-tile lang-tile--primary" onClick={onTap(begin)} aria-label="Listen, then record">
+          <SchoolButton variant="primary" className="lang-tile" onClick={onTap(begin)}>
             <Icon name="record" className="lang-tile__glyph" />
-            <span className="lang-tile__word" aria-hidden="true">Play</span>
+            <span>Listen, then record</span>
             {key('Space')}
           </SchoolButton>
         )}
@@ -1284,28 +1340,28 @@ export default function RecordingRung({
             there and say that much. Only while a cuttable part of the sentence
             is sounding; during the ding or a bounded span it is a status. */}
         {cutOffered && (
-          <SchoolButton variant="plain" type="button" className="lang-tile lang-tile--primary" onClick={tapToCut} aria-label="Pause here">
+          <SchoolButton variant="primary" className="lang-tile" onClick={tapToCut} aria-label="Pause here">
             <Icon name="pause" className="lang-tile__glyph" />
-            <span className="lang-tile__word" aria-hidden="true">Pause here</span>
+            <span aria-hidden="true">Pause here</span>
             {key('Space')}
           </SchoolButton>
         )}
         {((phase === 'prompting' && !cutOffered) || phase === 'playback') && (
           <span className="lang-tile lang-tile--status" role="status" aria-label={phase === 'prompting' ? 'Listen' : 'Playing your recording'}>
             <Icon name="volume" className="lang-tile__glyph" />
-            <span className="lang-tile__word" aria-hidden="true">{phase === 'prompting' ? 'Listen' : 'Playing'}</span>
+            <span aria-hidden="true">{phase === 'prompting' ? 'Listen' : 'Playing your recording'}</span>
           </span>
         )}
         {phase === 'joining' && (
           <span className="lang-tile lang-tile--status" role="status" aria-label="Putting it together">
             <Icon name="volume" className="lang-tile__glyph" />
-            <span className="lang-tile__word" aria-hidden="true">Joining</span>
+            <span aria-hidden="true">Joining</span>
           </span>
         )}
         {phase === 'recording' && (
-          <SchoolButton variant="plain" type="button" className="lang-tile lang-tile--live" onClick={onTap(stopRecording)} aria-label="Stop">
+          <SchoolButton variant="secondary" className="lang-tile lang-rung__mic-live" onClick={onTap(stopRecording)} aria-label="Stop">
             <Icon name="stop" className="lang-tile__glyph" />
-            <span className="lang-tile__word" aria-hidden="true">Stop</span>
+            <span aria-hidden="true">Stop</span>
             {key('Space')}
           </SchoolButton>
         )}
@@ -1314,89 +1370,80 @@ export default function RecordingRung({
             {/* A CHUNK, not the take: Again redoes this chunk only, and the
                 primary tile goes on with the sentence — or, once every chunk
                 is said, joins them. A refused chunk goes nowhere. */}
-            <SchoolButton variant="plain"
-              type="button"
-              className={`lang-tile${takeVerdict ? ' lang-tile--primary' : ''}`}
+            <SchoolButton variant={takeVerdict ? 'primary' : 'secondary'}
+              className="lang-tile"
               onClick={onTap(redoPiece)}
               aria-label="Redo this part"
             >
               <Icon name="record-again" className="lang-tile__glyph" />
-              <span className="lang-tile__word" aria-hidden="true">Redo</span>
+              <span aria-hidden="true">Redo this part</span>
               {key('⌫')}
             </SchoolButton>
-            <SchoolButton variant="plain"
-              type="button"
-              className={`lang-tile${takeVerdict ? '' : ' lang-tile--primary'}`}
+            <SchoolButton variant={takeVerdict ? 'secondary' : 'primary'}
+              className="lang-tile"
               onClick={onTap(nextPiece)}
               disabled={Boolean(takeVerdict)}
               aria-label={lastPiece ? 'Finish' : 'Next part'}
             >
               <Icon name={lastPiece ? 'keep' : 'next'} className="lang-tile__glyph" />
-              <span className="lang-tile__word" aria-hidden="true">{lastPiece ? 'Join' : 'Next'}</span>
+              <span aria-hidden="true">{lastPiece ? 'Finish' : 'Next part'}</span>
               {key('Space')}
             </SchoolButton>
           </>
         )}
-        {phase === 'review' && !inPieces && (
-          <>
-            {/* WHICH TILE IS PRIMARY FOLLOWS THE TAKE. A refused take means the
-                only thing to do is go again, so Again leads and Keep is
-                disabled outright. The way past a dead mic is the device-level
-                escape in the notice above, not a quiet take. */}
-            <SchoolButton variant="plain"
-              type="button"
-              className={`lang-tile${takeVerdict ? ' lang-tile--primary' : ''}`}
-              onClick={onTap(recordAgain)}
-              aria-label="Record again"
-            >
-              <Icon name="record-again" className="lang-tile__glyph" />
-              <span className="lang-tile__word" aria-hidden="true">Again</span>
-              {key('⌫')}
+        {reviewing && !inPieces && (
+          <div className="lang-rung__review-actions">
+            <SchoolButton variant={takeVerdict ? 'secondary' : 'primary'} density="compact"
+              onClick={onTap(accept)} disabled={saving || Boolean(takeVerdict)}>
+              {saving ? 'Saving…' : 'Save recording'} {key('Space')}
             </SchoolButton>
-            <SchoolButton variant="plain"
-              type="button"
-              className={`lang-tile${takeVerdict ? '' : ' lang-tile--primary'}`}
-              onClick={onTap(accept)}
-              disabled={saving || Boolean(takeVerdict)}
-              aria-label={saving ? 'Saving' : 'Keep it'}
-            >
-              <Icon name="keep" className="lang-tile__glyph" />
-              <span className="lang-tile__word" aria-hidden="true">{saving ? 'Saving…' : 'Keep'}</span>
-              {key('Space')}
+            <SchoolButton variant={takeVerdict ? 'primary' : 'secondary'} density="compact"
+              onClick={onTap(recordAgain)} disabled={saving}>
+              Record again {key('⌫')}
             </SchoolButton>
-          </>
+          </div>
+        )}
+        {reviewing && reviewAudio && !saving && (
+          <div className="lang-rung__review-actions" role="group" aria-label="Playback">
+            <SchoolButton variant="secondary" density="compact" onClick={onTap(replayTake)}>
+              Hear {inPieces ? 'this part' : 'my recording'}
+            </SchoolButton>
+            <SchoolButton variant="secondary" density="compact" onClick={onTap(replaySentence)}>
+              Hear prompt and recording {key('F8')}
+            </SchoolButton>
+          </div>
         )}
         {/* The secondary keys, as tiles: hear it again, start over, done.
             None of them is shown while the take plays: the rung is frozen
             until it ends, and a tile that does nothing invites more taps. */}
-        {phase !== 'joining' && phase !== 'playback' && (
-          <SchoolButton variant="plain" type="button" className="lang-tile lang-tile--minor" onClick={onTap(replaySentence)} aria-label="Hear it again">
+        {!saveRecovery && !reviewing && phase !== 'joining' && phase !== 'playback' && (
+          <SchoolButton variant="plain" type="button" className="lang-tile" onClick={onTap(replaySentence)} aria-label="Hear it again">
             <Icon name="volume" className="lang-tile__glyph" />
-            <span className="lang-tile__word" aria-hidden="true">Hear it</span>
-            {key('Tab')}
+            <span aria-hidden="true">Hear it</span>
+            {key('F8')}
           </SchoolButton>
         )}
         {(inPieces || joinedRef.current) && phase !== 'joining' && phase !== 'playback' && (
-          <SchoolButton variant="plain" type="button" className="lang-tile lang-tile--minor" onClick={onTap(startOver)} aria-label="Start over">
+          <SchoolButton variant="plain" type="button" className="lang-tile" onClick={onTap(startOver)} aria-label="Start over">
             <Icon name="restart" className="lang-tile__glyph" />
-            <span className="lang-tile__word" aria-hidden="true">Start over</span>
+            <span aria-hidden="true">Start over</span>
             {key('←')}
           </SchoolButton>
         )}
         {inPieces && said > 0 && phase !== 'joining' && phase !== 'playback' && !(phase === 'review' && lastPiece) && (
           <SchoolButton variant="plain"
             type="button"
-            className="lang-tile lang-tile--minor"
+            className="lang-tile"
             onClick={onTap(done)}
             disabled={hasTake && Boolean(takeVerdict)}
             aria-label="Done"
           >
             <Icon name="keep" className="lang-tile__glyph" />
-            <span className="lang-tile__word" aria-hidden="true">Done</span>
+            <span aria-hidden="true">Done</span>
             {key('Enter')}
           </SchoolButton>
         )}
-      </div>
+      </div>}
     </div>
   );
 }

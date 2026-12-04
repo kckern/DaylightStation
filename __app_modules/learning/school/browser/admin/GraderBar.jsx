@@ -58,7 +58,7 @@ export default function GraderBar({
         value={grader ? grader.id : null}
         onChange={onChange}
         allowDeselect={false}
-        w={240}
+        w="min(100%, 280px)"
       />
     </Group>
   );
@@ -72,7 +72,7 @@ export default function GraderBar({
         <Text size="sm" mb="xs">
           {graderId
             ? 'The remembered profile is no longer a grown-up on this roster — choose again.'
-            : `Nothing can be signed off until a grown-up says they are the one about to ${action}.`}
+            : `Choose the teacher who will ${action}.`}
         </Text>
         {picker}
       </Alert>

@@ -590,16 +590,25 @@ export function createDocumentReceiptRenderer({
         break;
 
       case 'result_summary': {
-        const hasCounts = Number.isInteger(block.correctCount) && Number.isInteger(block.totalCount);
-        const count = hasCounts ? block.totalCount : 0;
-        const scoreMode = count > 10 ? 'aggregate' : 'items';
-        const displayBoxCount = scoreMode === 'aggregate' ? theme.result.progressSegments : count;
-        const boxSize = displayBoxCount
-          ? Math.min(theme.result.boxSize, (contentWidth * 0.58 - Math.max(0, displayBoxCount - 1) * theme.result.boxGap) / displayBoxCount)
-          : theme.result.boxSize;
-        const boxesWidth = displayBoxCount * boxSize + Math.max(0, displayBoxCount - 1) * theme.result.boxGap;
+        const hasCounts = Number.isInteger(block.correctCount) && Number.isInteger(block.totalCount) && block.totalCount > 0;
+        const markCount = hasCounts && block.totalCount <= 10 && block.marks?.length === block.totalCount
+          ? block.totalCount : 0;
         const summaryIcon = block.icon ? await iconPng(block.icon) : null;
         const taxonomy = taxonomyOp(ctx, block.taxonomy, contentWidth, { icon: summaryIcon });
+        ctx.font = theme.fonts.label;
+        const titleLines = !block.taxonomy?.lesson && block.title && block.title !== block.taxonomy?.unit
+          ? wrapTight(ctx, block.title, contentWidth) : [];
+        const identity = [
+          { label: 'NAME', value: block.learnerName },
+          { label: 'GRADED', value: [block.date, block.time].filter(Boolean).join(' · ') },
+          { label: 'STUDENT NO.', value: block.studentNo },
+        ].filter((field) => field.value);
+        const identityWidth = identity.length ? contentWidth / identity.length : 0;
+        ctx.font = theme.fonts.identityValue;
+        identity.forEach((field) => { field.lines = wrapTight(ctx, field.value, identityWidth - 20); });
+        const identityHeight = identity.length
+          ? theme.result.identityHeight + (Math.max(...identity.map((field) => field.lines.length)) - 1) * theme.text.codeLineHeight
+          : 0;
         const progressRows = usableProgressRows(block.progress);
         const progressHeight = progressRowsHeight(theme, progressRows);
         ctx.font = theme.fonts.code;
@@ -621,11 +630,11 @@ export function createDocumentReceiptRenderer({
             + theme.result.reviewPadBottom
           : 0;
         ops.push({
-          kind: 'result-summary', ...block, taxonomy, progressRows, reviewRows, reviewInsetHeight,
-          boxesWidth, boxSize, scoreMode, displayBoxCount,
+          kind: 'result-summary', ...block, taxonomy, titleLines, identity, identityWidth, identityHeight, hasCounts, progressRows, reviewRows, reviewInsetHeight,
+          markCount,
           heightPx: theme.result.padY * 2
-            + ((block.learnerName || block.date || block.time || block.studentNo) ? theme.result.identityHeight + 14 : 0)
-            + (taxonomy?.heightPx ?? 0) + 16
+            + (identityHeight ? identityHeight + 14 : 0)
+            + (taxonomy?.heightPx ?? 0) + titleLines.length * theme.result.titleLineHeight + 16
             + (hasCounts ? theme.result.scorePanelHeight + reviewInsetHeight + 2 * theme.result.scorePanelGap : 42)
             + progressHeight,
         });
@@ -1030,36 +1039,35 @@ export function createDocumentReceiptRenderer({
       }
       if (op.kind === 'result-summary') {
         let sy = op.yPx + theme.result.padY;
-        if (op.learnerName || op.date || op.time || op.studentNo) {
-          const columns = [
-            { label: 'NAME', value: op.learnerName ?? '—', width: contentWidth * 0.24 },
-            { label: 'DATE', value: op.date ?? '—', width: contentWidth * 0.27 },
-            { label: 'TIME', value: op.time ?? '—', width: contentWidth * 0.18 },
-            { label: 'STUDENT NO.', value: op.studentNo ?? '—', width: contentWidth * 0.31 },
-          ];
+        if (op.identityHeight) {
           ctx.lineWidth = 2;
-          ctx.strokeRect(x, sy, contentWidth, theme.result.identityHeight);
-          let cx = x;
-          columns.forEach((column, index) => {
+          ctx.strokeRect(x, sy, contentWidth, op.identityHeight);
+          op.identity.forEach((column, index) => {
+            const cx = x + index * op.identityWidth;
+            const center = cx + op.identityWidth / 2;
             if (index) {
               ctx.beginPath();
               ctx.moveTo(cx, sy);
-              ctx.lineTo(cx, sy + theme.result.identityHeight);
+              ctx.lineTo(cx, sy + op.identityHeight);
               ctx.stroke();
             }
             ctx.textAlign = 'center';
             ctx.font = theme.fonts.identityLabel;
-            ctx.fillText(column.label, cx + column.width / 2, sy + 10);
+            ctx.fillText(column.label, center, sy + 10);
             ctx.font = theme.fonts.identityValue;
-            ctx.fillText(column.value, cx + column.width / 2, sy + 38);
-            cx += column.width;
+            column.lines.forEach((line, lineIndex) => {
+              ctx.fillText(line, center, sy + 38 + lineIndex * theme.text.codeLineHeight);
+            });
           });
-          sy += theme.result.identityHeight + 14;
+          sy += op.identityHeight + 14;
         }
         await drawTaxonomy(op.taxonomy, x, sy);
-        sy += (op.taxonomy?.heightPx ?? 0) + 16;
+        sy += op.taxonomy?.heightPx ?? 0;
         ctx.textAlign = 'left';
-        if (Number.isInteger(op.correctCount) && Number.isInteger(op.totalCount)) {
+        ctx.font = theme.fonts.label;
+        op.titleLines.forEach((line, index) => ctx.fillText(line, x, sy + index * theme.result.titleLineHeight));
+        sy += op.titleLines.length * theme.result.titleLineHeight + 16;
+        if (op.hasCounts) {
           const panelY = sy + theme.result.scorePanelGap;
           // The review rides INSIDE the panel, under the pass/fail line.
           // It used to print below the progress bars, which read as an
@@ -1075,70 +1083,64 @@ export function createDocumentReceiptRenderer({
           const scoreColumnWidth = contentWidth * 0.38;
           const marksX = x + scoreColumnWidth + panelPad;
           const marksWidth = contentWidth - scoreColumnWidth - 2 * panelPad;
-          const markGap = op.displayBoxCount > 1 ? Math.min(theme.result.boxGap, 6) : 0;
-          const markSize = Math.min(op.boxSize, (marksWidth - (op.displayBoxCount - 1) * markGap) / op.displayBoxCount);
-          const startX = marksX + Math.max(0, (marksWidth - (op.displayBoxCount * markSize + (op.displayBoxCount - 1) * markGap)) / 2);
-          const marksY = panelY + (scoreBandHeight - markSize) / 2;
-          const filledBoxes = op.scoreMode === 'aggregate'
-            ? Math.round((op.correctCount / op.totalCount) * op.displayBoxCount)
-            : op.correctCount;
-          for (let index = 0; index < op.displayBoxCount; index += 1) {
-            const bx = startX + index * (markSize + markGap);
-            if (op.scoreMode === 'items' && Number.isInteger(op.questionStart)) {
-              ctx.font = theme.fonts.breadcrumb;
-              ctx.textAlign = 'center';
-              ctx.fillText(String(op.questionStart + index), bx + markSize / 2, marksY - 20);
-            }
-            ctx.lineWidth = theme.result.boxLineWidth;
-            ctx.strokeRect(bx, marksY, markSize, markSize);
-            if (op.scoreMode === 'aggregate') {
-              if (index < filledBoxes) ctx.fillRect(bx + 4, marksY + 4, markSize - 8, markSize - 8);
-            } else {
-              // Per-question marks, from the SESSION'S OWN per-item result
-              // when the caller threaded one (`op.marks`, one entry per
-              // displayed box) — never a positional fill. A positional
-              // `index < correctCount` fill claims "the LAST N questions were
-              // wrong" regardless of which ones actually were, and these
-              // boxes are NUMBERED (the line above), so that claim is read
-              // and acted on. `op.marks` is only trusted when it covers every
-              // displayed box; anything short of that falls back to the
-              // positional count rather than mis-index a partial array.
-              const hasMarks = Array.isArray(op.marks) && op.marks.length === op.displayBoxCount;
-              const isCorrect = hasMarks ? op.marks[index] === true : index < op.correctCount;
-              if (isCorrect) drawCorrectMark(bx, marksY, markSize);
-              else drawIncorrectMark(bx, marksY, markSize);
-            }
-          }
-          const scoreX = x + scoreColumnWidth / 2 + 2;
-          const scoreTop = panelY + 15;
           const earnedPercent = typeof op.percent === 'number'
             ? Math.round(op.percent)
             : Math.round((op.correctCount / op.totalCount) * 100);
+          if (op.markCount) {
+            const markGap = Math.min(theme.result.boxGap, 6);
+            const gaps = (op.markCount - 1) * markGap;
+            const markSize = Math.min(theme.result.boxSize, (marksWidth - gaps) / op.markCount);
+            const startX = marksX + (marksWidth - op.markCount * markSize - gaps) / 2;
+            const marksY = panelY + (scoreBandHeight - markSize) / 2;
+            for (let index = 0; index < op.markCount; index += 1) {
+              const bx = startX + index * (markSize + markGap);
+              if (Number.isInteger(op.questionStart)) {
+                ctx.font = theme.fonts.breadcrumb;
+                ctx.textAlign = 'center';
+                ctx.fillText(String(op.questionStart + index), bx + markSize / 2, marksY - 20);
+              }
+              ctx.lineWidth = theme.result.boxLineWidth;
+              ctx.strokeRect(bx, marksY, markSize, markSize);
+              if (op.marks[index] === true) drawCorrectMark(bx, marksY, markSize);
+              else drawIncorrectMark(bx, marksY, markSize);
+            }
+          } else {
+            const height = theme.result.boxSize / 2;
+            const y = panelY + (scoreBandHeight - height) / 2;
+            const inset = 4;
+            const fraction = Math.max(0, Math.min(1, earnedPercent / 100));
+            ctx.strokeRect(marksX, y, marksWidth, height);
+            ctx.fillRect(marksX + inset, y + inset, (marksWidth - 2 * inset) * fraction, height - 2 * inset);
+          }
+          const scoreX = x + scoreColumnWidth / 2 + 2;
+          const scoreTop = panelY + 15;
           ctx.textAlign = 'center';
           ctx.font = theme.fonts.summary;
           ctx.fillText(`${op.correctCount}/${op.totalCount} · ${earnedPercent}%`, scoreX, scoreTop);
           ctx.font = theme.fonts.label;
           const outcomeText = op.headline;
-          const outcomeWidth = ctx.measureText(outcomeText).width;
-          const outcomeIconX = scoreX - outcomeWidth / 2 - 25;
           const outcomeY = scoreTop + 43;
-          const outcomeIconY = outcomeY + 6;
-          ctx.lineWidth = 3;
-          ctx.strokeRect(outcomeIconX, outcomeIconY, 18, 18);
-          ctx.beginPath();
-          if (/^pass/i.test(outcomeText)) {
-            ctx.moveTo(outcomeIconX + 4, outcomeIconY + 10);
-            ctx.lineTo(outcomeIconX + 8, outcomeIconY + 14);
-            ctx.lineTo(outcomeIconX + 15, outcomeIconY + 5);
-          } else {
-            ctx.moveTo(outcomeIconX + 5, outcomeIconY + 5);
-            ctx.lineTo(outcomeIconX + 13, outcomeIconY + 13);
-            ctx.moveTo(outcomeIconX + 13, outcomeIconY + 5);
-            ctx.lineTo(outcomeIconX + 5, outcomeIconY + 13);
+          const passed = /^pass/i.test(outcomeText);
+          const showOutcomeMark = passed || /^try again$/i.test(outcomeText);
+          if (showOutcomeMark) {
+            const outcomeIconX = scoreX - ctx.measureText(outcomeText).width / 2 - 25;
+            const outcomeIconY = outcomeY + 6;
+            ctx.lineWidth = 3;
+            ctx.strokeRect(outcomeIconX, outcomeIconY, 18, 18);
+            ctx.beginPath();
+            if (passed) {
+              ctx.moveTo(outcomeIconX + 4, outcomeIconY + 10);
+              ctx.lineTo(outcomeIconX + 8, outcomeIconY + 14);
+              ctx.lineTo(outcomeIconX + 15, outcomeIconY + 5);
+            } else {
+              ctx.moveTo(outcomeIconX + 5, outcomeIconY + 5);
+              ctx.lineTo(outcomeIconX + 13, outcomeIconY + 13);
+              ctx.moveTo(outcomeIconX + 13, outcomeIconY + 5);
+              ctx.lineTo(outcomeIconX + 5, outcomeIconY + 13);
+            }
+            ctx.stroke();
           }
-          ctx.stroke();
-          ctx.font = theme.fonts.label;
-          ctx.fillText(outcomeText, scoreX + 8, outcomeY - 1);
+          ctx.fillText(outcomeText, scoreX + (showOutcomeMark ? 8 : 0), outcomeY - 1);
           if (typeof op.passingPercent === 'number') {
             ctx.font = theme.fonts.breadcrumb;
             ctx.fillText(`${Math.round(op.passingPercent)}% to pass`, scoreX, scoreTop + 82);
@@ -1179,9 +1181,11 @@ export function createDocumentReceiptRenderer({
             ctx.textAlign = 'left';
           }
           sy = panelY + panelHeight + theme.result.scorePanelGap;
-        } else if (typeof op.percent === 'number') {
+        } else {
           ctx.font = theme.fonts.label;
-          ctx.fillText(`Score: ${Math.round(op.percent)}%`, theme.canvas.width / 2, sy);
+          const summary = Number.isFinite(op.percent) ? `${op.headline} · ${Math.round(op.percent)}%` : op.headline;
+          ctx.textAlign = 'center';
+          ctx.fillText(summary, theme.canvas.width / 2, sy);
           sy += 34;
         }
         // The one progress bar (progressBar.mjs). This surface used to draw

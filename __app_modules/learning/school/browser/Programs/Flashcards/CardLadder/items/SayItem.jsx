@@ -33,15 +33,15 @@ import AnchorCue, { anchorCueAudio } from "./AnchorCue.jsx";
  * After a KEPT take, `api.uploadRecording` is awaited. On success its
  * `reveal` (when present) is what unlocks read-aloud/say-from-cue's native
  * audio and, for say-from-cue, the term text itself — there is no other copy
- * of either on this device before that response lands. On failure nothing is
- * revealed (logged, never blocking) — but say-after already knew its own
- * native audio locally, so its playback is unaffected by the upload's fate.
- * Either way the take itself always plays.
+ * of either on this device before that response lands. On failure the learner
+ * can replay the local take, record again, or continue. Say-after already has
+ * native audio locally. Each kept take still plays back automatically.
  */
 export default function SayItem({
   item, mode, langs, resolveAssetUrl, onRespond, api, sittingId, userId, busy = false, onLayout,
 }) {
   const [hasTaken, setHasTaken] = useState(false);
+  const [upload, setUpload] = useState('idle');
   const [notice, setNotice] = useState(null);
   // { term, audio } once `saveRecording`'s `reveal` lands — the ONLY source of
   // the term for say-from-cue, and of the native clip for read-aloud/say-from-cue.
@@ -61,17 +61,26 @@ export default function SayItem({
 
   const onTake = useCallback(async ({ blob, durationMs }) => {
     setHasTaken(true);
+    setUpload('pending');
     if (takeUrlRef.current) URL.revokeObjectURL(takeUrlRef.current);
     const takeUrl = URL.createObjectURL(blob);
     takeUrlRef.current = takeUrl;
 
-    const { ok, status, data } = await api.uploadRecording(sittingId, { userId, itemId: item.id, blob });
+    let result;
+    try {
+      result = await api.uploadRecording(sittingId, { userId, itemId: item.id, blob });
+    } catch {
+      result = { ok: false };
+    }
+    if (takeUrlRef.current !== takeUrl) return;
+    const { ok, status, data } = result;
 
     // say-after already has its own native audio; read-aloud/say-from-cue have
     // none until `reveal` says otherwise — and only ON A SUCCESSFUL upload,
     // since that response is the only place either ever comes from.
     let nativeAudio = termAudio;
     if (ok) {
+      setUpload('saved');
       logTake('uploaded', { bytes: blob.size, durationMs });
       if (data?.reveal) {
         const audio = data.reveal.audio ? resolveAssetUrl(data.reveal.audio) : null;
@@ -83,6 +92,7 @@ export default function SayItem({
       // said and heard; only the grown-up review copy (and, for
       // read-aloud/say-from-cue, the reveal) is missing.
       logTake('failed', { status, durationMs });
+      setUpload('failed');
       if (mode !== 'say-after') nativeAudio = null;
     }
 
@@ -168,7 +178,7 @@ export default function SayItem({
    *   after a take      Space/Enter = Next;  ← = Record again
    *   mic unavailable   Space/Enter = Next (an answer, not a skip)
    * Skip is a touch; only a button that reads Skip has a key, the hunted-for
-   * Backslash. Tab = hear it: the model word (say-after's term, or the clip a
+   * Backslash. F2 = hear it: the model word (say-after's term, or the clip a
    * take revealed), else the cue — never while the mic is open or saving.
    */
   let spaceOwner = 'none';
@@ -181,7 +191,7 @@ export default function SayItem({
     else if (spaceOwner === 'record') { if (!busy) record(); }
     else if (spaceOwner === 'next') next();
   };
-  const canRecordAgain = hasTaken && !recording && !saving && !micOff;
+  const canRecordAgain = hasTaken && !recording && !saving && !micOff && upload !== 'pending';
   const cueClip = showCue ? anchorCueAudio(item, resolveAssetUrl) : null;
   const hearCue = cueClip ? () => playClip(cueClip, 'gloss') : null; // trigger: the key/touch that asked
   // The model word: say-after knows it upfront; read-aloud / say-from-cue only once a take revealed it.
@@ -195,32 +205,58 @@ export default function SayItem({
     enter: forward,
     ...(isSkip ? { '\\': next } : {}),
     ...(canRecordAgain ? { arrowleft: () => { if (!busy) record(); } } : {}),
-    ...(hear ? { tab: hear } : {}),
+    ...(hear ? { f2: hear } : {}),
   });
+
+  // The learner can always move on, including during an upload.
+  const nextButton = (
+    <TouchButton
+      variant={spaceOwner === 'next' ? 'primary' : 'secondary'}
+      keyHint={spaceOwner === 'next' ? 'Space' : isSkip ? '\\' : undefined}
+      onClick={next}
+      disabled={busy}
+    >
+      {isSkip ? 'Skip' : 'Next'}
+    </TouchButton>
+  );
 
   return (
     <section className="wl-item wl-say" aria-label="Say it">
+      <h2 className="wl-instruction">{micOff ? "Word practice" : "Say the word"}</h2>
       <div className="wl-prompt">
-        {showCue && <AnchorCue item={item} resolveAssetUrl={resolveAssetUrl} lang={langs.anchor} keyHint={hearModel ? null : 'Tab'} />}
+        {showCue && <AnchorCue item={item} resolveAssetUrl={resolveAssetUrl} lang={langs.anchor} keyHint={hearModel ? null : 'F2'} />}
         {term && <FitText role="term" text={term} lang={langs.target} onFit={onLayout} />}
       </div>
 
-      <VoiceBand
-        stream={recording ? recorder.stream : null}
-        onLevel={recording ? recorder.onLevel : null}
-      />
+      {recording && <VoiceBand stream={recorder.stream} onLevel={recorder.onLevel} />}
 
-      {notice && (
+      {micOff ? (
+        <p className="wl-say__status" role="status">Microphone unavailable. Choose Next to continue without recording.</p>
+      ) : notice && (
         <p className="wl-say__notice" role="alert">{notice}</p>
       )}
 
+      {upload !== 'idle' && micQuiet && (
+        <p className="wl-say__status" data-state={upload} role="status">
+          {upload === 'pending' && 'Saving your recording…'}
+          {upload === 'saved' && 'Recording saved.'}
+          {upload === 'failed' && 'Couldn’t confirm your recording was saved. You can still continue.'}
+        </p>
+      )}
+
+      {upload === 'failed' && micQuiet && nextButton}
       <div className="wl-controls">
+        {upload === 'failed' && micQuiet && (
+          <TouchButton variant="secondary" onClick={() => playClip(takeUrlRef.current, 'take')}>
+            <Icon name="volume" /> Hear take
+          </TouchButton>
+        )}
         {hearModel && micQuiet && (
-          <TouchButton variant="secondary" keyHint="Tab" onClick={hearModel}>
+          <TouchButton variant="secondary" keyHint="F2" onClick={hearModel}>
             <Icon name="volume" /> Hear it
           </TouchButton>
         )}
-        {!recording && !saving && (
+        {micQuiet && !micOff && upload !== 'pending' && (
           <TouchButton
             variant={spaceOwner === 'record' ? 'primary' : 'secondary'}
             keyHint={spaceOwner === 'record' ? 'Space' : canRecordAgain ? '←' : undefined}
@@ -231,7 +267,7 @@ export default function SayItem({
           </TouchButton>
         )}
         {recording && (
-          <TouchButton variant="primary" keyHint="Space" onClick={record}>
+          <TouchButton variant="primary" className="wl-say__stop" keyHint="Space" onClick={record}>
             <Icon name="stop" /> Stop
           </TouchButton>
         )}
@@ -240,19 +276,7 @@ export default function SayItem({
             <Icon name="volume" /> Saving…
           </span>
         )}
-        {/* SPEAKING IS NEVER A GATE: this is enabled from the first render —
-            "Skip" before any take, "Next" once one exists or when there is no
-            mic — never disabled by recording state. Space only lands here
-            after a take (or with no mic); a Skip's key is the hunted-for
-            Backslash, and nothing else carries it. */}
-        <TouchButton
-          variant={spaceOwner === 'next' ? 'primary' : 'secondary'}
-          keyHint={spaceOwner === 'next' ? 'Space' : isSkip ? '\\' : undefined}
-          onClick={next}
-          disabled={busy}
-        >
-          {isSkip ? 'Skip' : 'Next'}
-        </TouchButton>
+        {(upload !== 'failed' || !micQuiet) && nextButton}
       </div>
     </section>
   );

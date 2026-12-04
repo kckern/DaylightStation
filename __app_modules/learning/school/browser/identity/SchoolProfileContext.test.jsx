@@ -39,12 +39,15 @@ describe('SchoolProfileContext', () => {
     expect(ctx.currentUser).toBe(null);
     expect(localStorage.getItem('school:user')).toBe(null);
   });
-  it('a failed roster fetch does not wipe a persisted claim; still reaches ready', async () => {
+  it('a failed roster fetch preserves a persisted claim for recovery', async () => {
     localStorage.setItem('school:user', 'kid1');
     schoolApi.roster.mockResolvedValueOnce({ ok: false, status: 0, data: null });
     mount();
-    await waitFor(() => expect(ctx.status).toBe('ready'));
+    await waitFor(() => expect(ctx.status).toBe('error'));
     expect(localStorage.getItem('school:user')).toBe('kid1');
+    act(() => ctx.retryRoster());
+    await waitFor(() => expect(ctx.status).toBe('ready'));
+    expect(ctx.currentUser?.id).toBe('kid1');
   });
   it('lapses after a 10-minute idle gap on the next interaction; activity inside the window does not lapse', async () => {
     vi.useFakeTimers();

@@ -105,6 +105,7 @@ export default function PreschoolGratitude({ view, learnerId, learnerName = null
   const mic = (label = 'Tell me') => (
     <SchoolButton variant="plain" type="button" className="preschool-gratitude__mic" aria-label={label} disabled={busy || hearing || recorder.unavailable} onClick={listen}>
       <Icon name="microphone" />
+      <span className="preschool-gratitude__mic-label">{label}</span>
     </SchoolButton>
   );
   const micMissing = recorder.unavailable && <p className="preschool-gratitude__notice" role="status">The microphone is not working. Ask a grown-up.</p>;
@@ -124,6 +125,7 @@ export default function PreschoolGratitude({ view, learnerId, learnerName = null
     <h2>{PRESCHOOL_LINES.ask}</h2>
     {notice && <p className="preschool-gratitude__notice" role="status">{notice}</p>}
     {micMissing}
+    <p className="preschool-gratitude__cue">Tap a picture for an idea.</p>
     {hints(PRESCHOOL_HINTS)}
     {mic()}
   </>;
@@ -157,6 +159,7 @@ export default function PreschoolGratitude({ view, learnerId, learnerName = null
       <Icon name="check" className="preschool-gratitude__picture" />
       <h2>Thank you!</h2>
       <p className="preschool-gratitude__subject"><Icon name={hint?.icon ?? 'heart'} /><span>{subject}</span></p>
+      <SchoolButton variant="secondary" className="preschool-gratitude__exit" onClick={onClose}>Done</SchoolButton>
     </>;
   } else if (screen === 'blue' && followUp) body = <>
     <Icon name="idea" className="preschool-gratitude__picture" />
@@ -200,16 +203,18 @@ export default function PreschoolGratitude({ view, learnerId, learnerName = null
         <circle className="preschool-gratitude__ring-track" cx="50" cy="50" r={RING_RADIUS} />
         <circle className="preschool-gratitude__ring-left" cx="50" cy="50" r={RING_RADIUS} strokeDasharray={RING_LENGTH} strokeDashoffset={RING_LENGTH * (1 - left)} data-left={left.toFixed(3)} />
       </svg>
-      <Icon name="hourglass" className="preschool-gratitude__picture" />
       <h2>Let's take a break</h2>
-      <p>Try again soon.</p>
+      <p>Try again in {minutes} {minutes === 1 ? 'minute' : 'minutes'}.</p>
+      <SchoolButton variant="secondary" className="preschool-gratitude__exit" onClick={onClose}>Back to School</SchoolButton>
     </>;
   }
 
   return <section className={`preschool-gratitude preschool-gratitude--${screen}`} data-screen={screen}>
     <header className="preschool-gratitude__header">
       <span className="preschool-gratitude__learner"><ProfileAvatar id={learnerId} name={name} size={256} /><span>{name}</span></span>
-      <SchoolButton variant="plain" type="button" className="preschool-gratitude__close" aria-label="Close" disabled={screen === 'checking'} onClick={onClose}><Icon name="close" /></SchoolButton>
+      {!['green', 'red'].includes(screen) && (
+        <SchoolButton variant="plain" type="button" className="preschool-gratitude__close" aria-label="Close" disabled={screen === 'checking'} onClick={onClose}><Icon name="close" /></SchoolButton>
+      )}
     </header>
     <div className="preschool-gratitude__body">{body}</div>
   </section>;

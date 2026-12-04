@@ -14,7 +14,7 @@
       "raw-keydown": 1
     },
     "Programs/RubiksCube/RubiksCube.scss": {
-      "raw-color": 3
+      "raw-color": 2
     },
     "Programs/SchoolDebrief/SchoolDebriefProgram.jsx": {
       "raw-keydown": 1
@@ -26,7 +26,7 @@
       "raw-keydown": 1
     },
     "School.scss": {
-      "raw-color": 39,
+      "raw-color": 38,
       "raw-motion": 14
     },
     "admin/VirtualConsole.scss": {
@@ -45,12 +45,6 @@
       "raw-color": 2,
       "raw-motion": 2
     },
-    "lesson/CheckpointQuizOverlay.scss": {
-      "raw-color": 33
-    },
-    "lesson/MediaLessonScreen.scss": {
-      "raw-color": 8
-    },
     "lesson/surround/CheckpointMap.scss": {
       "raw-color": 10,
       "raw-motion": 2
@@ -59,8 +53,8 @@
       "raw-color": 6
     },
     "reading/ReadingSessionScreen.scss": {
-      "raw-color": 63,
-      "raw-motion": 5
+      "raw-color": 34,
+      "raw-motion": 3
     },
     "reading/pips.scss": {
       "raw-color": 9,
@@ -80,8 +74,8 @@
       "raw-color": 12
     },
     "teacher/Teacher.scss": {
-      "raw-color": 730,
-      "raw-motion": 4
+      "raw-color": 614,
+      "raw-motion": 3
     }
   }
 }

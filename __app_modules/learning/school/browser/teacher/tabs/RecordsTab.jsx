@@ -6,7 +6,7 @@ import { SchoolButton } from '../../portal/SchoolButton.jsx';
  * presentational components (CurriculumHistoryOverview /
  * InstructionalInsightsOverview) — same read models, teacher-side chrome.
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { curriculumTitles } from "../curriculumTitles.js";
 import { usePanelFetch } from "../usePanelFetch.js";
@@ -24,6 +24,8 @@ export default function RecordsTab({ learnerId }) {
   const periods = usePanelFetch(() => schoolApi.periods(), { panel: 'periods' });
   const [periodId, setPeriodId] = useState(null);
   const [frozenRefresh, setFrozenRefresh] = useState(0);
+  const historyRef = useRef(null);
+  const recordsRef = useRef(null);
   const periodList = useMemo(() => (Array.isArray(periods.data) ? periods.data : []), [periods.data]);
   useEffect(() => {
     if (!periodId && periodList.length) setPeriodId(currentPeriodId(periodList));
@@ -49,6 +51,7 @@ export default function RecordsTab({ learnerId }) {
     deps: [learnerId, frozenRefresh],
     panel: 'records-frozen',
   });
+  const periodLabel = periodList.find((period) => period.periodId === periodId)?.label ?? periodId;
   const closed = Array.isArray(frozen.data) && frozen.data.some((rec) => rec?.periodId === periodId);
   const insights = usePanelFetch(
     () => schoolApi.instructionalInsights({ scopeType: 'learner', scopeId: learnerId }),
@@ -99,15 +102,38 @@ export default function RecordsTab({ learnerId }) {
       {periods.state === 'empty' && (
         <p className="teacher-panel__empty">No academic periods configured — records are period-scoped.</p>
       )}
-      <PeriodSelect periods={periodList} value={periodId} onChange={setPeriodId} />
-      {periodId && <ReportCardView learnerId={learnerId} periodId={periodId} closed={closed} />}
-      {periodId && <PacingPanel learnerId={learnerId} periodId={periodId} />}
+      {periodList.length > 0 && (
+        <label className="teacher-reports__period" id="report-sections" tabIndex={-1}>
+          Academic period
+          <PeriodSelect periods={periodList} value={periodId} onChange={setPeriodId} />
+        </label>
+      )}
+      <details className="teacher-reports__jump" id={periodList.length ? undefined : 'report-sections'}>
+        <summary>Jump to a report</summary>
+        <nav className="teacher-reports__links" aria-label="Report sections" tabIndex={-1}>
+          {periodId && <><a href="#report-grades">Grades</a><a href="#report-pacing">Pacing</a></>}
+          <a href="#report-curriculum" onClick={() => { historyRef.current.open = true; }}>Curriculum history</a>
+          <a href="#report-tutor">Tutor insights (all time)</a>
+          <a href="#report-records" onClick={() => { recordsRef.current.open = true; }}>Official records</a>
+        </nav>
+      </details>
+      {periodId && (
+        <>
+          <div className="teacher-reports__anchor" id="report-grades" tabIndex={-1}>
+            <ReportCardView learnerId={learnerId} periodId={periodId} periodLabel={periodLabel} closed={closed} />
+          </div>
+          <div className="teacher-reports__anchor" id="report-pacing" tabIndex={-1}>
+            <PacingPanel learnerId={learnerId} periodId={periodId} periodLabel={periodLabel} />
+          </div>
+        </>
+      )}
       {/* Every course, unit and lesson with recorded work — 100+ nodes for one
           child, so it folds (audit 2026-10-29: Reports ran to ~15,000px). */}
-      <details className="teacher-records-history">
-        <summary>Curriculum history — every course, unit and lesson with recorded work</summary>
+      <details className="teacher-panel teacher-fold teacher-records-history teacher-reports__anchor" id="report-curriculum" ref={historyRef}>
+        <summary><h3 className="teacher-panel__title">Curriculum history</h3><span>{periodLabel ?? 'All periods'}</span></summary>
         <PanelFrame
-          title="Curriculum history"
+          title="Recorded work"
+          hideTitle
           state={history.state}
           retry={history.retry}
           emptyCopy="No recorded evidence yet."
@@ -115,18 +141,21 @@ export default function RecordsTab({ learnerId }) {
           {history.data?.curriculumHistory && <CurriculumHistoryOverview history={history.data.curriculumHistory} resolveTitle={resolveNodeTitle} />}
         </PanelFrame>
       </details>
-      <PanelFrame
-        title="Tutor insights"
-        state={insights.state}
-        retry={insights.retry}
-        emptyCopy="No tutor insights yet."
-      >
-        {insights.data && <InstructionalInsightsOverview insights={insights.data} />}
-      </PanelFrame>
+      <div className="teacher-reports__anchor" id="report-tutor" tabIndex={-1}>
+        <PanelFrame
+          title="Tutor insights"
+          state={insights.state}
+          retry={insights.retry}
+          emptyCopy="No tutor insights yet."
+        >
+          <p className="teacher-reports__scope">Across all academic periods</p>
+          {insights.data && <InstructionalInsightsOverview insights={insights.data} />}
+        </PanelFrame>
+      </div>
       {/* Where the child is weak comes first; the permanent record and
           freezing a period fold below it. The most destructive verb on the
           page stays out of the default view (UX audit E20). */}
-      <details className="teacher-panel teacher-fold teacher-period-admin">
+      <details className="teacher-panel teacher-fold teacher-period-admin teacher-reports__anchor" id="report-records" ref={recordsRef}>
         <summary><h3 className="teacher-panel__title">Records and closing the period</h3><span>Transcript, closed periods, freeze this period</span></summary>
         <a
           className="teacher-pdf-pill"
@@ -136,17 +165,18 @@ export default function RecordsTab({ learnerId }) {
         >
           PDF · Transcript
         </a>
-        <FrozenHistory learnerId={learnerId} refreshKey={frozenRefresh} />
+        <FrozenHistory learnerId={learnerId} periods={periodList} refreshKey={frozenRefresh} />
         {periodId && (
           <ClosePeriodPanel
             key={`${learnerId}:${periodId}`}
             learnerId={learnerId}
             periodId={periodId}
-            periodLabel={periodList.find((p) => p.periodId === periodId)?.label ?? null}
+            periodLabel={periodLabel}
             onClosed={() => setFrozenRefresh((n) => n + 1)}
           />
         )}
       </details>
+      <a className="teacher-reports__back" href="#report-sections">Back to report sections</a>
     </div>
   );
 }

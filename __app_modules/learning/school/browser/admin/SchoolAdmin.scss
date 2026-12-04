@@ -1,15 +1,72 @@
-// Layout only — everything else is Mantine's, so these screens stay in the
-// Admin app's one visual language. The few rules here exist because a parent is
-// reading a CHILD'S HANDWRITING transcribed to text and a session id side by
-// side, and those two want opposite treatments.
+// Let the School frame size its own scrolling content and reserve its footer.
+.admin-content:has(.school-admin) {
+  box-sizing: border-box;
+  height: 100%;
+  padding: 0;
+  overflow: hidden;
+}
+.school-admin.school-activity {
+  width: min(100%, 70rem);
+  height: 100%;
+  min-height: 0;
+  margin-inline: auto;
+  padding: clamp(10px, 2vw, 24px);
+  background: transparent;
+  overflow: hidden;
+
+  > .school-activity__content { overflow: auto; }
+  > .school-activity__actions {
+    padding-block: 8px;
+    border-top: 1px solid var(--ds-border);
+    background: var(--ds-background);
+  }
+}
 .school-admin {
-  max-width: 1100px;
+  --mantine-color-dimmed: var(--ds-text-mid);
+  --mantine-color-text: var(--ds-text-high);
+
+  .mantine-Card-root, .mantine-Input-input { background: var(--ds-surface); color: var(--ds-text-high); }
+
+  &__header, &__body { display: grid; gap: 14px; min-inline-size: 0; }
+  &__nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+    padding-block-end: 8px;
+    border-bottom: 1px solid var(--ds-border);
+
+    a {
+      display: inline-flex;
+      align-items: center;
+      min-block-size: 44px;
+      padding-inline: 8px;
+      color: var(--ds-text-high);
+      text-decoration: none;
+      font-size: 0.875rem;
+      border-radius: 8px;
+    }
+    a:hover { text-decoration: underline; }
+    a[aria-current='page'] { background: var(--ds-surface-alt); font-weight: 700; }
+  }
+  &__heading {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: start;
+    justify-content: space-between;
+    gap: 8px 16px;
+    div { flex: 1 1 10rem; min-inline-size: 0; }
+    h1 { margin: 0; font-size: clamp(1.35rem, 3vw, 2rem); line-height: 1.2; }
+    p { margin: 4px 0 0; color: var(--ds-text-mid); font-size: 0.875rem; }
+    button { min-block-size: 44px; }
+  }
 
   &__item {
     // A queue read top-to-bottom: give each item enough separation that two
     // questions from the same sheet are never mistaken for one.
     border-left: 3px solid var(--mantine-color-yellow-7);
   }
+
+  &__prompt { overflow-wrap: anywhere; }
 
   &__answer {
     // The child's actual answer is the thing being judged — make it the largest
@@ -20,22 +77,53 @@
   }
 
   &__rubric {
+    padding: 8px 10px;
+    border-inline-start: 2px solid var(--ds-border);
+    background: var(--ds-background);
     white-space: pre-wrap;
     word-break: break-word;
   }
 
   &__empty {
-    background: var(--mantine-color-dark-6);
+    background: var(--ds-surface);
   }
 
-  &__attempt {
-    padding-left: 0.25rem;
+  &__attempt { padding-inline-start: 4px; }
+  &__session-details {
+    margin-block-start: 6px;
+    font-size: 0.875rem;
+    summary { width: fit-content; padding-block: 8px; cursor: pointer; }
+    code { overflow-wrap: anywhere; }
   }
+  &__save-context { flex: 1 1 7rem; min-inline-size: 0; overflow-wrap: anywhere; }
+
+  &__plan-entry { padding-block: 6px; }
+  &__plan-search { scroll-margin-block: 8px; }
 
   &__entry-id {
     flex: 1 1 auto;
     min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    display: grid;
+    gap: 3px;
+    overflow-wrap: anywhere;
   }
+}
+
+@media (max-width: 520px) {
+  .school-admin__nav { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .school-admin__plan-entry .school-admin__entry-id { flex-basis: calc(100% - 50px); }
+}
+
+.school-admin__entry-action.ds-touch {
+  padding-inline: 0;
+  min-inline-size: 44px;
+  min-block-size: 44px;
+}
+
+.school-admin__verdict {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+
+  svg[data-selected='false'] { visibility: hidden; }
 }

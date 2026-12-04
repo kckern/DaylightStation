@@ -1,13 +1,14 @@
 import { useSchoolApi } from '../../../runtime/useSchoolApi.js';
+import { SchoolButton } from '../../../portal/SchoolButton.jsx';
 import getLogger from "../../../../../../../frontend/src/lib/logging/Logger.js";
 import { useWebSocketStatus, useWebSocketSubscription } from "../../../../../../../frontend/src/hooks/useWebSocket.js";
 
 import PracticeAssessmentPanel from "./PracticeAssessmentPanel.jsx";
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { TouchButton } from "../../../../../../../frontend/src/lib/ui/index.js";
 import { sidesFromOpen } from "./targetScript.js";
 import CardLadderStage from "./CardLadderStage.jsx";
-import FlashcardItem from "./items/FlashcardItem.jsx";
+import FlashcardItem, { SORT_LABELS } from "./items/FlashcardItem.jsx";
 import ChoiceItem from "./items/ChoiceItem.jsx";
 import TypedItem from "./items/TypedItem.jsx";
 import SummaryItem from "./items/SummaryItem.jsx";
@@ -27,7 +28,7 @@ import { layoutForItem, mediaForItem } from "./itemLayout.js";
 import { stopAudio } from "./cardLadderAudio.js";
 import { useCardLadderKeys } from "./useCardLadderKeys.js";
 import { currentInput, noteInput, noteKeyEvent } from "./inputVia.js";
-import CardLadderStartCard, { dictationOffer } from "./CardLadderStartCard.jsx";
+import CardLadderStartCard from "./CardLadderStartCard.jsx";
 import CardLadderHeader from "./CardLadderHeader.jsx";
 import { CARRY_FIRST_HINT, stepHint, stepTrail } from "./stepTrail.js";
 import "./CardLadder.scss";
@@ -86,9 +87,8 @@ function serverUnreachable(status) {
 function remainingLabel(progress) {
   const round = progress?.phase === 'round' ? progress.round : null;
   if (!round) return null;
-  if (round.phase === 'stream') return `${round.remainingInStream} left`;
-  if (round.phase === 'quiz') return `${round.quizLeft} left`;
-  return null;
+  const count = round.phase === 'stream' ? round.remainingInStream : round.phase === 'quiz' ? round.quizLeft : null;
+  return Number.isFinite(count) ? `${count} left` : null;
 }
 
 /**
@@ -121,7 +121,11 @@ export default function CardLadderProgram({ descriptor, api: injected = null, re
   const [progress, setProgress] = useState(null);
   const [result, setResult] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [responseFailure, setResponseFailure] = useState(null);
+  const retryResponseRef = useRef(null);
   const [error, setError] = useState(null);
+  const errorActionRef = useRef(null);
+  const [opening, setOpening] = useState(null);
   // Opened at a launch-card entry, the start card is skipped (owner 2026-11-06).
   const [started, setStarted] = useState(Boolean(entry));
   const stageRef = useRef(null);
@@ -159,16 +163,33 @@ export default function CardLadderProgram({ descriptor, api: injected = null, re
   }, []);
 
   const show = useCallback((nextItem, nextProgress) => {
+    setResponseFailure(null);
     setItem(nextItem); setProgress(nextProgress); setResult(null); setPendingItem(null);
   }, []);
 
-  const open = useCallback(async () => {
-    const mine = ++generation.current;
+  const requestOpen = useCallback(async () => {
     const capabilities = { microphone: await detectMicrophoneCapability() };
-    const { ok, status, data } = await api.open({ userId, deckId, scenario, capabilities });
+    try {
+      const reply = await api.open({ userId, deckId, scenario, capabilities });
+      const openedId = reply?.data?.sittingId;
+      if (!live.current && reply?.ok && openedId && openedId !== sittingRef.current) {
+        await api.close(openedId, { userId, reason: 'unmount' });
+      }
+      return reply;
+    } catch {
+      return { ok: false, status: 0, data: null };
+    }
+  }, [api, userId, deckId, scenario]);
+
+  const open = useCallback(async ({ retry = false } = {}) => {
+    const mine = ++generation.current;
+    setOpening('cards');
+    if (!retry) setError(null);
+    const { ok, status, data } = await requestOpen();
     if (!live.current || mine !== generation.current) return;
+    setOpening(null);
     if (!ok || !data?.item || !data?.sittingId) {
-      setError('This word list is not ready right now.');
+      setError({ kind: 'cards', status });
       cardLadderLog.planFailed({ userId, deckId, status, test });
       return;
     }
@@ -180,7 +201,7 @@ export default function CardLadderProgram({ descriptor, api: injected = null, re
     setSession({ id: data.sittingId, langs: sidesFromOpen(data) });
     show(data.item, data.progress ?? null);
     cardLadderLog.sittingOpened({ package: data.package ?? null, first: data.item.type, phase: data.progress?.phase ?? null });
-  }, [api, userId, deckId, scenario, test, show, trace]);
+  }, [requestOpen, userId, deckId, test, show, trace]);
 
   useEffect(() => {
     live.current = true;
@@ -238,13 +259,6 @@ export default function CardLadderProgram({ descriptor, api: injected = null, re
     cardLadderLog.started({ userId, deckId, test, scenario });
     open();
   }, [started, open, userId, deckId, test, scenario]);
-  // D starts (or reviews) the week's dictation from the start card (final review M7).
-  const startOffer = dictationOffer(intro?.dictation);
-  const startKeys = { ' ': start, enter: start };
-  if (startOffer?.kind === 'drill' || startOffer?.kind === 'ready') startKeys.d = () => startDictationRef.current?.('start', { review: startOffer.kind === 'ready' });
-  startKeys.r = () => reviewFlashcardsRef.current?.('start');
-  useCardLadderKeys(startKeys, { enabled: !started });
-
   useEffect(() => {
     if (!item) return;
     itemShownAtRef.current = Date.now();
@@ -309,7 +323,7 @@ export default function CardLadderProgram({ descriptor, api: injected = null, re
   // (2026-09-25). The step hint's slot says so instead; the next tap retries.
   const unreachable = useCallback((action) => {
     cardLadderLog.hintShown({ step: 'unreachable', action });
-    setHint({ step: 'unreachable', text: 'Could not reach school. Tap again in a moment.', leaving: false });
+    setHint({ step: 'unreachable', action, text: 'Could not reach school. Tap again in a moment.', leaving: false });
   }, []);
   useEffect(() => {
     if (!hint) return undefined;
@@ -337,25 +351,42 @@ export default function CardLadderProgram({ descriptor, api: injected = null, re
   }, [api, session, userId, deckId, test, open, show]);
 
   // `meta` rides on item.answered only (e.g. SayItem's `micOff`); the server sees `response`.
-  const respond = useCallback(async (response, meta = null) => {
-    if (!session || !item || busyRef.current) return;
+  const respond = useCallback(async (response, meta = null, retry = false) => {
+    if (!session || !item || busyRef.current || (responseFailure && !retry)) return;
     // Read now, before the round trip: how the child answered (spec §8 input).
-    const input = currentInput();
+    const input = retry ? responseFailure?.input ?? currentInput() : currentInput();
     dismissHint();
     busyRef.current = true;
     setBusy(true);
     // The item's response goes to the server exactly as the item built it.
-    const { ok, status, data } = await api.respond(session.id, { userId, itemId: item.id, response });
+    const requestGeneration = generation.current;
+    let reply;
+    try { reply = await api.respond(session.id, { userId, itemId: item.id, response }); }
+    catch { reply = { ok: false, status: 0, data: null }; }
+    const { ok, status, data } = reply;
     busyRef.current = false;
-    if (!live.current) return;
+    if (!live.current || requestGeneration !== generation.current) return;
     setBusy(false);
     if (!ok) {
-      if (status === 404) { cardLadderLog.sessionReopened({ userId, deckId, test, from: 'respond' }); await open(); return; }
+      if (status === 404) {
+        setResponseFailure(null);
+        cardLadderLog.sessionReopened({ userId, deckId, test, from: 'respond' });
+        await open();
+        return;
+      }
       cardLadderLog.writeFailed({ userId, itemId: item.id, status, test });
-      if (serverUnreachable(status)) { unreachable('respond'); return; }
+      if (serverUnreachable(status) || status === 500) {
+        if (response?.menu || response?.stop || item.type === 'summary' || item.type === 'dictation-ready') {
+          unreachable('respond');
+          return;
+        }
+        setResponseFailure({ response, meta, input });
+        return;
+      }
       await resync();
       return;
     }
+    setResponseFailure(null);
     cardLadderLog.itemAnswered({
       itemId: item.id, type: item.type, task: item.task ?? null, response,
       correct: data?.result?.correct ?? null, score: data?.result?.score ?? null,
@@ -417,7 +448,14 @@ export default function CardLadderProgram({ descriptor, api: injected = null, re
     }
     setResult(null); setPendingItem(null);
     if (data?.item) setItem(data.item);
-  }, [api, session, item, userId, deckId, test, open, resync, dismissHint, unreachable, intro]);
+  }, [api, session, item, userId, deckId, test, open, resync, dismissHint, intro, responseFailure, unreachable]);
+
+  useEffect(() => {
+    if (responseFailure && !busy && (document.activeElement === document.body
+      || document.activeElement === stageRef.current || document.activeElement?.disabled)) {
+      retryResponseRef.current?.focus({ preventScroll: true });
+    }
+  }, [responseFailure, busy]);
 
   const next = useCallback(() => {
     if (!pendingItem) return;
@@ -465,9 +503,8 @@ export default function CardLadderProgram({ descriptor, api: injected = null, re
     if (ok && data?.item) { show(data.item, data.progress ?? null); return; }
     cardLadderLog.practiceFailed({ userId, sittingId: session?.id ?? null, status, error: data?.error ?? null, test });
     if (status === 404) { cardLadderLog.sessionReopened({ userId, deckId, test, from: 'practice' }); await open(); return; }
-    if (serverUnreachable(status)) { unreachable('practice'); return; }
-    await resync();
-  }, [show, userId, deckId, session, test, open, resync, unreachable]);
+    if (!serverUnreachable(status)) await resync();
+  }, [show, userId, deckId, session, test, open, resync]);
 
   /** Learn more words (ruling 2026-09-23): one more guided round, from the menu or the summary. */
   const learnMore = useCallback(async (from) => {
@@ -501,14 +538,16 @@ export default function CardLadderProgram({ descriptor, api: injected = null, re
     // cannot start, so the child never sees (or hears) it flash past (final review I1).
     let opened = null;
     if (!id) {
+      if (from !== 'retry') setError(null);
+      setOpening('dictation');
       setStarted(true);
       cardLadderLog.started({ userId, deckId, test, scenario, via: 'dictation' });
-      const capabilities = { microphone: await detectMicrophoneCapability() };
-      const reply = await api.open({ userId, deckId, scenario, capabilities });
+      const reply = await requestOpen();
       if (!live.current) return;
       if (!reply.ok || !reply.data?.sittingId) {
+        setOpening(null);
         busyRef.current = false; setBusy(false);
-        setError('This word list is not ready right now.');
+        setError({ kind: 'dictation', status: reply.status, review });
         cardLadderLog.planFailed({ userId, deckId, status: reply.status, test });
         return;
       }
@@ -519,9 +558,12 @@ export default function CardLadderProgram({ descriptor, api: injected = null, re
       opened = reply.data;
       cardLadderLog.sittingOpened({ package: reply.data.package ?? null, first: reply.data.item?.type ?? null, phase: reply.data.progress?.phase ?? null });
     }
-    const { ok, status, data } = await api.dictation(id, review ? { userId, review: true } : { userId });
+    const { ok, status, data } = await api.dictation(id, review ? { userId, review: true } : { userId })
+      .catch(() => ({ ok: false, status: 0, data: null }));
     busyRef.current = false;
     if (!live.current) return;
+    setOpening(null);
+    if (from === 'retry') setError(null);
     setBusy(false);
     if (ok && data?.dictation) setIntro((prev) => ({ ...(prev ?? {}), dictation: data.dictation }));
     if (ok && data?.item) {
@@ -535,7 +577,7 @@ export default function CardLadderProgram({ descriptor, api: injected = null, re
     if (serverUnreachable(status)) unreachable('dictation');
     // Any other refusal is said too, never a silent tap (M10).
     else setDictationNotice({ step: 'dictation-notice', text: "Dictation couldn't start. Tap it again in a moment.", leaving: false });
-  }, [api, userId, deckId, test, scenario, trace, show, unreachable]);
+  }, [api, requestOpen, userId, deckId, test, scenario, trace, show, unreachable]);
   /**
    * Review flashcards, anytime (owner, 2026-11-06): opens the sitting when
    * none is open — without showing its first card — and serves the practice
@@ -548,14 +590,16 @@ export default function CardLadderProgram({ descriptor, api: injected = null, re
     let id = sittingRef.current;
     let opened = null;
     if (!id) {
+      if (from !== 'retry') setError(null);
+      setOpening('review');
       setStarted(true);
       cardLadderLog.started({ userId, deckId, test, scenario, via: 'review' });
-      const capabilities = { microphone: await detectMicrophoneCapability() };
-      const reply = await api.open({ userId, deckId, scenario, capabilities });
+      const reply = await requestOpen();
       if (!live.current) return;
       if (!reply.ok || !reply.data?.sittingId) {
+        setOpening(null);
         busyRef.current = false; setBusy(false);
-        setError('This word list is not ready right now.');
+        setError({ kind: 'review', status: reply.status });
         cardLadderLog.planFailed({ userId, deckId, status: reply.status, test });
         return;
       }
@@ -566,9 +610,12 @@ export default function CardLadderProgram({ descriptor, api: injected = null, re
       opened = reply.data;
       cardLadderLog.sittingOpened({ package: reply.data.package ?? null, first: reply.data.item?.type ?? null, phase: reply.data.progress?.phase ?? null });
     }
-    const { ok, status, data } = await api.menu(id, { userId });
+    const { ok, status, data } = await api.menu(id, { userId })
+      .catch(() => ({ ok: false, status: 0, data: null }));
     busyRef.current = false;
     if (!live.current) return;
+    setOpening(null);
+    if (from === 'retry') setError(null);
     setBusy(false);
     if (ok && data?.item) {
       show(data.item, data.progress ?? null);
@@ -579,7 +626,7 @@ export default function CardLadderProgram({ descriptor, api: injected = null, re
     if (opened) show(opened.item, opened.progress ?? null);
     if (serverUnreachable(status)) unreachable('review');
     else setDictationNotice({ step: 'review-notice', text: "Review couldn't open. Tap it again in a moment.", leaving: false });
-  }, [api, userId, deckId, test, scenario, trace, show, unreachable]);
+  }, [api, requestOpen, userId, deckId, test, scenario, trace, show, unreachable]);
   // Done on a menu opened before the goal goes back to today's cards, not out.
   const menuDone = useCallback(() => {
     if (progress?.doneToday) { done(); return; }
@@ -587,8 +634,6 @@ export default function CardLadderProgram({ descriptor, api: injected = null, re
   }, [progress, done, resync]);
   const startDictationRef = useRef(null);
   startDictationRef.current = startDictation;
-  const reviewFlashcardsRef = useRef(null);
-  reviewFlashcardsRef.current = reviewFlashcards;
   // A launch-card entry opens the program right there: the drill, a review
   // run, the practice menu or today's cards — once, on mount.
   const entryRanRef = useRef(false);
@@ -618,9 +663,28 @@ export default function CardLadderProgram({ descriptor, api: injected = null, re
   const [assessment, setAssessment] = useState(null);
   const [assessmentBusy, setAssessmentBusy] = useState(false);
   const [assessmentNotice, setAssessmentNotice] = useState(null);
+  const [assessmentPrintedFromStart, setAssessmentPrintedFromStart] = useState(false);
+  const [assessmentReadState, setAssessmentReadState] = useState(null);
+  const [reviewFinished, setReviewFinished] = useState(false);
+  const previousReviewItem = useRef(false);
+  const reviewHeading = useRef(null);
   const assessmentLogger = useMemo(() => getLogger().child({ component: 'card-ladder-assessment' }), []);
   const assessmentRef = useRef(null);
+  const assessmentRefreshButton = useRef(null);
+  const assessmentActionButton = useRef(null);
+  const focusAssessmentAfterPrint = useRef(false);
+  const assessmentHeading = useRef(null);
+  const focusAssessmentAfterRead = useRef(false);
   const assessmentRequest = useRef(null);
+  useLayoutEffect(() => {
+    const hadReviewItem = previousReviewItem.current;
+    previousReviewItem.current = item?.source === 'course-review';
+    if (test || !item || !hadReviewItem || previousReviewItem.current) return;
+    if (assessmentRequest.current) assessmentRequest.current.readFailed = true;
+    setAssessmentReadState('checking');
+    setReviewFinished(true);
+  }, [item, test]);
+  useLayoutEffect(() => { if (reviewFinished) reviewHeading.current?.focus(); }, [reviewFinished]);
   const refreshAssessment = useCallback(() => {
     const request = assessmentRequest.current;
     if (!request || request.cancelled || test || !userId || !deckId) return Promise.resolve();
@@ -631,14 +695,24 @@ export default function CardLadderProgram({ descriptor, api: injected = null, re
         try {
           const reply = await schoolApi.practiceAssessment({ learnerId: userId, deckId });
           if (request.cancelled) return;
-          if (reply.ok) {
-            assessmentRef.current = reply.data; setAssessment(reply.data);
+          if (reply.ok || reply.status === 404) {
+            const progress = reply.ok ? reply.data : null;
+            request.readFailed = false;
+            const button = assessmentRefreshButton.current;
+            focusAssessmentAfterRead.current = Boolean(button && button.ownerDocument.activeElement === button);
+            setAssessmentReadState(null);
+            assessmentRef.current = progress; setAssessment(progress);
             assessmentLogger.debug('school.assessment.refreshed', { learnerId: userId, deckId, unitId: reply.data?.unitId, stage: reply.data?.stage });
+          } else {
+            request.readFailed = true;
+            setAssessmentReadState('failed');
+            assessmentLogger.warn('school.assessment.refresh-failed', { learnerId: userId, deckId, status: reply.status });
           }
         } catch (error) {
           if (!request.cancelled) {
             assessmentLogger.warn('school.assessment.refresh-failed', { learnerId: userId, deckId, error: error.message });
-            setAssessmentNotice('Lesson progress could not refresh. Try again.');
+            request.readFailed = true;
+            setAssessmentReadState('failed');
           }
         }
       } while (request.dirty && !request.cancelled);
@@ -646,12 +720,30 @@ export default function CardLadderProgram({ descriptor, api: injected = null, re
     return request.running;
   }, [test, userId, deckId, assessmentLogger, schoolApi]);
   useEffect(() => {
-    const request = { cancelled: false, running: null, dirty: false };
+    const request = { cancelled: false, running: null, dirty: false, readFailed: false };
     assessmentRequest.current = request;
     assessmentRef.current = null;
-    setAssessment(null); setAssessmentNotice(null); setAssessmentBusy(false);
+    focusAssessmentAfterRead.current = false;
+    focusAssessmentAfterPrint.current = false;
+    setAssessmentPrintedFromStart(false);
+    setAssessment(null); setAssessmentNotice(null); setAssessmentBusy(false); setAssessmentReadState(null); setReviewFinished(false);
     return () => { request.cancelled = true; };
   }, [refreshAssessment]);
+  useLayoutEffect(() => {
+    if (assessmentReadState || !focusAssessmentAfterRead.current) return;
+    focusAssessmentAfterRead.current = false;
+    const target = assessmentHeading.current ?? stageRef.current;
+    if (target && target.ownerDocument.activeElement === target.ownerDocument.body) target.focus();
+  }, [assessmentReadState]);
+  useLayoutEffect(() => {
+    if (assessmentBusy || !focusAssessmentAfterPrint.current) return;
+    focusAssessmentAfterPrint.current = false;
+    const target = assessmentHeading.current ?? stageRef.current;
+    const active = target?.ownerDocument.activeElement;
+    if (target && (active === target.ownerDocument.body || active === assessmentActionButton.current)) {
+      target.focus();
+    }
+  }, [assessmentBusy]);
   useEffect(() => { refreshAssessment(); }, [refreshAssessment, started, item?.id, item?.type, item?.source]);
   useWebSocketSubscription('school', (message) => {
     if (test || message.event !== 'assessment-changed' || message.learnerId !== userId) return;
@@ -675,66 +767,166 @@ export default function CardLadderProgram({ descriptor, api: injected = null, re
     };
   }, [refreshAssessment]);
   const printAssessment = useCallback(async () => {
-    if (!assessment || assessmentBusy || assessment.access?.allowed === false) return;
     const request = assessmentRequest.current;
-    setAssessmentBusy(true);
-    const reply = await schoolApi.printPracticeAssessment({ learnerId: userId, unitId: assessment.unitId });
-    if (!request.cancelled) {
-      setAssessmentBusy(false);
-      setAssessmentNotice(reply.data?.message ?? (reply.ok ? 'Your quiz is ready.' : 'The quiz could not be printed. Try again.'));
-      await refreshAssessment();
+    if (!request || request.cancelled || request.readFailed || request.reviewing || request.printing || !assessment || assessmentBusy || assessment.access?.allowed === false) return;
+    request.printing = true;
+    if (!started && ['quiz_ready', 'retry_ready'].includes(assessment.stage)) setAssessmentPrintedFromStart(true);
+    setAssessmentBusy('print');
+    setAssessmentNotice(null);
+    const failure = { text: 'Couldn’t send your quiz to the printer.', tone: 'error', source: 'print' };
+    try {
+      const reply = await schoolApi.printPracticeAssessment({ learnerId: userId, unitId: assessment.unitId });
+      if (!request.cancelled) {
+        const status = reply.data?.status;
+        const sent = reply.ok && ['issued', 'reprinted', 'debounced'].includes(status);
+        if (sent) {
+          const button = assessmentActionButton.current;
+          focusAssessmentAfterPrint.current = Boolean(button && button.ownerDocument.activeElement === button);
+          setAssessmentNotice({
+            title: status === 'debounced' ? 'Already sent' : 'Sent to printer',
+            text: 'Check the printer and complete your paper quiz.',
+            source: 'print',
+          });
+        } else {
+          const errorText = status === 'print_failed' ? 'The printer didn’t answer.'
+            : status === 'already_done' ? 'This quiz has already been completed.'
+              : reply.data?.error?.message ?? reply.data?.message;
+          setAssessmentNotice({ ...failure, text: errorText || failure.text });
+        }
+      }
+    } catch {
+      if (!request.cancelled) setAssessmentNotice(failure);
+    } finally {
+      if (!request.cancelled) await refreshAssessment();
+      request.printing = false;
+      if (!request.cancelled) setAssessmentBusy(false);
     }
-  }, [assessment, assessmentBusy, userId, refreshAssessment, schoolApi]);
+  }, [assessment, assessmentBusy, userId, started, refreshAssessment, schoolApi]);
   const reviewAssessment = useCallback(async () => {
-    if (!assessment || assessmentBusy || assessment.access?.allowed === false) return;
     const request = assessmentRequest.current;
-    setAssessmentBusy(true);
-    let id = sittingRef.current;
-    if (!id) {
-      // A focused review can start from the course's start card.
-      const reply = await api.open({ userId, deckId, capabilities: { microphone: false } });
+    if (!request || request.cancelled || request.readFailed || request.reviewing || request.printing ||
+      !assessment || assessmentBusy || assessment.access?.allowed === false) return;
+    request.reviewing = true;
+    setAssessmentBusy('review');
+    setAssessmentNotice(null);
+    const fail = (text = 'Couldn’t open the missed-skills review.') => {
+      if (!request.cancelled) setAssessmentNotice({ text, tone: 'error', source: 'review' });
+    };
+    let pendingSitting = null;
+    try {
+      let id = sittingRef.current;
+      if (!id) {
+        const reply = await api.open({ userId, deckId, capabilities: { microphone: false } });
+        if (!reply?.ok || !reply.data?.sittingId) { fail(); return; }
+        pendingSitting = reply.data;
+        id = pendingSitting.sittingId;
+        if (request.cancelled) return;
+      }
+      const reply = await schoolApi.reviewPracticeAssessment({ learnerId: userId, unitId: assessment.unitId, sittingId: id });
       if (request.cancelled) return;
-      if (!reply.ok || !reply.data?.sittingId) { setAssessmentBusy(false); setAssessmentNotice('Card review could not open. Try again.'); return; }
-      id = reply.data.sittingId;
-      sittingRef.current = id; closedRef.current = false;
-      trace.setSitting(id); trace.setPackage(reply.data.package ?? null);
-      setSession({ id, langs: sidesFromOpen(reply.data) });
+      if (!reply?.ok || !reply.data?.item) { fail(reply?.data?.error?.message); return; }
+      if (pendingSitting) {
+        sittingRef.current = id;
+        closedRef.current = false;
+        trace.setSitting(id);
+        trace.setPackage(pendingSitting.package ?? null);
+        setSession({ id, langs: sidesFromOpen(pendingSitting) });
+        pendingSitting = null;
+      }
       show(reply.data.item, reply.data.progress);
+      setReviewFinished(false);
       setStarted(true);
+    } catch {
+      fail();
+    } finally {
+      if (pendingSitting) {
+        try { await api.close(pendingSitting.sittingId, { userId, reason: request.cancelled ? 'unmount' : 'leave' }); }
+        catch { /* A failed cleanup must not strand the review controls. */ }
+      }
+      request.reviewing = false;
+      if (!request.cancelled) setAssessmentBusy(false);
     }
-    const reply = await schoolApi.reviewPracticeAssessment({ learnerId: userId, unitId: assessment.unitId, sittingId: id });
-    if (request.cancelled) return;
-    setAssessmentBusy(false);
-    if (reply.ok && reply.data?.item) { show(reply.data.item, reply.data.progress); setAssessmentNotice(null); }
-    else { setStarted(false); setAssessmentNotice(reply.data?.error?.message ?? 'Review could not start. Try again.'); }
   }, [assessment, assessmentBusy, api, userId, deckId, trace, show, schoolApi]);
 
   /** Any practice item can end the run early: back to the menu. */
   const inPractice = item?.source === 'practice';
   // Not while a held verdict waits for Next: the server has already moved past that item.
   const toMenu = useCallback(() => { if (!pendingItem) respond({ menu: true }); }, [respond, pendingItem]);
-  useCardLadderKeys({ m: toMenu }, { enabled: Boolean(inPractice) && !isTyping(item) });
+  useCardLadderKeys({ m: toMenu }, { enabled: !reviewFinished && Boolean(inPractice) && !isTyping(item) });
   // The error screen's only way out has a key too.
-  useCardLadderKeys({ ' ': onExit, enter: onExit }, { enabled: Boolean(started && error) });
+  const retryOpen = () => {
+    if (opening || busyRef.current) return;
+    if (error?.kind === 'dictation') startDictation('retry', { review: error.review });
+    else if (error?.kind === 'review') reviewFlashcards('retry');
+    else open({ retry: true });
+  };
+  const canRetryOpen = serverUnreachable(error?.status) || error?.status === 500;
+  const retryingOpen = Boolean(error && opening);
+  useEffect(() => {
+    if (!error || opening) return;
+    const button = errorActionRef.current;
+    const active = button?.ownerDocument.activeElement;
+    if (button && (active === button.ownerDocument.body || active === stageRef.current)) button.focus();
+  }, [error, opening]);
+  const errorAction = canRetryOpen ? retryOpen : leave;
+  useCardLadderKeys({ ' ': errorAction, enter: errorAction }, { enabled: Boolean(started && error && !opening) });
 
   // The result card's next step: read once per summary from the board's
   // picture of today, skipping this deck's own (still-pending) disc.
   const onSummary = item?.type === 'summary';
   const nextUp = useMemo(() => (onSummary && !test ? nextAgendaItem(userId, { excludeUnitIds: [unitId] }) : null), [onSummary, test, userId, unitId]);
-  let body = <p className="wl-loading">Loading…</p>;
+  const assessmentHandoff = reviewFinished || !started || ['summary', 'menu'].includes(item?.type);
+  const assessmentJustIssued = assessmentPrintedFromStart && assessment?.stage === 'quiz_issued';
+  const leadWithAssessment = !started && assessment?.access?.allowed !== false &&
+    (assessmentJustIssued || ['quiz_ready', 'retry_ready', 'review'].includes(assessment?.stage));
+  const assessmentPanel = <PracticeAssessmentPanel progress={assessment}
+    busy={busy || Boolean(assessmentBusy)} printing={assessmentBusy === 'print'} reviewing={assessmentBusy === 'review'} onPrint={printAssessment} onReview={reviewAssessment}
+    headingRef={assessmentHeading} refreshRef={assessmentRefreshButton} actionRef={assessmentActionButton} readState={assessmentReadState} onRefresh={() => { setAssessmentReadState('checking'); void refreshAssessment(); }}
+    notice={assessmentNotice} compact={!assessmentHandoff} primary={(leadWithAssessment && !assessmentJustIssued) || (reviewFinished && assessment?.stage === 'retry_ready')} />;
+  const openingTitle = error?.kind === 'dictation' ? 'Couldn’t open dictation'
+    : error?.kind === 'review' ? 'Couldn’t open flashcard review' : 'Couldn’t open your cards';
+  let body = (
+    <section className="wl-item wl-open-state" aria-label="Opening activity">
+      <div className="wl-open-state__card" role="status">
+        <h2>{opening === 'dictation' ? 'Opening dictation…'
+          : opening === 'review' ? 'Opening flashcard review…' : 'Opening your cards…'}</h2>
+        <p>{intro?.course?.title || title}</p>
+      </div>
+    </section>
+  );
   if (!started) {
-    body = <CardLadderStartCard intro={intro} fallbackTitle={title} onStart={start} onDictation={(review) => startDictation('start', { review })} onReview={() => reviewFlashcards('start')} onPosterFailed={posterFailed} />;
+    body = <CardLadderStartCard intro={intro} fallbackTitle={title} onStart={start} onDictation={(review) => startDictation('start', { review })} onReview={() => reviewFlashcards('start')} onPosterFailed={posterFailed}
+      disabled={assessmentBusy === 'review'}
+      startLabel={leadWithAssessment || assessmentReadState || assessment?.stage === 'quiz_issued' ? 'Start cards' : undefined}
+      assessment={leadWithAssessment ? assessmentPanel : null} assessmentPrimary={leadWithAssessment && !assessmentJustIssued} />;
   } else if (error) {
     body = (
-      <div className="wl-item wl-error" role="alert">
-        <p>{error}</p>
-        <TouchButton variant="primary" keyHint="Space" onClick={onExit}>Back</TouchButton>
-      </div>
+      <section className="wl-item wl-open-state" aria-label="Open activity">
+        <div className="wl-open-state__card">
+          <div className="wl-open-state__notice" role={retryingOpen ? 'status' : 'alert'}>
+            <h2>{openingTitle}</h2>
+            <p className={canRetryOpen ? 'wl-open-state__connection' : undefined}>
+              {retryingOpen ? 'Reconnecting to school…' : canRetryOpen
+                ? 'Could not reach school. Choose Try again to reconnect.'
+                : 'This word list is not ready right now.'}
+            </p>
+          </div>
+          <div className="wl-open-state__actions">
+            {canRetryOpen && <SchoolButton ref={errorActionRef} className="wl-open-state__retry wl-drill__forward"
+              density="compact" keyHint={retryingOpen ? null : 'Space'} aria-disabled={retryingOpen || undefined} onClick={retryOpen}>
+              {retryingOpen ? 'Retrying…' : 'Try again'}
+            </SchoolButton>}
+            <SchoolButton ref={canRetryOpen ? undefined : errorActionRef} variant={canRetryOpen ? 'secondary' : 'primary'} className={canRetryOpen ? undefined : 'wl-drill__forward'}
+              density="compact" keyHint={canRetryOpen ? null : 'Space'} onClick={leave}>Back to my day</SchoolButton>
+          </div>
+        </div>
+      </section>
     );
-  } else if (item && session) {
+  } else if (item && session && !opening) {
     // Item ids repeat across sittings: key by sitting too, so a reopen remounts the card.
     const key = `${session.id}:${item.id}`;
-    const common = { item, langs: session.langs, resolveAssetUrl, onRespond: respond, busy, result, onContinue: next, onLayout: handleLayout };
+    const common = { item, langs: session.langs, resolveAssetUrl, onRespond: respond,
+      busy: busy || Boolean(responseFailure), saveFailed: Boolean(responseFailure), result, onContinue: next, onLayout: handleLayout };
     const speaking = { api, sittingId: session.id, userId };
     if (item.type === 'flashcard') body = <FlashcardItem key={key} {...common} />;
     else if (item.type === 'copy') body = <TypedItem key={key} {...common} mode="copy" />;
@@ -745,13 +937,14 @@ export default function CardLadderProgram({ descriptor, api: injected = null, re
     else if (item.type === 'drill-offer') body = <DrillOfferItem key={key} {...common} />;
     else if (item.type === 'match') body = <MatchItem key={key} {...common} />;
     else if (item.type === 'listen') body = <ListenItem key={key} {...common} />;
-    else if (item.type === 'dictation-ready') body = <DictationReadyItem key={key} item={item} onRespond={respond} busy={busy} />;
+    else if (item.type === 'dictation-ready') body = <DictationReadyItem key={key} item={item} onRespond={respond} busy={busy}
+      returnFailed={hint?.step === 'unreachable' && hint.action === 'respond'} />;
     else if (item.type === 'menu') {
       body = (
         <MenuItem
           key={key} item={item} api={api} sittingId={session.id} userId={userId} deckId={deckId}
-          langs={session.langs} onPractice={practiceStarted} onLearnMore={learnMore} onExit={menuDone}
-          dictation={intro?.dictation ?? null} onDictation={startDictation}
+          langs={session.langs} onPractice={practiceStarted} onLearnMore={learnMore} onExit={menuDone} resumeToday={!progress?.doneToday}
+          dictation={intro?.dictation ?? null} onDictation={startDictation} assessment={assessmentPanel}
         />
       );
     } else {
@@ -759,6 +952,7 @@ export default function CardLadderProgram({ descriptor, api: injected = null, re
         <SummaryItem
           key={key} item={item} langs={session.langs} progress={progress} next={nextUp}
           onRespond={respond} onLearnMore={learnMore} busy={busy} onExit={done}
+          notice={hint?.step === 'unreachable' ? hint : null}
           dictation={intro?.dictation ?? null} onDictation={startDictation}
         />
       );
@@ -769,30 +963,78 @@ export default function CardLadderProgram({ descriptor, api: injected = null, re
   const pct = progress?.doneToday ? 100
     : progress?.capMs ? Math.min(100, Math.round((progress.activeMs / progress.capMs) * 100)) : 0;
   const remaining = remainingLabel(progress);
+  const ordinaryDrill = item?.type === 'drill' && item.source !== 'dictation';
+  const matching = item?.type === 'match' || (ordinaryDrill && item.step === 'match');
+  const spelling = ordinaryDrill && item.step === 'tiles';
+  const listening = item?.type === 'listen';
+  const flashcard = item?.type === 'flashcard';
+  const dictationEnd = item?.type === 'dictation-ready';
+  if (reviewFinished) body = (
+    <section className="wl-review-return" aria-label="Missed-skills review result">
+      <h2 ref={reviewHeading} tabIndex={-1}>Finished this review</h2>
+      {assessmentPanel}
+      <SchoolButton variant="secondary" density="compact" onClick={() => setReviewFinished(false)}>Continue cards</SchoolButton>
+    </section>
+  );
+  const hasLocalInstructions = item?.type === 'menu' || matching || spelling || listening || (result && pendingItem && !inDictation);
+  const showStepHint = !onSummary && !dictationEnd && (!hasLocalInstructions || hint?.step === 'unreachable');
+  const headerHint = responseFailure ? null : dictationNotice ?? (showStepHint ? hint : null);
+  const launchState = !started || opening || Boolean(error) || !item;
+  const workspaceClass = ['wl', item?.type === 'menu' && 'wl--menu', ordinaryDrill && 'wl--drill', matching && 'wl--match', spelling && 'wl--tiles', listening && 'wl--listen', flashcard && 'wl--flashcard', onSummary && 'wl--summary', dictationEnd && 'wl--dictation-end', launchState && 'wl--launch', error && 'wl--open-error'].filter(Boolean).join(' ');
+  const retainedRating = SORT_LABELS[responseFailure?.response?.sort];
+  const retryTitle = retainedRating
+    ? (busy ? 'Saving your rating…' : 'Couldn’t save your rating')
+    : matching
+    ? (busy ? 'Saving your matches…' : 'Couldn’t save your matches')
+    : (busy ? 'Sending your answer…' : 'Couldn’t save this answer');
+  const submittedTiles = responseFailure?.response?.tiles;
+  const retainedAnswer = responseFailure?.response?.typed
+    ?? responseFailure?.response?.choice
+    ?? retainedRating
+    ?? (submittedTiles?.length ? submittedTiles.join('') : null)
+    ?? (responseFailure?.response?.dontKnow || submittedTiles ? 'Don’t know' : null);
   return (
-    <CardLadderStage>
+    <CardLadderStage actions={responseFailure && (
+      <div className="wl-response-retry">
+        <div role={busy ? 'status' : 'alert'} className="wl-response-retry__copy">
+          <strong>{retryTitle}</strong>
+          {retainedAnswer ? <p className="wl-response-retry__answer">{retainedRating ? 'Your rating: ' : 'Your answer: '}<b lang={responseFailure.response.typed || submittedTiles?.length ? session?.langs?.target : undefined}>
+            {retainedAnswer}
+          </b></p> : <p>Your work is still here.</p>}
+        </div>
+        <SchoolButton ref={retryResponseRef} variant="secondary" density="compact" aria-disabled={busy || undefined} aria-busy={busy || undefined}
+          onClick={() => respond(responseFailure.response, responseFailure.meta, true)}>
+          {busy ? 'Saving…' : 'Try saving again'}
+        </SchoolButton>
+      </div>
+    )}>
       {/* How the child acts, noted centrally (spec §8 input): a touch on any
           button, or an Enter that submits a field (which useCardLadderKeys
           never sees). Keys it maps note themselves. Nothing here logs. */}
       <div
-        className="wl" ref={stageRef} tabIndex={-1}
+        className={workspaceClass} ref={stageRef} tabIndex={-1} data-response-failure={responseFailure ? 'true' : undefined}
         onPointerDownCapture={() => noteInput('touch')}
         onKeyDownCapture={(event) => { if (event.key === 'Enter') noteKeyEvent(event); }}
       >
         {test && <div className="wl-test-banner" role="note">TEST — nothing is saved</div>}
-        <CardLadderHeader
-          trail={trail}
-          onExit={leave}
-          timePct={pct}
-          hint={dictationNotice ?? hint}
-          right={inDictation
-            ? <TouchButton variant="secondary" disabled={busy || Boolean(pendingItem)} onClick={stopDictation}>Stop for now</TouchButton>
-            : inPractice
-              ? <TouchButton variant="secondary" keyHint="M" disabled={busy || Boolean(pendingItem)} onClick={toMenu}>Menu</TouchButton>
-              : <p className="wl-header__piles">{remaining}</p>}
-        />
-        <main className="wl-main">{body}</main>
-        {(!started || ['summary', 'menu'].includes(item?.type) || ['quiz_ready', 'retry_ready', 'completed', 'quiz_issued'].includes(assessment?.stage)) && <PracticeAssessmentPanel progress={assessment} busy={busy || assessmentBusy} onPrint={printAssessment} onReview={reviewAssessment} notice={assessmentNotice} />}
+        {!error && (
+          <CardLadderHeader
+            trail={reviewFinished ? { steps: [], current: null, subLine: 'Missed-skills review' } : trail}
+            onExit={leave}
+            timePct={reviewFinished || item?.source === 'course-review' ? null : pct}
+            hint={reviewFinished ? null : headerHint}
+            right={reviewFinished ? null : inDictation
+              ? <TouchButton variant="secondary" disabled={busy || Boolean(pendingItem) || Boolean(responseFailure)} onClick={stopDictation}>Stop for now</TouchButton>
+              : inPractice
+                ? <TouchButton variant="secondary" keyHint="M" disabled={busy || Boolean(pendingItem) || Boolean(responseFailure)} onClick={toMenu}>Menu</TouchButton>
+                : remaining && <p className="wl-header__piles">{remaining}</p>}
+          />
+        )}
+        <main className={assessmentHandoff ? 'wl-main wl-main--handoff' : 'wl-main'}>
+          {body}
+          {!error && !opening && assessmentHandoff && !reviewFinished && !leadWithAssessment && item?.type !== 'menu' && assessmentPanel}
+        </main>
+        {!error && !opening && !assessmentHandoff && item?.source !== 'dictation' && assessmentPanel}
       </div>
     </CardLadderStage>
   );

@@ -58,7 +58,7 @@ describe('LaunchCard — preview mode is inert', () => {
     render(<LaunchCard card={card} preview onAction={noop} onConfirm={noop} onExit={noop} />);
     expect(screen.getByTestId('selfservice-card')).toHaveAttribute('data-preview', 'true');
     expect(screen.getByTestId('selfservice-preview-banner')).toHaveTextContent(/preview/i);
-    expect(screen.getByTestId('selfservice-preview-banner')).toHaveTextContent(/nothing here is live/i);
+    expect(screen.getByTestId('selfservice-preview-banner')).toHaveTextContent(/read-only view/i);
   });
 
   it('the only live control is the way out of the preview, and it sits outside the card body', () => {
@@ -102,7 +102,8 @@ describe('LaunchCard — a refused preview still says something', () => {
       <LaunchCard card={refused} preview view="sentence" sentence={refused.sentence} onAction={noop} onConfirm={noop} onExit={onExit} />,
     );
     expect(screen.getByRole('status')).toHaveTextContent('That preview link could not be read.');
-    fireEvent.click(screen.getByTestId('selfservice-done'));
+    expect(screen.queryByTestId('selfservice-done')).toBeNull();
+    fireEvent.click(screen.getByTestId('selfservice-preview-leave'));
     expect(onExit).toHaveBeenCalled();
   });
 });

@@ -1,3 +1,4 @@
+import { SchoolActivityFrame } from '../portal/SchoolActivityFrame.jsx';
 import { useSchoolCommandListener } from '../portal/useSchoolCommands.js';
 import { useSchoolApi } from '../runtime/useSchoolApi.js';
 import { SchoolButton } from '../portal/SchoolButton.jsx';
@@ -14,7 +15,15 @@ const TURN_CONTROLS = new Set(['skip', 'explain', 'challenge']);
  * sequence contract as SchoolCalc; no subject or calculator knowledge lives
  * here. A retry always replays the exact retained payload.
  */
-export default function AdaptiveTutorPanel({ sessionId, learnerId, onExit }) {
+export default function AdaptiveTutorPanel(props) {
+  return (
+    <SchoolActivityFrame className="school-tutor-frame">
+      <AdaptiveTutorContent {...props} />
+    </SchoolActivityFrame>
+  );
+}
+
+function AdaptiveTutorContent({ sessionId, learnerId, onExit }) {
   const schoolApi = useSchoolApi();
   const [session, setSession] = useState(null);
   const [connection, setConnection] = useState('connecting');
@@ -147,11 +156,8 @@ export default function AdaptiveTutorPanel({ sessionId, learnerId, onExit }) {
   return (
     <section className="school-tutor" aria-label="Adaptive tutor">
       <header className="school-tutor__header">
-        <div>
-          <span className="school-tutor__eyebrow">Guided follow-up</span>
-          <h2>Adaptive tutor</h2>
-        </div>
-        <SchoolButton variant="plain" type="button" className="school-tutor__back" onClick={onExit}>Back to progress</SchoolButton>
+        <h2>Adaptive tutor</h2>
+        {!terminal && <SchoolButton variant="secondary" density="compact" type="button" onClick={onExit}>Back to progress</SchoolButton>}
       </header>
 
       <div className={`school-tutor__connection is-${connection}`} role="status" aria-live="polite">
@@ -159,12 +165,11 @@ export default function AdaptiveTutorPanel({ sessionId, learnerId, onExit }) {
         {connectionCopy(connection)}
       </div>
 
-      {session && (
+      {session && !terminal && (
         <div className="school-tutor__mastery">
-          <span>Mastery</span>
-          <strong>{session.masteryPercent}%</strong>
-          <progress max="100" value={session.masteryPercent} aria-label="Tutor mastery" />
+          <span>Mastery <strong>{session.masteryPercent}%</strong></span>
           <small>Goal {session.targetPercent}%</small>
+          <progress max="100" value={session.masteryPercent} aria-label="Tutor mastery" />
         </div>
       )}
 
@@ -173,7 +178,7 @@ export default function AdaptiveTutorPanel({ sessionId, learnerId, onExit }) {
       {!session && (
         <div className="school-tutor__empty">
           <p>{connection === 'connecting' ? 'Loading your saved place…' : 'Your saved tutor session is still on the server.'}</p>
-          {connection !== 'connecting' && <SchoolButton variant="plain" type="button" onClick={() => refresh()}>Reconnect</SchoolButton>}
+          {connection !== 'connecting' && <SchoolButton variant="secondary" density="compact" type="button" onClick={() => refresh()}>Reconnect</SchoolButton>}
         </div>
       )}
 
@@ -181,7 +186,7 @@ export default function AdaptiveTutorPanel({ sessionId, learnerId, onExit }) {
         <article className="school-tutor__turn">
           <h3>Work through the concepts that need another look?</h3>
           <p>This is optional. Your quiz score stays unchanged, and you can pause at any time.</p>
-          <SchoolButton variant="plain" type="button" className="school-tutor__primary" disabled={busy} onClick={() => act('start')}>
+          <SchoolButton variant="primary" type="button" busy={busy} onClick={() => act('start')}>
             Start tutoring
           </SchoolButton>
         </article>
@@ -198,9 +203,9 @@ export default function AdaptiveTutorPanel({ sessionId, learnerId, onExit }) {
         <article className="school-tutor__turn">
           <p className="school-tutor__explanation">{currentTurn.body}</p>
           <h3>{currentTurn.prompt}</h3>
-          <div className="school-tutor__choices" aria-label="Tutor choices">
+          <div className="school-tutor__choices" role="group" aria-label="Tutor choices">
             {currentTurn.choices.map((choice) => (
-              <SchoolButton variant="plain"
+              <SchoolButton variant="choice"
                 key={choice.id}
                 type="button"
                 disabled={busy}
@@ -211,32 +216,41 @@ export default function AdaptiveTutorPanel({ sessionId, learnerId, onExit }) {
             ))}
           </div>
           <div className="school-tutor__controls" aria-label="Tutor controls">
-            {controls.has('explain') && <SchoolButton variant="plain" type="button" disabled={busy} onClick={() => act('explain')}>Explain another way</SchoolButton>}
-            {controls.has('skip') && <SchoolButton variant="plain" type="button" disabled={busy} onClick={() => act('skip')}>Skip this check</SchoolButton>}
-            {controls.has('challenge') && <SchoolButton variant="plain" type="button" disabled={busy} onClick={() => act('challenge')}>I know this</SchoolButton>}
-            {controls.has('stop') && <SchoolButton variant="plain" type="button" className="is-stop" disabled={busy} onClick={() => act('cancel')}>Stop tutoring</SchoolButton>}
+            {controls.has('explain') && <SchoolButton variant="secondary" density="compact" type="button" disabled={busy} onClick={() => act('explain')}>Explain another way</SchoolButton>}
+            {controls.has('skip') && <SchoolButton variant="secondary" density="compact" type="button" disabled={busy} onClick={() => act('skip')}>Skip this check</SchoolButton>}
+            {controls.has('challenge') && <SchoolButton variant="secondary" density="compact" type="button" disabled={busy} onClick={() => act('challenge')}>I know this</SchoolButton>}
           </div>
         </article>
       )}
 
       {session?.status === 'active' && !currentTurn && !pending && (
-        <div className="school-tutor__empty"><p>Waiting for the next saved turn.</p><SchoolButton variant="plain" type="button" onClick={() => refresh()}>Reconnect</SchoolButton></div>
+        <div className="school-tutor__empty"><p>Waiting for the next saved turn.</p><SchoolButton variant="secondary" density="compact" type="button" onClick={() => refresh()}>Reconnect</SchoolButton></div>
       )}
 
       {pending && (
         <div className="school-tutor__pending">
           <span>The current action is retained until the server acknowledges it.</span>
-          <SchoolButton variant="plain" type="button" disabled={connection === 'sending'} onClick={() => send(pending)}>Retry now</SchoolButton>
+          <SchoolButton variant="secondary" density="compact" type="button" busy={connection === 'sending'} onClick={() => send(pending)}>Retry now</SchoolButton>
         </div>
       )}
 
-      {terminal && <TerminalSummary session={session} />}
-      <p className="school-tutor__pause-note">Leaving this screen pauses; it does not discard your place.</p>
+      {terminal
+        ? <TerminalSummary session={session} onExit={onExit} />
+        : (
+          <footer className="school-tutor__session-actions">
+            <p className="school-tutor__pause-note">You can leave and pick up here later.</p>
+            {session?.status === 'active' && currentTurn && controls.has('stop') && (
+              <SchoolButton variant="plain" density="compact" type="button" disabled={busy} onClick={() => act('cancel')}>
+                <span>Stop tutoring</span>
+              </SchoolButton>
+            )}
+          </footer>
+        )}
     </section>
   );
 }
 
-function TerminalSummary({ session }) {
+function TerminalSummary({ session, onExit }) {
   const summary = session.terminalSummary;
   const title = {
     mastered: 'Mastery reached', improved: 'Progress improved',
@@ -251,6 +265,7 @@ function TerminalSummary({ session }) {
           {summary.remainingConceptIds.length > 0 && <p>Review next: {summary.remainingConceptIds.join(', ')}</p>}
         </>
       )}
+      <SchoolButton variant="primary" type="button" onClick={onExit}>Back to progress</SchoolButton>
     </article>
   );
 }

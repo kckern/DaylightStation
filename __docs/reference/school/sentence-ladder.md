@@ -443,7 +443,7 @@ could not do was ask for the sentence they had just heard one more time.
 
 Dictation hides the sentence — recalling it is the task. Interpretation shows
 it — rendering meaning is the task. The prompt plays once on arrival and again
-on Tab, on the Play control, or after a long enough silence to mean "stuck";
+on F8, on the Play control, or after a long enough silence to mean "stuck";
 it does not loop, and a Stop sits beside Play for as long as anything sounds.
 In `copy` mode the target script is revealed one glyph ahead of what has been
 typed correctly, so a child learning the script can practise entering it
@@ -486,7 +486,7 @@ edited) and shows it beside the answer — *You typed* / *You said*, then *The
 answer* — right or wrong, with the characters they share lit in the accent
 (`textDiff.js` `matchParts`, case-insensitive). What differs is left plain:
 the panel is "see how close you got", not a red pen. Space, Enter or
-Continue then commits exactly what they wrote, with its `method`; Tab plays
+Continue then commits exactly what they wrote, with its `method`; F8 plays
 the sentence again. The field is gone once the answer is on screen, as after a
 reveal, so the answer can never be typed back in as theirs, and no key
 changes or discards what they wrote. The two are logged apart:
@@ -635,7 +635,7 @@ otherwise return the words as heard, wrong grammar and all.
 
 ### Recording
 
-**Ruling, 2026-09-23 owner:** Space pauses to chunk; Tab never destroys; ←
+**Ruling, 2026-09-23 owner:** Space pauses to chunk; F8 never destroys; ←
 start over; Backspace redo chunk; silence auto-stop.
 
 A learner says the sentence in chunks they choose — listen, stop the sound
@@ -650,13 +650,13 @@ Space ─▶ the chunk plays straight back ─▶ Space: on from where it paused
 | Key | Does | Never |
 |---|---|---|
 | **Space** | forward: *Play* → *Pause here* (while the sentence sounds) → *Stop* → *Next* (on from the pause) → *Join* (after the last chunk) → *Keep* | destroys anything |
-| **Tab** | hear it again: the sentence (or the chunk's span); with a take, span then take. **At a live mic it stops the take, keeps it, and plays span + take** | throws a take away |
+| **F8** | hear it again: the sentence (or the chunk's span); with a take, span then take. **At a live mic it stops the take, keeps it, and plays span + take** | throws a take away |
 | **Backspace** | redo this chunk — its span, the ding, the mic; other chunks kept. With no chunks, record again | touches other chunks |
 | **←** | start over: every chunk dropped, the sentence from the top | — |
 | **Enter** | done: join what has been said, even mid-sentence. With no chunks, as Space | cuts |
 | **→** | pause here — the old key, an alias of Space while the sentence sounds | — |
 | tap a **segment** | redo that chunk | — |
-| **Shift+Tab** | hear the meaning — or, **in chunk mode**, the whole sentence from the top (a listen: allowed wherever hearing is, never at a live mic or while the prompt sounds); the sentence line carries the hint on a keyboard device | destroys anything |
+| **Shift+F8** | hear the meaning — or, **in chunk mode**, the whole sentence from the top (a listen: allowed wherever hearing is, never at a live mic or while the prompt sounds); the sentence line carries the hint on a keyboard device | destroys anything |
 
 **The take plays to its end (owner ruling 2026-11-20).** While the learner's
 own take (or chunk) plays back, the rung is frozen: every key and tile is
@@ -670,7 +670,7 @@ a refused `play()`, or after the take's own length plus 2.5 s
 (`PLAYBACK_GRACE_MS`; 20 s when the length is unknown), logged as
 `outcome: timeout`.
 
-**Tab at a live mic stops and keeps rather than being ignored.** A child who
+**F8 at a live mic stops and keeps rather than being ignored.** A child who
 presses "hear it again" and hears nothing presses it again; on seq 16 that
 was three presses in 5s, and until this ruling each one threw the take away
 and reopened the mic. Stopping keeps what was said and answers the press.
@@ -690,7 +690,7 @@ seq 16 a chunk ran 16.5s, 11.3s of it trailing silence.
 **The chunk bar** sits under the sentence: one segment per chunk, sized by its
 span of the model once the sentence's length is known. Filled = said, lit =
 in hand, empty = still to do. Each segment is a thumb-tall button that redoes
-its chunk. On a keyboard device each tile carries its key (`Space`, `Tab`,
+its chunk. On a keyboard device each tile carries its key (`Space`, `F8`,
 `⌫`, `←`, `Enter`); a touch panel is not shown keys it does not have.
 
 The learner records from what they heard, not from the text, which is why the
@@ -701,7 +701,7 @@ need it. A denied microphone is recorded and the rung steps aside.
 
 **The meaning is on screen, small, above the sentence.** It is there for
 reinforcement and is never played unless asked for. Tapping either line plays
-that line (Shift+Tab plays the meaning), except while the learner is speaking
+that line (Shift+F8 plays the meaning), except while the learner is speaking
 or the prompt is already sounding.
 
 ### Recording in pieces
@@ -767,14 +767,13 @@ Each line of text on screen can be tapped to hear it. A tap never credits
 anything; repetition's credit belongs to the full source–target–target pass.
 Dictation shows the meaning above the strip, and a tap on the strip replays the
 sentence. Interpretation shows only the target sentence, because the meaning is
-the answer. The lines are buttons with `tabIndex -1`: Tab never lands on them,
-because Tab means "hear it again".
+the answer. The lines can be tapped, and the playback control and F8 provide keyboard access.
 
 ### Speaking an interpretation
 
 **F2** starts and stops a spoken answer, and so does the Speak control. While
 recording, **Enter** finishes the take instead of handing in whatever the field
-already held. Nothing is handed in during transcription. **Tab** during a take
+already held. Nothing is handed in during transcription. **F8** during a take
 throws it away unsent, then plays the sentence, so no audio ever plays into an
 open mic. A take shorter than `MIN_SPEAK_MS` (700ms) is never sent, and the
 learner is told it was too quick. The server treats a tap-sized upload, or the
@@ -790,7 +789,7 @@ lap never has to reach for the glass. The keys are the same on every rung:
 keyboard focus on arrival so a key pressed straight after the tap that opened
 it acts on the rung rather than re-pressing that button.
 
-| Where | Space / Enter | Backspace | Arrows | Tab / Shift+Tab | F-keys |
+| Where | Space / Enter | Backspace | Arrows | F8 / Shift+F8 | F-keys |
 |---|---|---|---|---|---|
 | repetition | play; stop while sounding; Next once held | play again | ← play again · → Next | hear the sentence / the meaning | — |
 | dictation | Space is a space; Enter submits | edits the answer | edit the answer | replay / hear the meaning | F1 peek (copy mode), F6 IME |
@@ -798,12 +797,10 @@ it acts on the rung rather than re-pressing that button.
 | recording | start; stop the take; keep it (in pieces: the rest / Finish) | record again (in pieces: redo this piece) | → cut here, record in pieces | replay (restarts a take in progress; with a finished take, sentence then take) / hear the meaning | — |
 | the shell | on the day-complete panel: Done, or Start the next day | — | ↑ ↓ walk the rungs and the Review shelf · → Start the next day | — | — |
 
-None of these fire while a button or field has focus; a focused control keeps
-its own keys. Tab is the exception: on a rung it is always "hear it again",
-never focus movement. Every step of a day, including starting another one, can
-be done without touching the screen. Shortcut hints are shown only where a hardware keyboard is
-present — instructions for keys a touch panel does not have are worse than
-none.
+Tab and Shift+Tab move focus between controls. F8 and Shift+F8 can replay
+audio with a control or answer field focused. Space and Enter keep their native
+behavior on focused buttons. Answer fields also support their entry shortcuts.
+Shortcut hints are displayed when a hardware keyboard is detected.
 
 ### Sound
 
@@ -1088,7 +1085,7 @@ is the word ladder's (`Programs/shared/traceStamp.js`); a gap in `traceSeq`
 in the store is a `debug` event that never left the tablet.
 
 **Every capture line says what drove it.** `via` is `key:Space`,
-`key:Enter`, `key:Tab`, `key:Shift+Tab`, `key:Backspace`, `key:ArrowRight`, `key:ArrowLeft`,
+`key:Enter`, `key:F8`, `key:Shift+F8`, `key:Backspace`, `key:ArrowRight`, `key:ArrowLeft`,
 `touch`, or `auto` (the rung acting alone: the mic opening after the ding, a
 playback ending, the silent warning). It is set in one place — the rung's
 `dispatch`, which every key and tile goes through. `phase` is the rung's phase
@@ -1108,7 +1105,7 @@ playback ending, the silent warning). It is set in one place — the rung's
 | `silent-warning` / `silent-cleared` | `piece?, afterMs` — once each per take, never per frame |
 | `piece-next` / `piece-redo` / `piece-resume` | `piece` |
 | `retake` | `joined?` |
-| `compare` / `hear` | `from, piece?, what?` — Tab; `hear` at a live mic stops and keeps the take |
+| `compare` / `hear` | `from, piece?, what?` — F8; `hear` at a live mic stops and keeps the take |
 | `restart` | `from, pieces` — ← start over, the chunks dropped |
 | `auto-stop` | `piece?, silentMs, afterMs` — silence after speech ended the take (`via: auto`) |
 | `replay-restart` | `from, piece?` — the pre-2026-09-23 destructive Tab; no longer emitted, still rendered by the trace for old sittings |

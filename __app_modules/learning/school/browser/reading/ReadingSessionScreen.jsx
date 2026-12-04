@@ -1,3 +1,5 @@
+import Icon from '../home/icons/Icon.jsx';
+import { SchoolActivityFrame } from '../portal/SchoolActivityFrame.jsx';
 import { SchoolSurfaceProvider } from '../portal/SchoolSurface.jsx';
 /**
  * ReadingSessionScreen — the `school-reading` widget on the living-room TV.
@@ -41,7 +43,7 @@ import { playScanCeremonyTone } from "../selfService/scanCeremonySound.js";
 import { useReadingSession, DEFAULT_CONFIRM_MS } from "./useReadingSession.js";
 import { readingLog } from "./readingLog.js";
 import { bookCover, bookInfo } from "./bookCovers.js";
-import ReadingPips from "./ReadingPips.jsx";
+import ReadingPips, { MAX_PIPS } from "./ReadingPips.jsx";
 import StreakWall from "./StreakWall.jsx";
 import { useMediaClockState } from "../../../../../__capabilities/playback/browser/player-support/useMediaClock.js";
 // SIDE-EFFECT IMPORT, AND IT IS LOAD-BEARING. `SurroundHost` is what imports
@@ -314,7 +316,8 @@ function EmptySlot({ live, idleTimeoutMs = null }) {
       style={timed ? { '--slot-idle-ms': idleTimeoutMs } : undefined}
     >
       <div className="reading-session__recent-cover reading-session__slot-well" aria-hidden="true" />
-      <span className="reading-session__recent-title" />
+      {live && <span className="reading-session__slot-icon" aria-hidden="true"><Icon name="barcode" /></span>}
+      <span className="reading-session__recent-title">{live ? 'Next story' : null}</span>
     </li>
   );
 }
@@ -330,14 +333,16 @@ function RecentDay({ group, studyDay, slots = 0, idleTimeoutMs = null }) {
   const books = (group?.books ?? []).filter((b) => b?.title);
   if (books.length === 0 && slots === 0) return null;
   return (
-    <section className="reading-session__recent-day-group" data-testid="reading-recent-day">
-      <h4 className="reading-session__recent-day">{recentDayLabel(group.studyDay, studyDay)}</h4>
+    <section className="reading-session__recent-day-group" data-testid="reading-recent-day"
+      data-today={group.studyDay === studyDay ? 'true' : undefined}>
+      <h2 className="reading-session__recent-day">{recentDayLabel(group.studyDay, studyDay) || 'Today'}</h2>
       <ul className="reading-session__recent-list" data-count={books.length + slots}>
+        {slots > 0 && <EmptySlot live idleTimeoutMs={idleTimeoutMs} />}
         {books.map((read, index) => (
           <RecentBook key={`${read.contentId ?? read.title ?? 'book'}-${index}`} read={read} />
         ))}
-        {Array.from({ length: slots }, (_, i) => (
-          <EmptySlot key={`slot-${i}`} live={i === 0} idleTimeoutMs={idleTimeoutMs} />
+        {Array.from({ length: Math.max(0, slots - 1) }, (_, i) => (
+          <EmptySlot key={`slot-${i + 1}`} live={false} />
         ))}
       </ul>
     </section>
@@ -414,16 +419,15 @@ function DoneBook({ book }) {
   // Newest first, capped: a favourite read five times should say so without
   // becoming a column of numbers.
   const times = (Array.isArray(book?.at) ? book.at : []).map(clockTime).filter(Boolean).slice(0, 3);
+  const details = book?.times > times.length ? [...times, `${book.times} reads`] : times;
 
   return (
     <li className="reading-session__done-book" data-testid="reading-done-book">
       <div className="reading-session__done-cover">
         {cover ? <img src={cover} alt="" /> : <div className="reading-session__recent-spine" aria-hidden="true" />}
       </div>
-      <span className="reading-session__done-times">
-        {times.join(' · ')}
-        {book?.times > times.length ? ` +${book.times - times.length}` : ''}
-      </span>
+      <span className="reading-session__done-title">{book.title}</span>
+      {details.length > 0 && <span className="reading-session__done-times">{details.join(' · ')}</span>}
     </li>
   );
 }
@@ -432,6 +436,10 @@ function DoneBook({ book }) {
  *  not by a socket event, so a screen-level test cannot reach it. */
 export function Ceremony({ tier, name, learner, pick, summary }) {
   const day = tier === 'day';
+  const aboveGoal = day && summary?.target > 0 && summary.count > summary.target;
+  const goalLabel = aboveGoal
+    ? `${summary.count} stories today · ${summary.count - summary.target} above goal`
+    : summary?.progressLabel;
   const todaysBooks = day
     ? ((summary?.recentDays ?? []).find((g) => g.studyDay === summary?.studyDay)?.books ?? [])
     : [];
@@ -442,39 +450,42 @@ export function Ceremony({ tier, name, learner, pick, summary }) {
       data-testid={day ? 'reading-celebrate' : 'reading-book-done'}
       data-tier={tier}
     >
-      {day ? (
-        <div className="reading-session__who">
-          <ProfileAvatar id={learner?.id} name={name || learner?.id} size={256} />
+      <header className="reading-session__completion">
+        {day && (name || learner?.id) && (
+          <div className="reading-session__who">
+            <ProfileAvatar id={learner?.id} name={name || learner?.id} size={256} />
+          </div>
+        )}
+        {!day && pick?.image && <img className="reading-session__book-done-cover" src={pick.image} alt="" />}
+        <div className="reading-session__completion-copy">
+          {name && <p className="reading-session__completion-name">{name}</p>}
+          <h1 className="reading-session__book-done-headline">
+            {day ? 'Today’s reading goal is complete' : 'Story finished'}
+          </h1>
+          {!day && pick?.title && <p className="reading-session__completion-title">{pick.title}</p>}
+          {goalLabel && summary.target >= 1 && summary.target <= MAX_PIPS && (
+            <p className="reading-session__hint" aria-hidden="true">{goalLabel}</p>
+          )}
+          <ReadingPips
+            count={summary?.count}
+            target={summary?.target}
+            label={goalLabel}
+            className="reading-session__pips"
+            testId={day ? 'reading-celebrate-count' : 'reading-book-done-count'}
+          />
         </div>
-      ) : null}
-
-      <h1 className={day ? 'reading-session__ask' : 'reading-session__book-done-headline'}>
-        {day
-          ? `Great reading${name ? `, ${name}` : ''}!`
-          : (name ? `Nice reading, ${name}!` : 'Nice reading!')}
-      </h1>
-
-      {/* Tier `book` shows the ONE cover that just landed; tier `day` shows
-          everything today, which is a different question. */}
-      {!day && pick?.image
-        ? <img className="reading-session__book-done-cover" src={pick.image} alt="" />
-        : null}
+      </header>
 
       {day && todaysBooks.length > 0 ? (
-        <ul className="reading-session__done-books" data-testid="reading-done-books">
-          {todaysBooks.map((book, index) => (
-            <DoneBook key={`${book.contentId ?? book.title ?? 'book'}-${index}`} book={book} />
-          ))}
-        </ul>
+        <section className="reading-session__completed-books" aria-label="Today’s stories">
+          <h2>Today’s stories</h2>
+          <ul className="reading-session__done-books" data-testid="reading-done-books">
+            {todaysBooks.map((book, index) => (
+              <DoneBook key={`${book.contentId ?? book.title ?? 'book'}-${index}`} book={book} />
+            ))}
+          </ul>
+        </section>
       ) : null}
-
-      <ReadingPips
-        count={summary?.count}
-        target={summary?.target}
-        label={summary?.progressLabel}
-        className="reading-session__pips"
-        testId={day ? 'reading-celebrate-count' : 'reading-book-done-count'}
-      />
 
       {/* J7, and ONLY here. A streak wall is for lingering over: eight states
           encoded as colour with no key, and a month to read them across. The
@@ -482,9 +493,12 @@ export function Ceremony({ tier, name, learner, pick, summary }) {
           question and wants an answer — so the wall moved to the close, which
           is the moment there is nothing left to do but look. It is also the
           only moment a child sees today's square turn green. */}
-      {day ? (
-        <StreakWall days={summary?.streak} studyDay={summary?.studyDay} className="reading-session__streak" />
-      ) : null}
+      {day && summary?.streak?.length > 0 && (
+        <div className="reading-session__streak-section">
+          <h2>Stories per day</h2>
+          <StreakWall days={summary.streak} studyDay={summary.studyDay} className="reading-session__streak" />
+        </div>
+      )}
     </div>
   );
 }
@@ -528,13 +542,19 @@ function SuggestedBook({ book }) {
  * playing (the D12 adoption path), where a row of 24vh covers would bury the
  * story the child is watching.
  */
-function Notice({ notice, compact = false }) {
+function Notice({ notice, compact = false, learnerName = null, primary = false }) {
   if (!notice) return null;
   const suggestions = Array.isArray(notice.suggestions) ? notice.suggestions : [];
+  const Heading = primary ? 'h1' : 'h2';
   return (
-    <div className={`reading-session__notice reading-session__notice--${notice.tone}`} role="status" data-testid="reading-notice">
-      <strong>{notice.title}</strong>
-      {notice.detail ? <span>{notice.detail}</span> : null}
+    <div className={`reading-session__notice reading-session__notice--${notice.tone}`} data-testid="reading-notice">
+      {learnerName && <p className="reading-session__completion-name">{learnerName}</p>}
+      <div className="reading-session__notice-copy" role="status">
+        <Heading>{notice.title}</Heading>
+        {suggestions.length > 0
+          ? <p>{compact ? 'Tap one of these cards on the reader.' : 'Tap one of these book cards on the reader.'}</p>
+          : notice.detail && <p>{notice.detail}</p>}
+      </div>
       {/* A refused book offers the ones that WOULD be read — as covers, because
           the child choosing cannot read the titles. */}
       {suggestions.length ? (
@@ -756,129 +776,134 @@ export function ReadingSessionScreen({ location = 'livingroom', confirmMs = DEFA
     showOverlay(Notice, { notice: session.notice }, { mode: 'toast', timeout: 7000 });
   }, [session.notice, session.view, showOverlay]);
 
-  const { view, learner, summary, pick, notice, idleTimeoutMs, confirmRemainingMs, confirmTotalMs } = session;
+  return <ReadingSessionView session={session} />;
+}
 
-  // The whole screen belongs to the menu when nobody is standing at the reader,
-  // and to the Player once a story is up.
-  //
-  // ONE EXCEPTION, AND IT IS THE POINT OF D2: a card REFUSED because unrelated
-  // content is playing opens no session, so `view` never leaves `idle` — and
-  // without this branch the child would tap, be refused, and see nothing at
-  // all. The notice renders alone, over whatever is playing, and takes itself
-  // away again; nothing else about the screen moves, because the whole promise
-  // of the refusal is that the movie keeps playing.
-  if (view === 'idle') {
-    if (!notice) return null;
-    return (
-      <div className="reading-session-layer"><SchoolSurfaceProvider surfaceId="reading" density="touch"><div className="reading-session reading-session--idle" data-testid="reading-session" data-view="idle">
-        <Notice notice={notice} compact />
-      </div></SchoolSurfaceProvider></div>
-    );
-  }
-  if (view === 'playing') return null;
+// UI shared by the live widget and the screen layout fixture. Playback
+// attaches through the screen overlay while the interstitial is absent.
+export function ReadingSessionView({ session }) {
+  const { view, learner, summary, pick, notice, idleTimeoutMs, confirmRemainingMs, confirmTotalMs,
+    windDownSeconds, windDownTotalSeconds, windDownFailed } = session;
+  if (view === 'playing' || (view === 'idle' && !notice)) return null;
 
   const name = learner?.name || null;
-  const elapsed = (confirmRemainingMs !== null && confirmTotalMs > 0)
-    ? Math.min(1, Math.max(0, 1 - confirmRemainingMs / confirmTotalMs))
-    : 0;
+  const seconds = Number.isFinite(confirmRemainingMs) ? Math.ceil(Math.max(0, confirmRemainingMs) / 1000) : null;
+  const remaining = Number.isFinite(confirmRemainingMs) && confirmTotalMs > 0
+    ? Math.min(1, Math.max(0, confirmRemainingMs / confirmTotalMs))
+    : 1;
+  const startLabel = seconds > 0
+    ? `Starts in ${seconds} ${seconds === 1 ? 'second' : 'seconds'}`
+    : 'Starting your story…';
 
   return (
-    <div className="reading-session-layer"><SchoolSurfaceProvider surfaceId="reading" density="touch"><div className={`reading-session reading-session--${view}`} data-testid="reading-session" data-view={view}>
-      <Notice notice={notice} />
+    <div className={`reading-session-layer${view === 'idle' ? ' reading-session-layer--notice' : ''}`}>
+      <SchoolSurfaceProvider surfaceId="reading" density="touch">
+        <div className={`reading-session reading-session--${view}`} data-testid="reading-session" data-view={view}
+          data-notice={notice ? 'true' : undefined}>
+          <SchoolActivityFrame layout="focus" className="reading-session__frame"
+            contentLabel={view === 'open' && summary && !notice ? 'Reading session' : undefined}
+            header={view === 'open' && !notice ? (
+              <header className="reading-session__prompt" data-testid="reading-prompt">
+                <div className="reading-session__who">
+                  <ProfileAvatar id={learner?.id} name={name || learner?.id} size={256} />
+                  {name && <p className="reading-session__name">{name}</p>}
+                </div>
+                <div className="reading-session__prompt-copy">
+                  <h1 className="reading-session__ask">What do you want to read today?</h1>
+                  <p className="reading-session__prompt-instruction">Tap a book card on the reader to start</p>
+                </div>
+              </header>
+            ) : null}>
+            <Notice notice={notice} compact={view === 'idle'} primary={view === 'open'}
+              learnerName={view === 'open' ? name : undefined} />
 
-      {view === 'picking' && pick ? (
-        <div className="reading-session__pick" data-testid="reading-pick">
-          <div className="reading-session__cover">
-            {pick.image
-              ? <img src={pick.image} alt={pick.title || 'The book you picked'} />
-              : <div className="reading-session__cover-blank" aria-hidden="true" />}
-          </div>
-          <h1 className="reading-session__title">{pick.title || 'Getting your book…'}</h1>
-          <div
-            className="reading-session__countdown"
-            data-testid="reading-countdown"
-            role="progressbar"
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={Math.round(elapsed * 100)}
-          >
-            <div className="reading-session__countdown-fill" style={{ transform: `scaleX(${1 - elapsed})` }} />
-          </div>
-          <p className="reading-session__hint">Tap another book to change your mind</p>
+            {view === 'picking' && pick && (
+              <div className="reading-session__pick" data-testid="reading-pick">
+                {pick.image && <div className="reading-session__cover">
+                  <img src={pick.image} alt="" />
+                </div>}
+                <div className="reading-session__pick-details">
+                  <h1 className="reading-session__title">{pick.title || 'Getting your book…'}</h1>
+                  <div className="reading-session__pick-timing">
+                    <p className="reading-session__start-label" role={seconds > 0 ? undefined : 'status'}>{startLabel}</p>
+                    {seconds > 0 && (
+                      <div
+                        className="reading-session__countdown"
+                        data-testid="reading-countdown"
+                        role="progressbar"
+                        aria-label="Time left before your story starts"
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                        aria-valuenow={Math.round(remaining * 100)}
+                        aria-valuetext={startLabel}
+                      >
+                        <div className="reading-session__countdown-fill" style={{ transform: `scaleX(${remaining})` }} />
+                      </div>
+                    )}
+                  </div>
+                  {seconds > 0 && <p className="reading-session__pick-instruction">To switch, tap another book card on the reader</p>}
+                </div>
+              </div>
+            )}
+
+            {view === 'open' && (
+              <Recent
+                days={summary?.recentDays} studyDay={summary?.studyDay}
+                target={summary?.target} count={summary?.count}
+                idleTimeoutMs={idleTimeoutMs}
+              />
+            )}
+
+            {(view === 'book-done' || view === 'celebrating') && (
+              <Ceremony tier={view === 'celebrating' ? 'day' : 'book'}
+                name={name} learner={learner} pick={pick} summary={summary} />
+            )}
+
+            {view === 'winding-down' && (
+              <div className="reading-session__completion reading-session__closing" data-testid="reading-winding-down">
+                <div className="reading-session__who">
+                  <ProfileAvatar id={learner?.id} name={name || learner?.id} size={256} />
+                </div>
+                <div className="reading-session__completion-copy">
+                  {name && <p className="reading-session__completion-name">{name}</p>}
+                  <h1 className="reading-session__ask">
+                    {windDownFailed ? 'Reading time didn’t close'
+                      : windDownSeconds === 0 ? 'Closing reading time…' : 'Tap a book card to keep reading'}
+                  </h1>
+                  {windDownFailed && <p className="reading-session__pick-instruction" role="status">Ask a grown-up for help.</p>}
+                  {windDownSeconds > 0 && (
+                    <div className="reading-session__pick-timing">
+                      <p className="reading-session__closing-time">
+                        Closes in {windDownSeconds} {windDownSeconds === 1 ? 'second' : 'seconds'}
+                      </p>
+                      {windDownTotalSeconds > 0 && (
+                        <div className="reading-session__countdown" aria-hidden="true">
+                          <div className="reading-session__countdown-fill"
+                            style={{ transform: `scaleX(${windDownSeconds / windDownTotalSeconds})` }} />
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {view === 'returning' && (
+              <div className="reading-session__completion reading-session__closing" data-testid="reading-returning">
+                <div className="reading-session__who">
+                  <ProfileAvatar id={learner?.id} name={name || learner?.id} size={256} />
+                </div>
+                <div className="reading-session__completion-copy">
+                  {name && <p className="reading-session__completion-name">{name}</p>}
+                  <div role="status"><h1 className="reading-session__ask">Saving your reading…</h1></div>
+                  {pick?.title && <p className="reading-session__completion-title">{pick.title}</p>}
+                </div>
+              </div>
+            )}
+          </SchoolActivityFrame>
         </div>
-      ) : null}
-
-      {view === 'open' ? (
-        <div className="reading-session__prompt" data-testid="reading-prompt">
-          <div className="reading-session__who">
-            <ProfileAvatar id={learner?.id} name={name || learner?.id} size={256} />
-            {name ? <h2 className="reading-session__name">{name}</h2> : null}
-          </div>
-          <h1 className="reading-session__ask">What do you want to read today?</h1>
-          <Recent
-            days={summary?.recentDays}
-            studyDay={summary?.studyDay}
-            target={summary?.target}
-            count={summary?.count}
-            idleTimeoutMs={idleTimeoutMs}
-          />
-        </div>
-      ) : null}
-
-      {/* THE CEREMONY, both tiers. They were two views that shared every
-          element and differed only in WHICH books they show and how long they
-          stay — which is a prop, not a screen. The state names survive because
-          the hook's guards enumerate them.
-
-          TIER `book` — one book landed, the day is not done. A beat, not a
-          screen: the cover just finished, the pips with one more filled. It
-          says "that one counted" and gets out of the way.
-
-          TIER `day` — the day is done. This is the only moment a child sees
-          what they actually did, so it carries today's covers with the clock
-          time each one finished (J6) and the streak wall with today's square
-          newly lit (J7). */}
-      {view === 'book-done' || view === 'celebrating' ? (
-        <Ceremony
-          tier={view === 'celebrating' ? 'day' : 'book'}
-          name={name}
-          learner={learner}
-          pick={pick}
-          summary={summary}
-        />
-      ) : null}
-
-      {/* THE ROOM WINDS DOWN. The day is done and nothing is queued, so the TV
-          is about to turn itself off — and says so, visibly, with time to
-          object. A hard cut reads as a crash; this reads as bedtime.
-
-          NO WORDS A PRE-READER MUST DECODE. The bar is the same countdown the
-          pick screen uses to mean "you have a moment to change your mind",
-          which is exactly what it means here too — one notation, learned once.
-          Any tap, any card, any book cancels it, because every one of those
-          already moves the view off this one. */}
-      {view === 'winding-down' ? (
-        <div className="reading-session__winding-down" data-testid="reading-winding-down">
-          <div className="reading-session__who">
-            <ProfileAvatar id={learner?.id} name={name || learner?.id} size={256} />
-          </div>
-          <h1 className="reading-session__ask">{name ? `All done, ${name}` : 'All done'}</h1>
-          <div className="reading-session__wind-bar" aria-hidden="true">
-            <div className="reading-session__wind-fill" />
-          </div>
-          <p className="reading-session__hint">Tap a book to keep reading</p>
-        </div>
-      ) : null}
-
-      {view === 'returning' ? (
-        <div className="reading-session__returning" data-testid="reading-returning">
-          <div className="reading-session__who">
-            <ProfileAvatar id={learner?.id} name={name || learner?.id} size={256} />
-          </div>
-          <h1 className="reading-session__ask">Finishing up…</h1>
-        </div>
-      ) : null}
-    </div></SchoolSurfaceProvider></div>
+      </SchoolSurfaceProvider>
+    </div>
   );
 }
 

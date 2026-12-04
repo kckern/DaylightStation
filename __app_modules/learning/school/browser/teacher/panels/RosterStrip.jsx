@@ -765,40 +765,28 @@ function RosterEntry({ row, kids, studyDay: studyDayProp, open, onToggle, onNeed
             already the toggle. */}
         <span className="teacher-roster__disclosure" aria-hidden="true"><IconChevron open={open} /></span>
       </SchoolButton>
-      {/* PRINT, beside the thing that only PREVIEWS. The icon below opens the
-          sheet on screen; this puts it on paper. Ordered BEFORE that icon
-          because grid auto-placement is order-sensitive — once the column-3
-          icon has taken row 1, a later column-2 item cannot backfill it and
-          drops to a row of its own under the card. It belongs on the dashboard row
-          because that is where a grown-up already is when a child cannot start
-          their day — a lost NFC card, most often — and the alternative was
-          drilling into that learner's Day panel to find the same control. */}
-      <span className="teacher-roster__agenda-print">
-        <AgendaDispatch learnerId={learnerId} learnerName={name} label="Print agenda" />
-      </span>
-      {/* THE AGENDA BELONGS ON THE CARD, not behind the disclosure. It is
-          the child's paper for the day — the thing a parent reaches for
-          before deciding whether to open anything at all — and it used to
-          cost an accordion open plus a printable-agenda preview toggle to
-          reach. One tap, straight to the sheet. */}
-      <a className="teacher-artifact-btn teacher-roster__agenda-link"
-        href={agendaPreviewSrc(learnerId, studyDay)}
-        aria-label={`Open ${name}'s printed agenda`}
-        onClick={(event) => {
-          teacherLog.nav('agenda-open', { learnerId });
-          openAgendaWindow(event, agendaPreviewSrc(learnerId, studyDay), learnerId);
-        }}>
-        <IconAgenda />
-      </a>
-
-      {/* A learner with nothing recorded is not a dead end: the plan for
-          the day is the next thing a teacher wants to see. */}
-      {settled && (
-        <a className="teacher-btn teacher-btn--quiet teacher-roster__plan-link"
-          href={teacherDayPath(learnerId, studyDay, base)}>
-          {started ? `Open ${name}’s day →` : 'See today’s plan →'}
+      <div className="teacher-roster__actions">
+        <span className="teacher-roster__agenda-print">
+          <AgendaDispatch learnerId={learnerId} learnerName={name} label="Print agenda" />
+        </span>
+        <a className="teacher-artifact-btn teacher-roster__agenda-link"
+          href={agendaPreviewSrc(learnerId, studyDay)}
+          aria-label={`Open ${name}'s printed agenda`}
+          onClick={(event) => {
+            teacherLog.nav('agenda-open', { learnerId });
+            openAgendaWindow(event, agendaPreviewSrc(learnerId, studyDay), learnerId);
+          }}>
+          <IconAgenda />
         </a>
-      )}
+
+        {settled && (
+          <a className="teacher-btn teacher-btn--quiet teacher-roster__plan-link"
+            href={teacherDayPath(learnerId, studyDay, base)}
+            aria-label={started ? `Open ${name}’s day record` : undefined}>
+            {started ? 'Day record →' : 'See today’s plan →'}
+          </a>
+        )}
+      </div>
       {/* WORK ONLY A GROWN-UP CAN MOVE (`GetTeacherToday`'s `attention`): a
           unit past the retry cap, or a failure left unretried for days. It
           stays listed every day until someone acts, and links straight to the

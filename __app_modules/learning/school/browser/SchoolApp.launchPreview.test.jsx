@@ -143,7 +143,7 @@ describe('a launch-card preview on a locked panel', () => {
     expect(screen.getByTestId('selfservice-preview-leave')).toBeEnabled();
     // And nothing inside the card can be pressed, which was always true and
     // was exactly what the floating button contradicted.
-    expect(screen.getByTestId('selfservice-action-program')).toBeDisabled();
+    expect(await screen.findByTestId('selfservice-action-program')).toBeDisabled();
     expect(screen.getByTestId('selfservice-action-exit')).toBeDisabled();
   });
 
@@ -152,8 +152,22 @@ describe('a launch-card preview on a locked panel', () => {
     render(<SchoolApp mode="locked" />);
 
     await waitFor(() => expect(screen.getByText('Teacher preview')).toBeInTheDocument());
-    expect(schoolApi.selfServicePreview).toHaveBeenCalledWith('header.signature');
+    await waitFor(() => expect(schoolApi.selfServicePreview).toHaveBeenCalledWith(
+      'header.signature', expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    ));
     expect(screen.queryByText(/enter your code/i)).not.toBeInTheDocument();
+  });
+
+  it('can leave from the loading preview and aborts its outstanding request', async () => {
+    schoolApi.selfServicePreview.mockReturnValueOnce(new Promise(() => {}));
+    const { unmount } = render(<SchoolApp mode="locked" />);
+    expect(await screen.findByTestId('selfservice-preview-loading')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Leave preview' })).toBeEnabled();
+    await waitFor(() => expect(schoolApi.selfServicePreview).toHaveBeenCalled());
+    const signal = schoolApi.selfServicePreview.mock.calls[0][1].signal;
+    expect(signal.aborted).toBe(false);
+    unmount();
+    expect(signal.aborted).toBe(true);
   });
 
   it('leaves the locked-shell exit in place for a real mounted section', async () => {

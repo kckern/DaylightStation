@@ -1,5 +1,5 @@
+import { SchoolButton } from '../../../../portal/SchoolButton.jsx';
 import { useEffect, useRef, useState } from 'react';
-import { TouchButton } from "../../../../../../../../frontend/src/lib/ui/index.js";
 import Icon from "../../../../home/icons/Icon.jsx";
 import { FitText } from "../FitText.jsx";
 import { playClip } from "../cardLadderAudio.js";
@@ -10,6 +10,16 @@ import { currentInput } from "../inputVia.js";
 import { keypadFor } from "../targetScript.js";
 import AnchorCue, { anchorCueAudio } from "./AnchorCue.jsx";
 import ResultPanel from "./ResultPanel.jsx";
+
+function targetLanguageName(code) {
+  if (!code || typeof Intl.DisplayNames !== 'function') return null;
+  try {
+    return new Intl.DisplayNames('en', { type: 'language', fallback: 'none' }).of(code) ?? null;
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error;
+    return null;
+  }
+}
 
 // Spec §6: the field has had focus this long with no keydown before the
 // keypad opens itself. Once per item — a physical keyboard shows up as
@@ -64,7 +74,7 @@ function logKeyboardOnce(itemId) {
  * Before this a stuck child typed "." or a run of backslashes to get past a
  * graded card (2026-11-03).
  */
-export default function TypedItem({ item, mode, langs, resolveAssetUrl, onRespond, result = null, onContinue, busy = false, stageRef = null, pending = false, onLayout }) {
+export default function TypedItem({ item, mode, langs, resolveAssetUrl, onRespond, result = null, onContinue, busy = false, saveFailed = false, stageRef = null, pending = false, onLayout }) {
   const [value, setValue] = useState('');
   const [keypadOpen, setKeypadOpen] = useState(false);
   // The target script's on-screen keypad (Hangul's jamo keypad), or none: a
@@ -236,57 +246,99 @@ export default function TypedItem({ item, mode, langs, resolveAssetUrl, onRespon
     onRespond({ typed: '' });
     input.current?.blur(); stageRef?.current?.focus();
   };
-  // Tab = hear it again, the one key that works from inside the field (it
+  // F2 = hear it again, the one key that works from inside the field (it
   // types nothing). Never a letter here: on the Korean layout H is ㅗ.
-  // Answered: Tab replays the revealed word (the result carries its audio).
+  // Answered: F2 replays the revealed word (the result carries its audio).
   const answerAudio = answered && result?.audio ? resolveAssetUrl(result.audio) : null;
   const hear = answerAudio
     ? () => playClip(answerAudio, 'term')
     : (mode === 'copy' || (hearsTerm && !answered)) && termAudio
     ? () => playClip(termAudio, 'term')
     : holdsResult && anchorCueAudio(item, resolveAssetUrl) ? () => playClip(anchorCueAudio(item, resolveAssetUrl), 'gloss') : null;
-  // Tab is always mapped — a no-op when there is nothing to hear — so its
-  // preventDefault runs and focus never leaves the field.
   useCardLadderKeys({
     ...(result && (holdsResult || dictationRun) ? { ' ': onContinue, enter: onContinue } : {}),
-    tab: hear ?? (() => {}),
+    f2: hear,
     ...(!answered ? { '\\': giveUp } : {}),
   });
-  const keypadShowing = keypadOpen && !answered;
+  const keypadShowing = keypadOpen && !answered && !saveFailed;
+  const showKeypadToggle = Keypad && (!keyboard || dictationRun);
+  const targetLanguage = holdsResult && targetLanguageName(langs.target);
+  const copyInstruction = /[?？]\s*$/.test(word?.term ?? '') ? 'Copy the question'
+    : word?.kind === 'phrase' ? 'Copy the phrase' : 'Copy the word';
+  const instruction = hearsTerm ? 'Write what you hear'
+    : gradedCopy || recoveryCopy ? 'Type what you see'
+      : holdsResult ? (targetLanguage ? `Type it in ${targetLanguage}` : 'Type the answer') : copyInstruction;
   return (
     <section
       className={`wl-item wl-typed${keypadShowing ? ' wl-typed--keypad' : ''}`}
-      aria-label={hearsTerm ? 'Write what you hear' : (gradedCopy || recoveryCopy) ? 'Type what you see' : holdsResult ? 'Type the word' : 'Copy the word'}
+      aria-label={instruction}
     >
-      <div className="wl-prompt">
-        {showCopyPrompt && <FitText role="term" text={word?.term ?? ''} lang={langs.target} onFit={onLayout} />}
-        {hearsTerm && !answered && <TouchButton variant="secondary" keyHint="Tab" onClick={() => termAudio && playClip(termAudio, 'term')}><Icon name="volume" /> Listen</TouchButton>}
-        {holdsResult && !heardSignOff && mode !== 'copy' && <AnchorCue item={item} resolveAssetUrl={resolveAssetUrl} lang={langs.anchor} keyHint={answerAudio ? null : 'Tab'} />}
+      {(!answered || dictationRun) && <h2 className="wl-instruction">{instruction}</h2>}
+      <div className={showCopyPrompt && termAudio && !answered ? 'wl-prompt wl-typed__copy-prompt' : 'wl-prompt'}>
+        {showCopyPrompt && (
+          <div className="wl-typed__copy-term">
+            <FitText role="term" text={word?.term ?? ''} lang={langs.target} onFit={onLayout} />
+          </div>
+        )}
+        {showCopyPrompt && termAudio && !answered && (
+          <SchoolButton variant="secondary" density="compact" keyHint="F2" onClick={() => playClip(termAudio, 'term')}>
+            <Icon name="volume" /> Hear it
+          </SchoolButton>
+        )}
+        {hearsTerm && !answered && <SchoolButton variant="secondary" density="compact" keyHint="F2" onClick={() => termAudio && playClip(termAudio, 'term')}><Icon name="volume" /> Listen</SchoolButton>}
+        {holdsResult && !heardSignOff && mode !== 'copy' && <AnchorCue item={item} resolveAssetUrl={resolveAssetUrl} lang={langs.anchor} keyHint={answerAudio ? null : 'F2'} />}
       </div>
       {!answered && (
-        <input
-          ref={input}
-          className="wl-typed__field"
-          type="text"
-          lang={langs.target}
-          data-ime-lang={langs.target}
-          autoComplete="off"
-          autoCorrect="off"
-          spellCheck={false}
-          value={value}
-          disabled={fieldDisabled}
-          aria-label="Your answer"
-          onChange={(e) => setValue(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') { e.preventDefault(); submit(); }
-            // Give up and see the word: the hunted-for Backslash, like Skip
-            // elsewhere. Nobody types a backslash into an answer.
-            else if (e.code === 'Backslash' && !answered) { e.preventDefault(); giveUp(); }
-          }}
-          onPointerDown={startLongPress}
-          onPointerUp={endLongPress}
-          onPointerLeave={endLongPress}
-          onPointerCancel={endLongPress}
+        <div className="wl-typed__answer-row">
+          <input
+            ref={input}
+            className="wl-typed__field"
+            type="text"
+            lang={langs.target}
+            data-ime-lang={langs.target}
+            autoComplete="off"
+            autoCorrect="off"
+            spellCheck={false}
+            value={value}
+            disabled={fieldDisabled && !saveFailed}
+            readOnly={saveFailed}
+            aria-label="Your answer"
+            onChange={(e) => setValue(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+              if (e.key === 'Enter') { e.preventDefault(); submit(); }
+              // Give up and see the word: the hunted-for Backslash, like Skip
+              // elsewhere. Nobody types a backslash into an answer.
+              else if (e.code === 'Backslash' && !answered) { e.preventDefault(); giveUp(); }
+            }}
+            onPointerDown={startLongPress}
+            onPointerUp={endLongPress}
+            onPointerLeave={endLongPress}
+            onPointerCancel={endLongPress}
+          />
+          {showKeypadToggle && !saveFailed && (
+            <SchoolButton variant="secondary" density="compact"
+              className="wl-typed__keypad-toggle"
+              disabled={busy}
+              aria-pressed={keypadOpen}
+              onClick={toggleKeypad}
+            >
+              <Icon name="writing" />
+              {keypadOpen ? 'Hide keypad' : 'Show keypad'}
+            </SchoolButton>
+          )}
+        </div>
+      )}
+      {Keypad && (
+        <Keypad
+          open={keypadShowing}
+          onToggle={showKeypadToggle ? undefined : toggleKeypad}
+          onSubmit={submit}
+          submitDisabled={busy || !value.trim()}
+          onGiveUp={giveUp}
+          giveUpLabel={giveUpLabel}
+          giveUpDisabled={busy}
+          focusTarget={() => input.current?.focus()}
         />
       )}
       {answered && dictationRun && (
@@ -310,13 +362,12 @@ export default function TypedItem({ item, mode, langs, resolveAssetUrl, onRespon
         />
       )}
       <div className="wl-controls">
-        {showCopyPrompt && termAudio && <TouchButton variant="secondary" keyHint="Tab" onClick={() => playClip(termAudio, 'term')}><Icon name="volume" /> Hear it</TouchButton>}
         {/* A copy mismatch is a retry, not a terminal result — only a GRADED
             result hides the submit button; copy mode keeps it for the retry. */}
-        {(!result || (!holdsResult && !dictationRun && result?.correct === false)) && (
+        {!saveFailed && !keypadShowing && (!result || (!holdsResult && !dictationRun && result?.correct === false)) && (
           <>
-            <TouchButton variant="secondary" keyHint="\\" disabled={busy} onClick={giveUp}>{giveUpLabel}</TouchButton>
-            <TouchButton variant="primary" keyHint="Enter" disabled={busy || !value.trim()} onClick={submit}>{busy && holdsResult ? 'Checking…' : 'Enter'}</TouchButton>
+            <SchoolButton variant="secondary" density="compact" keyHint="\\" disabled={busy} onClick={giveUp}>{giveUpLabel}</SchoolButton>
+            <SchoolButton className="wl-drill__forward" density="compact" keyHint="Enter" busy={busy} disabled={!value.trim()} onClick={submit}>{busy ? 'Checking…' : 'Check'}</SchoolButton>
           </>
         )}
         {!holdsResult && !dictationRun && result?.correct === false && (
@@ -328,32 +379,8 @@ export default function TypedItem({ item, mode, langs, resolveAssetUrl, onRespon
             {dictation && result.answer && <>It&apos;s <span lang={langs.target}>{result.answer}</span> — type it</>}
           </p>
         )}
-        {(holdsResult || dictationRun) && result && <TouchButton variant="primary" keyHint="Space" onClick={onContinue}>Next</TouchButton>}
+        {(holdsResult || dictationRun) && result && <SchoolButton className="wl-drill__forward" density="compact" keyHint="Space" onClick={onContinue}>Next</SchoolButton>}
       </div>
-      {/* A last resort, not an option: a small icon in the item's corner,
-          hidden once a keyboard is known (long-press the field instead). */}
-      {/* In dictation the toggle stays even with a keyboard known: a dozing
-          BLE keyboard must never leave the child unable to type (audit #10). */}
-      {Keypad && !answered && (!keyboard || dictationRun) && (
-        <TouchButton
-          variant="secondary"
-          className="wl-typed__keypad-toggle"
-          disabled={busy}
-          aria-pressed={keypadOpen}
-          aria-label={keypadOpen ? 'Hide keypad' : 'Show keypad'}
-          onClick={toggleKeypad}
-        >
-          <Icon name="writing" />
-        </TouchButton>
-      )}
-      {Keypad && (
-        <Keypad
-          open={keypadShowing}
-          onToggle={toggleKeypad}
-          onSubmit={submit}
-          focusTarget={() => input.current?.focus()}
-        />
-      )}
     </section>
   );
 }

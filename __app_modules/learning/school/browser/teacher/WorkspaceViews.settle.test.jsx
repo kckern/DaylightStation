@@ -83,6 +83,12 @@ describe('SessionInspector — settle this by hand', () => {
     expect(heading()).toBeInTheDocument();
   });
 
+  it('does not offer to settle a completed lesson from a legacy record', async () => {
+    await renderAt('graded', { outcome: { result: 'passed' } });
+    expect(screen.getByText('The lesson is complete.')).toBeInTheDocument();
+    expect(heading()).toBeNull();
+  });
+
   it.each(['created', 'issued', 'reprinted', 'media_dispatched'])(
     'shows nothing at all for %s — that is abandoned, not settled', async (state) => {
       await renderAt(state);
@@ -100,9 +106,10 @@ describe('SessionInspector — settle this by hand', () => {
 
   it('will not preview or settle until a reason is written', async () => {
     await renderAt('submitted');
+    fireEvent.click(screen.getByRole('button', { name: 'Review settlement' }));
     const preview = screen.getByRole('button', { name: 'Preview settlement' });
     expect(preview).toBeDisabled();
-    fireEvent.change(screen.getByLabelText('Settlement reason'), { target: { value: 'Marked on paper at the table.' } });
+    fireEvent.change(screen.getByLabelText('Note to User_2'), { target: { value: 'Marked on paper at the table.' } });
     expect(preview).toBeEnabled();
     // Still nothing has been written — the first tap only previews.
     fireEvent.click(preview);
@@ -115,7 +122,8 @@ describe('SessionInspector — settle this by hand', () => {
   it('marks it, tells the child why, then closes it — and refetches', async () => {
     await renderAt('submitted');
     const reads = teacherWorkspaceApi.session.mock.calls.length;
-    fireEvent.change(screen.getByLabelText('Settlement reason'), { target: { value: 'Marked on paper at the table.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Review settlement' }));
+    fireEvent.change(screen.getByLabelText('Note to User_2'), { target: { value: 'Marked on paper at the table.' } });
     fireEvent.click(screen.getByRole('button', { name: 'Preview settlement' }));
     fireEvent.click(screen.getByRole('button', { name: 'Settle it' }));
 
@@ -135,7 +143,8 @@ describe('SessionInspector — settle this by hand', () => {
   it('treats an already-marked session as marked and still closes it', async () => {
     schoolApi.gradeSession.mockResolvedValue({ ok: false, status: 409, data: { status: 'duplicate', message: 'That work has already been marked.' } });
     await renderAt('graded');
-    fireEvent.change(screen.getByLabelText('Settlement reason'), { target: { value: 'Already marked by hand.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Review settlement' }));
+    fireEvent.change(screen.getByLabelText('Note to User_2'), { target: { value: 'Already marked by hand.' } });
     fireEvent.click(screen.getByRole('button', { name: 'Preview settlement' }));
     fireEvent.click(screen.getByRole('button', { name: 'Settle it' }));
     await waitFor(() => expect(schoolApi.closeSession).toHaveBeenCalled());
@@ -148,7 +157,8 @@ describe('SessionInspector — settle this by hand', () => {
     // refusal, so the sequence stops here and says what is actually wrong.
     schoolApi.gradeSession.mockResolvedValue({ ok: true, status: 200, data: { status: 'awaiting_review', message: 'A grown-up still has some of this to check.' } });
     await renderAt('submitted');
-    fireEvent.change(screen.getByLabelText('Settlement reason'), { target: { value: 'Closing this out.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Review settlement' }));
+    fireEvent.change(screen.getByLabelText('Note to User_2'), { target: { value: 'Closing this out.' } });
     fireEvent.click(screen.getByRole('button', { name: 'Preview settlement' }));
     fireEvent.click(screen.getByRole('button', { name: 'Settle it' }));
     await waitFor(() => expect(screen.getByText(/A grown-up still has some of this to check/)).toBeInTheDocument());
@@ -161,7 +171,8 @@ describe('SessionInspector — settle this by hand', () => {
   it('says nothing to the child when the marking refuses', async () => {
     schoolApi.gradeSession.mockResolvedValue({ ok: false, status: 404, data: { status: 'unavailable', message: 'There were questions on that one, but none of them could be marked.' } });
     await renderAt('submitted');
-    fireEvent.change(screen.getByLabelText('Settlement reason'), { target: { value: 'Every question was voided.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Review settlement' }));
+    fireEvent.change(screen.getByLabelText('Note to User_2'), { target: { value: 'Every question was voided.' } });
     fireEvent.click(screen.getByRole('button', { name: 'Preview settlement' }));
     fireEvent.click(screen.getByRole('button', { name: 'Settle it' }));
     await waitFor(() => expect(screen.getByText(/none of them could be marked/)).toBeInTheDocument());
@@ -175,15 +186,17 @@ describe('SessionInspector — settle this by hand', () => {
   it('sends one note however many times a settle is retried', async () => {
     schoolApi.closeSession.mockResolvedValue({ ok: false, status: 404, data: { status: 'unavailable', message: 'That work has not been marked yet.' } });
     await renderAt('submitted');
-    const reason = screen.getByLabelText('Settlement reason');
+    fireEvent.click(screen.getByRole('button', { name: 'Review settlement' }));
+    const reason = screen.getByLabelText('Note to User_2');
     fireEvent.change(reason, { target: { value: 'First wording.' } });
     fireEvent.click(screen.getByRole('button', { name: 'Preview settlement' }));
     fireEvent.click(screen.getByRole('button', { name: 'Settle it' }));
     await waitFor(() => expect(schoolApi.postTeacherNote).toHaveBeenCalledTimes(1));
 
-    fireEvent.change(reason, { target: { value: 'Second, clearer wording.' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Preview settlement' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Settle it' }));
+    expect(await screen.findByText('Note sent to User_2')).toBeInTheDocument();
+    expect(screen.getByText('First wording.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Edit note' })).toBeNull();
+    fireEvent.click(await screen.findByRole('button', { name: 'Try settling again' }));
     await waitFor(() => expect(schoolApi.closeSession).toHaveBeenCalledTimes(2));
     expect(schoolApi.postTeacherNote).toHaveBeenCalledTimes(1);
   });
@@ -191,20 +204,22 @@ describe('SessionInspector — settle this by hand', () => {
   it('does not claim a settle when only the marking half landed', async () => {
     schoolApi.closeSession.mockResolvedValue({ ok: false, status: 404, data: { status: 'unavailable', message: 'That work has not been marked yet.' } });
     await renderAt('submitted');
-    fireEvent.change(screen.getByLabelText('Settlement reason'), { target: { value: 'Scan came back empty.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Review settlement' }));
+    fireEvent.change(screen.getByLabelText('Note to User_2'), { target: { value: 'Scan came back empty.' } });
     fireEvent.click(screen.getByRole('button', { name: 'Preview settlement' }));
     fireEvent.click(screen.getByRole('button', { name: 'Settle it' }));
-    await waitFor(() => expect(screen.getByText(/closing it out didn’t go through/)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/Couldn’t close the lesson/)).toBeInTheDocument());
     expect(screen.getByText(/That work has not been marked yet/)).toBeInTheDocument();
   });
 
   it('does not close anything out when the child could not be told why', async () => {
     schoolApi.postTeacherNote.mockResolvedValue({ ok: false, status: 500, data: { error: 'internal' } });
     await renderAt('submitted');
-    fireEvent.change(screen.getByLabelText('Settlement reason'), { target: { value: 'Scan came back empty.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Review settlement' }));
+    fireEvent.change(screen.getByLabelText('Note to User_2'), { target: { value: 'Scan came back empty.' } });
     fireEvent.click(screen.getByRole('button', { name: 'Preview settlement' }));
     fireEvent.click(screen.getByRole('button', { name: 'Settle it' }));
-    await waitFor(() => expect(screen.getByText('internal')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/the note could not be sent: internal/i)).toBeInTheDocument());
     // The mark is on record — it is append-only and cannot be taken back — but
     // the session stays open rather than being settled behind the child's back.
     expect(schoolApi.gradeSession).toHaveBeenCalled();

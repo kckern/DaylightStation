@@ -41,7 +41,11 @@ export class SchoolReportDocumentService {
       learnerName: await this.learnerName(learnerId, learnerName, { fallbackToId: false }),
     });
   }
-  async progressReportPdf(report) { return this.renderProgressReportPdf ? this.renderProgressReportPdf(report) : null; }
+  async progressReportPdf(report) {
+    return this.renderProgressReportPdf
+      ? this.renderProgressReportPdf(report, { learnerName: await this.learnerName(report.learnerId) })
+      : null;
+  }
   async transcriptPdf(transcript, learnerId) {
     return this.renderTranscriptPdf
       ? this.renderTranscriptPdf(transcript, { learnerName: await this.learnerName(learnerId) })

@@ -1,13 +1,41 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import ScreenHeader from '../shared/ScreenHeader.jsx';
 import PanelFrame from '../teacher/panels/PanelFrame.jsx';
 import EmptyState from '../home/EmptyState.jsx';
 import CardLadderStage from '../Programs/Flashcards/CardLadder/CardLadderStage.jsx';
 import { SchoolSurfaceProvider } from './SchoolSurface.jsx';
+import { SchoolDialogFrame } from './SchoolDialogFrame.jsx';
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 describe('Portal family migration', () => {
+  it('keeps focus in a dialog when saving disables all its controls and restores it on close', () => {
+    const onClose = vi.fn();
+    const editor = (open, saving = false) => <>
+      <button>Edit</button>
+      {open && <SchoolDialogFrame title="Edit assignments" closeLabel="Cancel" onClose={onClose}
+        closeDisabled={saving} feedback={saving ? 'Saving assignments…' : undefined}
+        actions={<button disabled={saving}>Save</button>} />}
+    </>;
+    const view = render(editor(false));
+    const opener = screen.getByRole('button', { name: 'Edit' });
+    opener.focus();
+    view.rerender(editor(true));
+    const dialog = screen.getByRole('dialog');
+    const cancel = screen.getByRole('button', { name: 'Cancel' });
+    expect(cancel).toHaveFocus();
+    fireEvent.keyDown(cancel, { key: 'Tab', shiftKey: true });
+    expect(screen.getByRole('button', { name: 'Save' })).toHaveFocus();
+    view.rerender(editor(true, true));
+    expect(dialog).toHaveFocus();
+    expect(dialog).toHaveAccessibleDescription('Saving assignments…');
+    expect(fireEvent.keyDown(dialog, { key: 'Tab' })).toBe(false);
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    expect(onClose).not.toHaveBeenCalled();
+    view.rerender(editor(false));
+    expect(opener).toHaveFocus();
+  });
+
   it('shares compact focusable controls across header, teacher retry and empty actions', () => {
     const retry = vi.fn();
     const exit = vi.fn();
@@ -34,20 +62,13 @@ describe('Portal family migration', () => {
     expect(view.container.querySelectorAll('.teacher-panel')).toHaveLength(2);
   });
 
-  it('fits a declared Card Ladder stage to its measured host without screen-config requests', () => {
-    let resize;
-    vi.stubGlobal('ResizeObserver', class {
-      constructor(callback) { resize = callback; }
-      observe(target) { this.target = target; resize([{ target, contentRect: target.classList.contains('wl-stage-frame') ? { width: 160, height: 100 } : { width: 320, height: 240 } }]); }
-      disconnect() {}
-    });
+  it('lays out Card Ladder in the shared frame without shrinking its controls', () => {
     const fetch = vi.fn();
     vi.stubGlobal('fetch', fetch);
-    const view = render(<SchoolSurfaceProvider><CardLadderStage referenceSize={{ width: 1280, height: 800 }}><p>Stage content</p></CardLadderStage></SchoolSurfaceProvider>);
-    expect(screen.getByText('Stage content')).toBeInTheDocument();
-    const stage = view.container.querySelector('.wl-stage');
-    expect(stage.style.width).toBe('1280px');
-    expect(stage.style.transform).toBe('scale(0.125)');
+    const view = render(<SchoolSurfaceProvider><CardLadderStage><button>Practice</button></CardLadderStage></SchoolSurfaceProvider>);
+    const frame = screen.getByRole('button', { name: 'Practice' }).closest('.school-activity');
+    expect(frame).toHaveAttribute('data-layout', 'workspace');
+    expect(frame.style.transform).toBe('');
     expect(view.container.querySelectorAll('.ds-root')).toHaveLength(1);
     expect(fetch).not.toHaveBeenCalled();
   });

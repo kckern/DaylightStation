@@ -111,7 +111,9 @@ export default function HangulTypingProvider({ children, enabled = true }) {
   modeRef.current = mode;
 
   const setMode = useCallback((next) => {
-    setManualMode(next === 'KR' ? 'KR' : 'EN');
+    const requested = next === 'KR' ? 'KR' : 'EN';
+    if (modeRef.current !== requested) composer.current.end();
+    setManualMode(requested);
   }, []);
 
   const toggle = useCallback(() => {
@@ -120,6 +122,7 @@ export default function HangulTypingProvider({ children, enabled = true }) {
     // English -> Korean and leave the badge exactly where it was — F6 would
     // read as broken in the one place it is most needed.
     const next = modeRef.current === 'KR' ? 'EN' : 'KR';
+    composer.current.end();
     setManualMode(next);
     // A manual choice also overrides what the focused field asked for, until
     // focus moves again.
@@ -213,6 +216,8 @@ export default function HangulTypingProvider({ children, enabled = true }) {
       // compose means "plain text here", which is how the ladder's
       // interpretation rung turns Korean back off.
       const next = modeForLanguage(declaredLanguage(event.target));
+      // Software-key activation refocuses the field and composes in one event.
+      modeRef.current = next ?? manualMode;
       setDeclared((current) => {
         if (current !== next) imeLog.mode(next ? 'declared' : 'released', { lang: next });
         return next;
@@ -231,7 +236,7 @@ export default function HangulTypingProvider({ children, enabled = true }) {
       document.removeEventListener('focusin', onFocusIn);
       document.removeEventListener('focusout', onFocusOut);
     };
-  }, [enabled]);
+  }, [enabled, manualMode]);
 
   useEffect(() => {
     if (!enabled) return undefined;
@@ -261,9 +266,6 @@ export default function HangulTypingProvider({ children, enabled = true }) {
     document.addEventListener('keydown', onKeyDown, true);
     return () => document.removeEventListener('keydown', onKeyDown, true);
   }, [enabled, toggle]);
-
-  // Nothing in flight survives the mode changing under it.
-  useEffect(() => { composer.current.end(); }, [mode]);
 
   const value = useMemo(
     () => ({ mode, register, setMode, toggle, compositionState, setTypingOracle, offerJamo, offerBackspace, offerSpace }),

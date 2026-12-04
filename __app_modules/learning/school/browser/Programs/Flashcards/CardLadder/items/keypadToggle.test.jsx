@@ -1,8 +1,8 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-// The on-screen keypad toggle is a last resort: a small icon in the item's
-// corner, hidden once a physical keyboard is known. Keyboard presence is
+// The on-screen keypad toggle sits by the answer and is hidden once a
+// physical keyboard is known. Keyboard presence is
 // module state in lib/hardwareKeyboard.js (remembered per device), so every
 // test loads a fresh copy of the modules.
 vi.mock("../cardLadderAudio.js", () => ({ playClip: vi.fn(async () => true) }));
@@ -31,10 +31,10 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); window.localStorage.clear(); window.matchMedia = originalMatchMedia; });
 
 describe('TypedItem keypad toggle — hardware keyboard heuristic', () => {
-  it('renders as an icon with no text until a keyboard is known', async () => {
+  it('offers a labeled keypad control until a keyboard is known', async () => {
     await load();
     expect(toggle()).toHaveAccessibleName('Show keypad');
-    expect(toggle()).toHaveTextContent(/^$/);
+    expect(toggle()).toHaveTextContent('Show keypad');
   });
 
   it('a real letter keydown hides it and logs keyboard.detected once per device', async () => {

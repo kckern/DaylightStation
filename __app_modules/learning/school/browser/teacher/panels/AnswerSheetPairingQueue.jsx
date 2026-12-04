@@ -51,8 +51,8 @@ export default function AnswerSheetPairingQueue({ kids = [] }) {
   if (items === null) {
     return (
       <section className="answer-sheet-pairing">
-        <p>Answer-sheet mix-ups are kept apart from question-by-question grading.</p>
-        <SchoolButton variant="plain" type="button" disabled={busy === 'load'} onClick={load}>Open answer-sheet reviews</SchoolButton>
+        <p>Match scans that could belong to more than one worksheet.</p>
+        <SchoolButton variant="secondary" density="compact" type="button" disabled={busy === 'load'} onClick={load}>Open answer-sheet reviews</SchoolButton>
         {errors.load && <p className="teacher-panel__error">{errors.load}</p>}
       </section>
     );
@@ -62,9 +62,15 @@ export default function AnswerSheetPairingQueue({ kids = [] }) {
   return (
     <div className="answer-sheet-pairing">
       {items.map((held) => {
-        // `resolve` keys a redo as `${heldScanId}:redo:none`; its refusal and
-        // its in-flight state belong under its own button like the others'.
         const redoKey = `${held.heldScanId}:redo:none`;
+        const rowNumbers = (held.evidence.rawRows ?? []).map(row => row.row).filter(Number.isInteger);
+        const first = Math.min(...rowNumbers), last = Math.max(...rowNumbers);
+        const candidates = held.evidence.candidateWorksheets.map(candidate => {
+          const sameCard = candidate.cardId === held.evidence.rawCardId;
+          const action = sameCard ? 'confirm' : 'reassign';
+          const countMatches = rowNumbers.length > 0 && last - first === candidate.rowRange.end - candidate.rowRange.start;
+          return { candidate, action, sameCard, countMatches, key: `${held.heldScanId}:${action}:${candidate.recordId}` };
+        });
         return (
         <article key={held.heldScanId} className="answer-sheet-pairing__case">
           <header>
@@ -73,37 +79,34 @@ export default function AnswerSheetPairingQueue({ kids = [] }) {
             <p><strong>Original marks:</strong> {marksText(held.evidence.rawRows)}</p>
           </header>
           <div className="answer-sheet-pairing__candidates">
-            {held.evidence.candidateWorksheets.map((candidate) => {
-              const confirmKey = `${held.heldScanId}:confirm:${candidate.recordId}`;
-              const reassignKey = `${held.heldScanId}:reassign:${candidate.recordId}`;
-              return (
-                <section key={candidate.recordId} className="answer-sheet-pairing__candidate">
-                  <Identicon icon={candidate.identicon} />
-                  <div>
-                    <h4>{candidate.title}</h4>
-                    <p>Student No. {candidate.cardId} · rows {candidate.rowRange.start}–{candidate.rowRange.end}</p>
-                    <p>Printed {when(candidate.renderedAt)}</p>
-                  </div>
-                  <div className="answer-sheet-pairing__actions">
-                    {candidate.cardId === held.evidence.rawCardId && (
-                      <SchoolButton variant="plain" type="button" disabled={busy === confirmKey} onClick={() => resolve(held, 'confirm', candidate.recordId)}>
-                        Confirm this worksheet
-                      </SchoolButton>
-                    )}
-                    {candidate.cardId !== held.evidence.rawCardId && (
-                      <SchoolButton variant="plain" type="button" disabled={busy === reassignKey} onClick={() => resolve(held, 'reassign', candidate.recordId)}>
-                        Reassign marks here
-                      </SchoolButton>
-                    )}
-                  </div>
-                  {(errors[confirmKey] || errors[reassignKey]) && (
-                    <p className="teacher-panel__error">{errors[confirmKey] || errors[reassignKey]}</p>
-                  )}
-                </section>
-              );
-            })}
+            {candidates.map(({ candidate, sameCard, countMatches }) => (
+              <section key={candidate.recordId} className="answer-sheet-pairing__candidate">
+                <Identicon icon={candidate.identicon} />
+                <div>
+                  <h4>{candidate.title}</h4>
+                  <p>Student No. {candidate.cardId} · rows {candidate.rowRange.start}–{candidate.rowRange.end}</p>
+                  <p>Printed {when(candidate.renderedAt)}</p>
+                  <p className="answer-sheet-pairing__match">
+                    {sameCard ? 'Matches scanned student number. Keeps the original row numbers.'
+                      : countMatches ? `Move rows ${first}–${last} to rows ${candidate.rowRange.start}–${candidate.rowRange.end} in order.`
+                      : 'The row counts do not match for reassignment.'}
+                  </p>
+                </div>
+              </section>
+            ))}
           </div>
-          <SchoolButton variant="plain" type="button" disabled={busy === redoKey} onClick={() => resolve(held, 'redo')}>Redo without a grade</SchoolButton>
+          <div className="answer-sheet-pairing__decisions">
+            {candidates.filter(choice => choice.sameCard || choice.countMatches).map(({ candidate, action, key }) => (
+              <div key={key}>
+                <p>Use: {candidate.title}</p>
+                <SchoolButton variant="secondary" density="compact" type="button" disabled={Boolean(busy)} onClick={() => resolve(held, action, candidate.recordId)}>
+                  {action === 'confirm' ? 'Confirm this worksheet' : 'Reassign marks here'}
+                </SchoolButton>
+                {errors[key] && <p className="teacher-panel__error" role="alert">{errors[key]}</p>}
+              </div>
+            ))}
+          </div>
+          <SchoolButton variant="plain" density="compact" type="button" disabled={Boolean(busy)} onClick={() => resolve(held, 'redo')}>Redo without a grade</SchoolButton>
           {errors[redoKey] && <p className="teacher-panel__error">{errors[redoKey]}</p>}
         </article>
         );

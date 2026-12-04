@@ -50,6 +50,16 @@ const renderRung = () => render(
     />
   </HangulTypingProvider>,
 );
+it('puts the cue controls before the answer and shows a visible action label', () => {
+  renderRung();
+  const play = screen.getByRole('button', { name: /^Play(?: again)?$/ });
+  const field = screen.getByRole('textbox', { name: 'Type what it means' });
+  const submit = screen.getByRole('button', { name: 'Submit' });
+  expect(play.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(field.compareDocumentPosition(submit) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(submit).toHaveClass('ds-touch--primary');
+});
+
 const field = () => screen.getByLabelText('Type what it means');
 const type = async (text) => { await act(async () => { fireEvent.change(field(), { target: { value: text } }); }); };
 const enter = async (el = field()) => { await act(async () => { fireEvent.keyDown(el, { key: 'Enter' }); }); };
@@ -123,12 +133,22 @@ describe('interpretation — check your work', () => {
     expect(lastCall('checked')).toMatchObject({ seq: 7, via: 'touch', inputMode: 'voice' });
   });
 
-  it('Space continues from the panel, and Tab plays the sentence again without continuing', async () => {
+  it('leaves Tab and Shift+Tab to focus navigation inside the answer field', () => {
+    renderRung();
+    const input = field();
+    const play = vi.mocked(window.HTMLMediaElement.prototype.play);
+    play.mockClear();
+    expect(fireEvent.keyDown(input, { key: 'Tab', code: 'Tab' })).toBe(true);
+    expect(fireEvent.keyDown(input, { key: 'Tab', code: 'Tab', shiftKey: true })).toBe(true);
+    expect(play).not.toHaveBeenCalled();
+  });
+
+  it('Space continues from the panel, and F8 plays the sentence again without continuing', async () => {
     renderRung();
     await type('it is cold');
     await enter();
     const plays = window.HTMLMediaElement.prototype.play.mock.calls.length;
-    fireEvent.keyDown(document.body, { key: 'Tab' });
+    fireEvent.keyDown(document.body, { key: 'F8' });
     expect(window.HTMLMediaElement.prototype.play.mock.calls.length).toBeGreaterThan(plays);
     expect(onComplete).not.toHaveBeenCalled();
     fireEvent.keyDown(document.body, { key: ' ' });
@@ -149,7 +169,7 @@ describe('interpretation — check your work', () => {
     await type('half an ans');
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Show answer' })); });
     expect(screen.queryByText('Check your work')).toBeNull();
-    expect(screen.getByText(/Shown, not answered/)).toBeTruthy();
+    expect(screen.getByText('This step will be recorded as shown.')).toBeTruthy();
     expect(lastCall('gave-up')).toMatchObject({ seq: 7, via: 'touch' });
     expect(lastCall('checked')).toBeUndefined();
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Continue' })); });

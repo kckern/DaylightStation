@@ -1,40 +1,43 @@
-// One kid's coin bank, full screen over the locked panel. The School tokens
-// throughout; calm by design: no motion, no ranking colours.
 .school-bank-screen {
-  // The shelf's text column (School.scss `.school-books`): on a narrow panel
-  // the column is the panel and the max() collapses to the plain gutter.
-  --bank-pad: clamp(0.6rem, 2vh, 1.2rem);
-  --bank-inset: max(1rem, calc(50% - 36rem + 1rem));
-  position: fixed; inset: 0; z-index: 120;
-  display: flex; flex-direction: column; gap: clamp(0.5rem, 1.4vh, 0.9rem);
-  padding-top: var(--bank-pad);
-  background: var(--school-bg); color: var(--school-fg);
-  overflow: hidden;
-  box-sizing: border-box;
+  display: flex;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  container: school-bank / inline-size;
 }
 
+.school-bank-workspace > :is(.school-bank-screen__header, .school-activity__progress),
 .school-bank-screen__body {
-  flex: 1 1 auto; min-height: 0; overflow-y: auto;
+  width: min(100%, 68rem);
+  margin-inline: auto;
+}
+
+.school-bank-screen__header .school-selfservice-card__learner {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  overflow-wrap: anywhere;
+}
+.school-bank-screen__header .school-selfservice-card__learner > :first-child { flex-shrink: 0; }
+
+.school-bank-screen__body {
   display: flex; flex-direction: column; gap: 1rem;
-  padding: 0 var(--bank-inset) 1.5rem;
+  padding-bottom: 1rem;
 }
 
 // Tabs: big touch targets, the selected one underlined with the accent.
 .school-bank-screen__tabs {
   flex: 0 0 auto; display: flex; gap: .5rem;
-  padding: 0 var(--bank-inset);
   border-bottom: 1px solid var(--school-border);
 }
 .school-bank-screen__tab {
   min-height: 3rem; padding: .4rem 1.1rem;
-  border: 0; border-bottom: 3px solid transparent; background: none;
+  border: 0; border-radius: 0; border-bottom: 3px solid transparent; background: none;
   color: var(--school-muted); font: inherit; font-size: 1.1rem; font-weight: 700;
   cursor: pointer; touch-action: manipulation;
   &.is-selected { color: var(--school-fg); border-bottom-color: var(--school-accent); }
   &:focus-visible { outline: 2px solid var(--school-accent); outline-offset: -2px; border-radius: 8px; }
 }
-
-.school-bank-screen__header { flex: 0 0 auto; padding-inline: var(--bank-inset); }
 
 .school-bank-screen__section {
   display: flex; flex-direction: column; gap: .6rem;
@@ -60,24 +63,29 @@
   color: var(--school-muted); font-size: clamp(1.3rem, 3vh, 1.8rem); font-weight: 700;
 }
 
+.school-bank-screen__unavailable { display: grid; gap: 0.75rem; justify-items: center; }
+
 .school-bank-screen__offers, .school-bank-screen__prices, .school-bank-screen__earn {
   list-style: none; margin: 0; padding: 0;
   display: flex; flex-direction: column; gap: .35rem;
 }
 
 .school-bank-screen__offer { display: flex; flex-direction: column; gap: .3rem; }
+.school-bank-screen__offer + .school-bank-screen__offer { padding-top: 0.8rem; margin-top: 0.45rem; border-top: 1px solid var(--ds-border); }
 .school-bank-screen__offer-label { font-weight: 700; font-size: 1.1rem; }
-.school-bank-screen__price { display: flex; align-items: baseline; justify-content: space-between; gap: .75rem; }
+.school-bank-screen__price { display: grid; grid-template-columns: minmax(5.5rem, max-content) minmax(0, 1fr); align-items: baseline; gap: .75rem; }
 .school-bank-screen__price-amount { font-weight: 700; font-variant-numeric: tabular-nums; }
 .school-bank-screen__price--silver .school-bank-screen__price-amount { color: var(--school-coin-silver); }
 .school-bank-screen__price--gold .school-bank-screen__price-amount { color: var(--school-coin-gold); }
+.school-bank-screen__price-or { color: var(--ds-text-mid); font-weight: 400; }
 .school-bank-screen__price-state, .school-bank-screen__offer-note { margin: 0; color: var(--school-muted); }
 
-.school-bank-screen__earn-item { display: flex; align-items: baseline; gap: .6rem; font-size: 1.05rem; min-width: 0; }
+.school-bank-screen__earn-item { display: flex; align-items: baseline; gap: 0.2rem 0.6rem; font-size: 1.05rem; min-width: 0; }
+.school-bank-screen__earn-item + .school-bank-screen__earn-item { border-top: 1px solid var(--ds-border); margin-top: 0.25rem; padding-top: 0.6rem; }
 .school-bank-screen__earn-title { min-width: 0; overflow-wrap: anywhere; }
 .school-bank-screen__earn-reward { color: var(--school-coin-silver); font-weight: 700; white-space: nowrap; }
 .school-bank-screen__earn-tag {
-  margin-left: auto; padding: .05rem .5rem;
+  display: inline-block; vertical-align: baseline; margin-inline-end: 0.4rem; padding: .05rem .4rem;
   border: 1px solid var(--school-border); border-radius: 999px;
   color: var(--school-muted); font-size: .8rem; white-space: nowrap;
 }
@@ -95,7 +103,7 @@
     color: var(--school-muted); font-size: .8rem; font-weight: 700;
     text-transform: uppercase; letter-spacing: .04em; text-align: left;
   }
-  thead th:nth-child(3) { text-align: right; }
+  thead th:nth-child(4) { text-align: right; }
   thead th:last-child { text-align: right; }
 }
 .school-bank-ledger__col-time { width: 6.5rem; }
@@ -119,6 +127,44 @@
 .school-bank-ledger__amount.is-plus { color: var(--school-accent); }
 .school-bank-ledger__amount.is-minus { color: var(--school-muted); }
 .school-bank-ledger__cell--time { color: var(--school-muted); line-height: 1.8rem; white-space: nowrap; }
-.school-bank-ledger__cell--what { overflow-wrap: anywhere; line-height: 1.8rem; }
+.school-bank-ledger__cell--what { overflow-wrap: anywhere; line-height: 1.6; }
 .school-bank-ledger__detail { color: var(--school-muted); }
+.school-bank-ledger__balance { justify-content: flex-end; }
 .school-bank-ledger__cell--balance { text-align: right; color: var(--school-muted); line-height: 1.8rem; overflow-wrap: anywhere; }
+
+@container school-bank (max-width: 42rem) {
+  .school-bank-screen__header .school-screen-header__lead { gap: 0.65rem; flex-wrap: wrap; }
+  .school-bank-screen__header .school-screen-header__back { min-height: 44px; padding-inline: 0.65rem; font-size: 1rem; }
+  .school-bank-screen__tabs { gap: 0.15rem; }
+  .school-bank-screen__tab { padding-inline: 0.55rem; font-size: 0.95rem; }
+  .school-bank-screen__balances { gap: 0.5rem; }
+  .school-bank-screen__balances > .ds-stat { flex-basis: 0; padding: 0.6rem 0.75rem; }
+  .school-bank-screen__balances > .ds-stat:first-child { flex-basis: 100%; }
+  .school-bank-ledger__table,
+  .school-bank-ledger__table tbody { display: block; }
+  .school-bank-ledger__table colgroup { display: none; }
+  .school-bank-ledger__table thead { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); }
+  .school-bank-ledger__row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto max-content;
+    grid-template-areas: "what what what what" "time icon amount balance";
+    align-items: start;
+    column-gap: 0.35rem;
+    padding: 0.65rem 0;
+    border-bottom: 1px solid var(--ds-border);
+  }
+  .school-bank-ledger__day { display: block; border-bottom: 1px solid var(--ds-border); }
+  .school-bank-ledger__day th { padding-inline: 0; border: 0; }
+  .school-bank-ledger__cell { display: block; border: 0; padding: 0; }
+  .school-bank-ledger__cell--what { grid-area: what; }
+  .school-bank-ledger__cell--icon { grid-area: icon; }
+  .school-bank-ledger__cell--amount { grid-area: amount; }
+  .school-bank-ledger__cell--time { grid-area: time; }
+  .school-bank-ledger__cell--balance { grid-area: balance; }
+  .school-bank-ledger__cell--time, .school-bank-ledger__cell--balance { font-size: 0.8rem; line-height: 1.5; }
+  .school-bank-ledger__balance { gap: 0.2rem; }
+  .school-bank-ledger__balance::before { content: "Balance "; }
+  .school-bank-ledger__icon { inline-size: 1.1rem; block-size: 1.1rem; }
+  .school-bank-ledger__leg { height: 1.45rem; }
+  .school-bank-screen__earn-item { flex-wrap: wrap; }
+}

@@ -29,7 +29,9 @@ describe('LaunchPreviewAction', () => {
     vi.spyOn(window, 'open').mockReturnValue(null);
     render(<LaunchPreviewAction learnerId="user_4" subject="science" />);
     fireEvent.click(screen.getByRole('button', { name: /preview launch card/i }));
-    expect(screen.getByRole('link', { name: /pop-up blocked/i }))
-      .toHaveAttribute('href', '/preview-start/user_4?subject=science');
+    expect(screen.getByRole('status')).toHaveTextContent('The browser blocked the preview window.');
+    const fallback = screen.getByRole('link', { name: 'Open preview in a new tab' });
+    expect(fallback).toHaveAttribute('href', '/preview-start/user_4?subject=science');
+    expect(fallback).toHaveFocus();
   });
 });

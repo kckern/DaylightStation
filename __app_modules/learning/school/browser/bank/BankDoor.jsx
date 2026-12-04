@@ -26,7 +26,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import getLogger from "../../../../../frontend/src/lib/logging/Logger.js";
 
 import LearnerChoice from "../books/LearnerChoice.jsx";
-import ScreenHeader from "../shared/ScreenHeader.jsx";
+import { SchoolDialogFrame } from '../portal/SchoolDialogFrame.jsx';
 
 export const OPEN_FAILED = 'Could not open the bank. Try again.';
 
@@ -115,7 +115,6 @@ export function BankDoorSheet({ door, roster = [], idleTimeoutSeconds = 0 }) {
 }
 
 function Sheet({ door, roster, idleTimeoutSeconds }) {
-  const root = useRef(null);
   const idle = useRef(null);
   const closeRef = useRef(door.close);
   closeRef.current = door.close;
@@ -124,27 +123,11 @@ function Sheet({ door, roster, idleTimeoutSeconds }) {
     if (idleTimeoutSeconds > 0) idle.current = setTimeout(() => closeRef.current(), idleTimeoutSeconds * 1000);
   }, [idleTimeoutSeconds]);
   useEffect(() => { noteActivity(); return () => clearTimeout(idle.current); }, [noteActivity]);
-  useEffect(() => {
-    root.current?.querySelector('[data-testid="screen-header-back"]')?.focus();
-  }, []);
   return (
-    <section
-      ref={root}
-      className="school-book-scan school-book-scan--who school-bank-door__sheet"
-      role="dialog" aria-modal="true" aria-label="Whose bank"
-      onPointerDownCapture={noteActivity}
-      onKeyDownCapture={noteActivity}
-    >
-      <div className="school-book-scan__screen">
-        {/* Back stays live while a pick is in flight: `close` drops the late answer. */}
-        <ScreenHeader title="Bank" onBack={door.close} />
-        <div className="school-book-scan__ask">
-          <h2 className="school-book-scan__ask-title">Whose bank?</h2>
-        </div>
-        <LearnerChoice roster={roster} busy={door.busy} onChoose={(id) => door.choose(id, 'face')} />
-        {door.error && <p className="school-book-scan__error" role="alert">{door.error}</p>}
-      </div>
-    </section>
+    <SchoolDialogFrame className="school-learner-door" title="Whose bank?" label="Whose bank"
+      onClose={door.close} onActivity={noteActivity} feedback={door.busy ? 'Opening the bank…' : null}>
+      {door.error && <p className="school-learner-door__error" role="alert">{door.error}</p>}
+      <LearnerChoice roster={roster} busy={door.busy} onChoose={(id) => door.choose(id, 'face')} />
+    </SchoolDialogFrame>
   );
 }
-

@@ -1,24 +1,4 @@
-/**
- * Book history — everything a child is DONE with, one shelf per day.
- *
- * It replaced "Finished and set aside" (one endless sideways row) and the
- * separate "See all history" screen (grouped by month, a screen away). Both
- * hid the thing a child actually remembers, which is the DAY: "I finished
- * two on Saturday". So the history is grouped by day, newest first.
- *
- * ONE FLOWING SHELF, NOT ONE ROW PER DAY. A row per day spent a whole shelf
- * on a single book and left most of the panel black. Instead the cards wrap
- * as one flow, and the DAYS ARE GROUPED BY COLOUR: each day takes the next
- * colour from a cycling palette, and that colour runs as a band along the
- * top of every card of that day — so a day that wraps onto the next row, or
- * two days sharing a row, still read as their own groups. Each day opens
- * with a SPINE: a slim partition in the day's colour, the day-of-month large
- * and upright at its top, the weekday running down it. The flow reveals
- * itself a week of days at a time as the child scrolls the page.
- *
- * The spine carries the date, so the cards do not: a card wearing the same
- * date as the spine beside it was saying it twice.
- */
+/** Reading in progress and past outcomes, grouped by study day. */
 import { useEffect, useRef, useState } from 'react';
 import PropTypes from 'prop-types';
 import ShelfTile from "./ShelfTile.jsx";
@@ -122,21 +102,6 @@ function Spine({ lines, label }) {
 }
 
 /**
- * A SPINE IS NEVER THE LAST THING ON A ROW.
- *
- * A day's partition landing in the final cell of a row announced a day whose
- * books were all on the row below — it read as a label for the wrong shelf,
- * and the row it closed ended on a colour that belonged to nothing above it.
- * Flex wrapping has no "keep these together", so the spine and the day's FIRST
- * book are one flow item: they wrap as a pair, and the pair cannot leave the
- * spine stranded. Everything after the first book wraps freely, which is what
- * lets a long day flow across rows the way it should.
- */
-function Opening({ spine, children }) {
-  return <div className="school-books-history__opening">{spine}{children}</div>;
-}
-
-/**
  * @param {object} props
  * @param {Array} props.items - everything DONE, grouped into day segments.
  * @param {Array} [props.reading] - what is in progress. Its own segment at the
@@ -163,27 +128,17 @@ export default function BookHistory({ items = [], reading = [], lead = null, tod
   }, [shown, groups.length, pageDays]);
 
   const visible = groups.slice(0, shown);
-  // ONE GRID. Today and history used to be two stacked sections with their own
-  // headings; they are one flow now, so the eye runs from the book being read
-  // straight back through every day without a seam.
   return (
     <section className="school-books-history" aria-label="Books" data-testid="book-history">
       <div className="school-books-history__scroll" data-testid="book-history-scroll">
         <div className="school-books-history__flow" data-testid="book-grid">
-          {lead}
+          {reading.length === 0 && lead}
           {reading.length > 0 && (
-            // A segment like a day's, without a date — because "now" is not a
-            // day you look back on. `display: contents`, so its cards join the
-            // same wrap as every other cell.
             <section className="school-books-history__day school-books-history__day--reading"
               data-testid="book-reading-group" style={{ '--day-colour': 'var(--school-accent)' }}>
-              <Opening spine={<Spine lines={{ top: null, month: null, bottom: 'Reading' }} label="Reading now" />}>
-                {reading.length > 0 && (
-                  <ShelfTile key={reading[0].itemId} item={reading[0]} onSelect={onSelect}
-                    incompatibleMetric={incompatibleMetricFor?.(reading[0]) ?? null} />
-                )}
-              </Opening>
-              {reading.slice(1).map((item) => (
+              <Spine lines={{ top: null, month: null, bottom: 'Reading now' }} label="Reading now" />
+              {lead}
+              {reading.map((item) => (
                 <ShelfTile key={item.itemId} item={item} onSelect={onSelect}
                   incompatibleMetric={incompatibleMetricFor?.(item) ?? null} />
               ))}
@@ -192,10 +147,6 @@ export default function BookHistory({ items = [], reading = [], lead = null, tod
           {visible.map((group, index) => {
             const lines = bookendLines(group.key, today);
             return (
-              // `display: contents`: the section keeps the day's spine and
-              // books together in the DOM (and for anyone reading it), while
-              // the flow lays them out as one wrapping shelf. The day's colour
-              // is set here and inherited by the spine and every card.
               <section
                 key={group.key || 'earlier'}
                 className="school-books-history__day"
@@ -203,11 +154,8 @@ export default function BookHistory({ items = [], reading = [], lead = null, tod
                 data-day={group.key || undefined}
                 style={{ '--day-colour': DAY_COLOURS[index % DAY_COLOURS.length] }}
               >
-                <Opening spine={<Spine lines={lines} label={dayHeading(group.key, today)} />}>
-                  <ShelfTile key={group.items[0].item.itemId} item={group.items[0].item}
-                    history times={group.items[0].times} onSelect={onSelect} />
-                </Opening>
-                {group.items.slice(1).map(({ item, times }) => (
+                <Spine lines={lines} label={dayHeading(group.key, today)} />
+                {group.items.map(({ item, times }) => (
                   <ShelfTile key={item.itemId} item={item} history times={times} onSelect={onSelect} />
                 ))}
               </section>

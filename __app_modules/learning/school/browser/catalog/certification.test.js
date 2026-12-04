@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildVerdictMap, moduleLaunchAllowed } from "./certification.js";
+import { buildVerdictMap, browserModuleAvailable, moduleLaunchAllowed } from "./certification.js";
 
 describe('buildVerdictMap', () => {
   it('projects moduleVerdicts across rows (one surface) into Map(moduleId -> {verdict, reasons})', () => {
@@ -59,4 +59,10 @@ describe('moduleLaunchAllowed', () => {
     expect(moduleLaunchAllowed(null, 'check')).toBe(false);
     expect(moduleLaunchAllowed(undefined, 'check')).toBe(false);
   });
+});
+
+it('requires a browser renderer even when a surface certifies the module', () => {
+  const certified = new Map([['ratio', { verdict: 'render' }]]);
+  expect(browserModuleAvailable({ moduleId: 'ratio', type: 'tool' }, certified)).toBe(false);
+  expect(browserModuleAvailable({ moduleId: 'ratio', type: 'lecture_notes' }, certified)).toBe(true);
 });

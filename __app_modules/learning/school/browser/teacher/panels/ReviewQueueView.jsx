@@ -85,16 +85,18 @@ export default function ReviewQueueView({ items, kids, onResolved, titleFor = ()
                       {titleFor(item.unitId) ?? 'Open the lesson'} →
                     </a>
                   )}
-                  {item.questionNumber != null && <span className="teacher-review__qnum">Q{item.questionNumber}</span>}
-                  <span className="teacher-review__prompt">{item.prompt ?? 'Question text unavailable'}</span>
+                  <h4 className="teacher-review__prompt">
+                    {item.questionNumber != null && <span className="teacher-review__qnum">Q{item.questionNumber}</span>}
+                    {item.prompt ?? 'Question text unavailable'}
+                  </h4>
                   {waitAge(item.enqueuedAt) && (
-                    <span className="teacher-review__age">waiting {waitAge(item.enqueuedAt)}</span>
+                    <span className="teacher-review__age">Waiting {waitAge(item.enqueuedAt)}</span>
                   )}
                   {item.reason && (
                     <span className="teacher-review__reason">{REASON_COPY[item.reason] ?? item.reason}</span>
                   )}
                   {item.given != null
-                    ? <blockquote className="teacher-review__given">{String(item.given)}</blockquote>
+                    ? <blockquote className="teacher-review__given"><strong>Learner response</strong><p>{String(item.given)}</p></blockquote>
                     : item.reason === 'free_response' && (
                       <p className="teacher-review__given teacher-review__given--paper">Written on the paper sheet — open the lesson to see it.</p>
                     )}
@@ -102,32 +104,33 @@ export default function ReviewQueueView({ items, kids, onResolved, titleFor = ()
                     <p className="teacher-review__rubric">Marking guide: {item.rubric}</p>
                   )}
                   <div className="teacher-review__controls">
-                    <input
-                      type="text"
-                      maxLength={120}
-                      placeholder={arming
-                        ? `Why can't it be marked? ${nameFor(learnerId)} will read this.`
-                        : 'Note for the child (optional)'}
-                      value={notes[key] ?? ''}
-                      onChange={(e) => setNotes((n) => ({ ...n, [key]: e.target.value }))}
-                      aria-label={`Note for ${item.itemId}`}
-                    />
+                    <label>
+                      {arming ? `Why can’t this be marked? ${nameFor(learnerId)} will read this.` : 'Note for the learner (optional)'}
+                      <textarea
+                        rows={2}
+                        maxLength={120}
+                        required={arming}
+                        value={notes[key] ?? ''}
+                        onChange={(event) => setNotes(current => ({ ...current, [key]: event.target.value }))}
+                        aria-label={`Note for ${item.itemId}`}
+                      />
+                    </label>
                     {arming ? (
                       <>
-                        <SchoolButton variant="plain"
+                        <SchoolButton variant="secondary" density="compact"
                           type="button"
                           disabled={busy === key || !noteWritten}
                           onClick={() => resolve(item, 'void')}
                         >
                           Can&rsquo;t mark it &mdash; tell them
                         </SchoolButton>
-                        <SchoolButton variant="plain" type="button" onClick={() => setVoiding(null)}>Cancel</SchoolButton>
+                        <SchoolButton variant="plain" density="compact" type="button" onClick={() => setVoiding(null)}>Cancel</SchoolButton>
                       </>
                     ) : (
                       <>
-                        <SchoolButton variant="plain" type="button" disabled={busy === key} onClick={() => resolve(item, 'correct')}>Correct</SchoolButton>
-                        <SchoolButton variant="plain" type="button" disabled={busy === key} onClick={() => resolve(item, 'incorrect')}>Incorrect</SchoolButton>
-                        <SchoolButton variant="plain" type="button" disabled={busy === key} onClick={() => setVoiding(key)}>Can&rsquo;t mark this</SchoolButton>
+                        <SchoolButton variant="secondary" density="compact" type="button" disabled={busy === key} onClick={() => resolve(item, 'correct')}>Correct</SchoolButton>
+                        <SchoolButton variant="secondary" density="compact" type="button" disabled={busy === key} onClick={() => resolve(item, 'incorrect')}>Incorrect</SchoolButton>
+                        <SchoolButton variant="secondary" density="compact" type="button" disabled={busy === key} onClick={() => setVoiding(key)}>Can&rsquo;t mark this</SchoolButton>
                       </>
                     )}
                   </div>

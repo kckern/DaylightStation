@@ -177,13 +177,37 @@ describe('failure and emptiness', () => {
     reportMock.mockResolvedValue({ ok: false, status: 500, data: null });
     progressMock.mockResolvedValueOnce({ ok: false, status: 500, data: null });
     render(<ReportPanel />);
-    expect(await screen.findByText(/Could not load progress/)).toBeTruthy();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load progress.');
+    expect(screen.getByRole('heading', { name: 'Progress reports' })).toBeInTheDocument();
+    reportMock.mockResolvedValueOnce(payload([learner()]));
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('Alpha')).toBeInTheDocument();
   });
 
   it('says so when nobody has started anything', async () => {
     reportMock.mockResolvedValue(payload([]));
     render(<ReportPanel />);
     expect(await screen.findByText(/Nobody has started anything/)).toBeTruthy();
+  });
+
+  it('keeps the controls usable when a period has no matching evidence', async () => {
+    reportMock.mockResolvedValue(payload([]));
+    optionsMock.mockResolvedValueOnce({ ok: true, data: { periods: [{ periodId: 'fall', label: 'Fall' }] } });
+    const result = count => ({ ok: true, data: {
+      summary: { evidenceCount: count, responseCount: count, scorePercent: count ? 100 : null, completionCount: 0, pendingCount: 0 },
+      facets: { subjects: count ? [{ id: 'math' }] : [] }, recentScores: [], followUps: [],
+    } });
+    progressMock.mockImplementation(async query => result(query.periodId ? 0 : 1));
+    render(<ReportPanel userId="kid1" />);
+    await screen.findByText('100%');
+    const period = screen.getByLabelText('Academic period');
+    fireEvent.change(period, { target: { value: 'fall' } });
+    expect(await screen.findByText('No progress matches these filters.')).toBeInTheDocument();
+    expect(period).toHaveValue('fall');
+    expect(screen.getByRole('option', { name: 'Math' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+    expect(period).toHaveFocus();
+    expect(await screen.findByText('100%')).toBeInTheDocument();
   });
 });
 
@@ -195,7 +219,7 @@ describe('the "Today" strip', () => {
     ] });
     render(<ReportPanel />);
     await screen.findByText('Alpha');
-    expect(await screen.findByText('No work recorded today')).toBeTruthy();
+    expect(await screen.findByText('No attempts or sessions logged today')).toBeTruthy();
   });
 
   it('shows attempts, correct count, sessions in flight, and a needs-marking badge', async () => {
@@ -221,7 +245,7 @@ describe('the "Today" strip', () => {
       { learnerId: 'kid1', attemptsToday: 0, correctToday: 0, sessionsToday: [], pendingReview: 2 },
     ] });
     render(<ReportPanel />);
-    expect(await screen.findByText('No work recorded today')).toBeTruthy();
+    expect(await screen.findByText('No attempts or sessions logged today')).toBeTruthy();
     expect(screen.getByRole('link', { name: /2 items need marking/ })).toBeTruthy();
   });
 
@@ -233,7 +257,7 @@ describe('the "Today" strip', () => {
     expect(await screen.findByText(/Could not load today.s activity/)).toBeTruthy();
   });
 
-  it('shows the zero-state, not a blank strip, when the digest has no row for a learner', async () => {
+  it('marks the digest unavailable when it has no learner row', async () => {
     // Reachable in prod: the route answers `[]` whenever the school lifecycle
     // isn't fully wired, even though the report itself has learners.
     reportMock.mockResolvedValue(payload([learner(), learner({ id: 'kid2', name: 'Beta' })]));
@@ -241,7 +265,7 @@ describe('the "Today" strip', () => {
     render(<ReportPanel />);
     await screen.findByText('Alpha');
     await screen.findByText('Beta');
-    expect(screen.getAllByText('No work recorded today')).toHaveLength(2);
+    expect(screen.getAllByText('Daily activity summary unavailable')).toHaveLength(2);
   });
 });
 
@@ -297,10 +321,27 @@ describe('cross-surface evidence progress', () => {
     const onFollowUp = vi.fn();
     render(<ReportPanel userId="kid1" onFollowUp={onFollowUp} />);
     expect(await screen.findByText('67%')).toBeTruthy();
+    expect(screen.getByText('Provisional accuracy')).toBeVisible();
     expect(screen.getByText('2/3 · 67%')).toBeTruthy();
     expect(screen.getAllByText('Pending sync').length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole('button', { name: 'Review this quiz' }));
     expect(onFollowUp).toHaveBeenCalledWith(expect.objectContaining({ kind: 'review' }));
+  });
+
+  it('explains why follow-up practice is unavailable in learner view', async () => {
+    progressMock.mockResolvedValue({ ok: true, status: 200, data: {
+      summary: { evidenceCount: 1, responseCount: 1, scorePercent: null, completionCount: 0, pendingCount: 1 },
+      recentScores: [{
+        learnerId: 'kid1', assessmentId: 'quiz-pending', activityId: 'math/check',
+        occurredAt: new Date().toISOString(), score: { correct: 0, total: 1, percent: null }, verification: 'pending',
+      }],
+      followUps: [{ actionId: 'retry', label: 'Practice more fractions', availability: 'blocked', reason: 'Finish the earlier lesson first.' }],
+    } });
+    render(<ReportPanel userId="kid1" kidMode onFollowUp={vi.fn()} />);
+    expect(await screen.findByText('Finish the earlier lesson first.')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Practice more fractions' })).toBeNull();
+    expect(screen.getByText('Score not yet confirmed')).toBeVisible();
+    expect(screen.queryByText(/null%/)).toBeNull();
   });
 
   it('re-queries with period, subject, and elective exclusion controls', async () => {

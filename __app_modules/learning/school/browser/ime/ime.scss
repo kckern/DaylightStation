@@ -89,3 +89,6 @@
   .school-icon { display: flex; }
   svg { width: 100%; height: 100%; }
 }
+
+// The labelled on-screen Korean keypad already identifies the input mode.
+:where(:has(.wl-keypad)) > .school-ime-badge { display: none; }

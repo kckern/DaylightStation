@@ -26,6 +26,8 @@ function dispatch(event) {
     if (entry.priority < topPriority) break;
     const key = byCode ?? byKey;
     if (editable(event.target) && !(typeof entry.allowInInput === 'function' ? entry.allowInInput(key) : entry.allowInInput)) continue;
+    if (entry.preserveNativeActivation && (key === ' ' || key === 'enter')
+        && event.target?.closest?.('button, a[href], summary')) return;
     const action = entry.map.current[byCode] ?? entry.map.current[byKey];
     if (typeof action === 'function') { event.preventDefault(); action(event); return; }
     // Specialized handlers keep their own key/filter/default policy. They
@@ -36,7 +38,7 @@ function dispatch(event) {
 }
 
 /** One dispatcher, local surface ownership, physical key mapping and modal priority. */
-export function useSchoolCommands(map, { enabled = true, scope, priority = 0, allowInInput = false } = {}) {
+export function useSchoolCommands(map, { enabled = true, scope, priority = 0, allowInInput = false, preserveNativeActivation = false } = {}) {
   const surface = useSchoolSurface();
   const current = useRef(map);
   current.current = map;
@@ -45,7 +47,7 @@ export function useSchoolCommands(map, { enabled = true, scope, priority = 0, al
   const host = surface.overlayRoot?.parentElement ?? null;
   useEffect(() => {
     if (!enabled) return undefined;
-    const entry = { map: current, host, scope, priority, order: ++sequence, allowInInput: key => typeof allow.current === 'function' ? allow.current(key) : allow.current };
+    const entry = { map: current, host, scope, priority, preserveNativeActivation, order: ++sequence, allowInInput: key => typeof allow.current === 'function' ? allow.current(key) : allow.current };
     if (!registrations.size) {
       window.addEventListener('keydown', dispatch);
       window.addEventListener('pointerdown', activate, true);
@@ -61,7 +63,7 @@ export function useSchoolCommands(map, { enabled = true, scope, priority = 0, al
         activeHost = null;
       }
     };
-  }, [enabled, host, scope, priority]);
+  }, [enabled, host, scope, priority, preserveNativeActivation]);
 }
 export function useSchoolCommandListener(listener, options = {}) {
   useSchoolCommands({ '*': listener }, options);

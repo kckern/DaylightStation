@@ -119,7 +119,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import PropTypes from 'prop-types';
 import { Player as Player } from "../../../../media/media/browser/playback.mjs";
 import SurroundFrame from "../../../../../__capabilities/playback/browser/surround-frame.mjs";
-import ProfileAvatar from "../../../../../frontend/src/lib/identity/ProfileAvatar.jsx";
+import MediaLessonInterlude from "./MediaLessonInterlude.jsx";
 import { useScreenOverlay } from "../../../../../__capabilities/screen-host/browser/overlays.mjs";
 import { useScreenAction } from "../../../../../__capabilities/screen-host/browser/input.mjs";
 import { useMediaClockState } from "../../../../../__capabilities/playback/browser/player-support/useMediaClock.js";
@@ -318,22 +318,6 @@ LessonStage.propTypes = {
   logger: PropTypes.object,
 };
 
-function Notice({ notice }) {
-  if (!notice) return null;
-  return (
-    <div
-      className={`media-lesson__notice media-lesson__notice--${notice.tone}`}
-      role="status"
-      data-testid="media-lesson-notice"
-    >
-      <strong>{notice.title}</strong>
-      {notice.detail ? <span>{notice.detail}</span> : null}
-    </div>
-  );
-}
-
-Notice.propTypes = { notice: PropTypes.object };
-
 /**
  * @param {object} props
  * @param {string} [props.location] the room this screen is. One topic per room,
@@ -511,49 +495,12 @@ export function MediaLessonScreen({ location = 'livingroom', checkpointCelebrate
     wasIdle.current = view === 'idle';
   }, [view, dismissOverlay, log]);
 
-  const name = learner?.name || learner?.displayName || null;
-
-  // The screen belongs to the menu when no lesson is dispatched, and to the
-  // Player once one is up. The exception is the same one the reading session
-  // makes: a lesson that never opened has no picture to strand, and the notice
-  // is the only thing that can tell the child why nothing happened.
-  if (view === 'idle') {
-    if (!notice) return null;
-    return (
-      <div className="media-lesson-layer"><SchoolSurfaceProvider surfaceId="lesson" density="touch"><div className="media-lesson media-lesson--idle" data-testid="media-lesson" data-view="idle">
-        <Notice notice={notice} />
-      </div></SchoolSurfaceProvider></div>
-    );
-  }
+  if ((view === 'idle' || view === 'done') && !notice) return null;
   if (view === 'playing' || view === 'checkpoint') return null;
   if (view === 'celebrating' && celebration === 'checkpoint') return null;
 
-  return (
-    <div className="media-lesson-layer"><SchoolSurfaceProvider surfaceId="lesson" density="touch"><div className={`media-lesson media-lesson--${view}`} data-testid="media-lesson" data-view={view}>
-      <Notice notice={notice} />
-
-      {view === 'open' ? (
-        <div className="media-lesson__curtain" data-testid="media-lesson-curtain">
-          <div className="media-lesson__who">
-            <ProfileAvatar id={learner?.id} name={name || learner?.id} size={256} />
-            {name ? <h2 className="media-lesson__name">{name}</h2> : null}
-          </div>
-          <h1 className="media-lesson__title">{lesson?.title || 'Getting your lesson…'}</h1>
-          <p className="media-lesson__hint">Starting your lesson</p>
-        </div>
-      ) : null}
-
-      {lessonCelebration ? (
-        <div className="media-lesson__celebrate" data-testid="media-lesson-celebrate">
-          <div className="media-lesson__who">
-            <ProfileAvatar id={learner?.id} name={name || learner?.id} size={256} />
-          </div>
-          <h1 className="media-lesson__title">Lesson finished{name ? `, ${name}` : ''}!</h1>
-          {lesson?.title ? <p className="media-lesson__hint">{lesson.title}</p> : null}
-        </div>
-      ) : null}
-    </div></SchoolSurfaceProvider></div>
-  );
+  return <MediaLessonInterlude view={view} lessonCelebration={lessonCelebration} learner={learner}
+    title={lesson?.title} notice={notice} onDismissNotice={dismissNotice} />;
 }
 
 MediaLessonScreen.propTypes = {

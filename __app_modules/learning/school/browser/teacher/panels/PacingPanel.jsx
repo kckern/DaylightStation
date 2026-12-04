@@ -11,7 +11,7 @@ import PanelFrame from "./PanelFrame.jsx";
 import { curriculumTitles } from "../curriculumTitles.js";
 import { teacherDate, teacherDateRange } from "../teacherDates.js";
 
-export default function PacingPanel({ learnerId, periodId }) {
+export default function PacingPanel({ learnerId, periodId, periodLabel }) {
   const schoolApi = useSchoolApi();
   const report = usePanelFetch(() => schoolApi.progressReport({ learnerId, periodId }), {
     deps: [learnerId, periodId],
@@ -31,13 +31,14 @@ export default function PacingPanel({ learnerId, periodId }) {
     >
       {data && (
         <div className="teacher-pacing">
+          {periodLabel && <a className="teacher-reports__period-link" href="#report-sections">{periodLabel}</a>}
           <a
             className="teacher-pdf-pill"
             href={`/api/v1/school/progress-report?learnerId=${encodeURIComponent(learnerId)}&periodId=${encodeURIComponent(periodId)}&format=pdf`}
             target="_blank"
             rel="noreferrer"
           >
-            PDF · Progress report
+            PDF · Progress report{periodLabel ? ` · ${periodLabel}` : ''}
           </a>
           <ul className="teacher-milestones">
             {(data.milestones ?? []).map((m) => (
@@ -48,7 +49,7 @@ export default function PacingPanel({ learnerId, periodId }) {
                   {m.effectiveStatus === 'excused'
                     ? `excused — ${m.excusedDays} enrichment day${m.excusedDays === 1 ? '' : 's'}`
                     : m.effectiveStatus === 'behind'
-                      ? `behind ${m.overdueDays}d${m.excusedDays ? ` (${m.excusedDays} excused)` : ''}`
+                      ? `${m.overdueDays} day${m.overdueDays === 1 ? '' : 's'} behind${m.excusedDays ? ` (${m.excusedDays} excused)` : ''}`
                       : m.effectiveStatus}
                 </span>
               </li>

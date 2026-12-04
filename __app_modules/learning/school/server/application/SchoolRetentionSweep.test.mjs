@@ -6,12 +6,14 @@ const daysAgo = (n) => new Date(NOW - n * 86400000).toISOString();
 const silent = { info() {}, warn() {}, error() {} };
 
 describe('SchoolRetentionSweep (admin advocacy A5)', () => {
-  it('archives old print-log entries, drops aged denied/pending print rows, keeps the rest', async () => {
+  it('archives old print-log entries and prunes expired request outcomes', async () => {
     let pending = [
       { id: 'pr_denied_old', status: 'denied', at: daysAgo(60), deniedAt: daysAgo(45) },
       { id: 'pr_denied_new', status: 'denied', at: daysAgo(10), deniedAt: daysAgo(9) },
       { id: 'pr_pending_dead', status: 'pending', at: daysAgo(120) },
       { id: 'pr_pending_live', status: 'pending', at: daysAgo(3) },
+      { id: 'pr_sent_old', status: 'sent', at: daysAgo(50), sentAt: daysAgo(45) },
+      { id: 'pr_sent_new', status: 'sent', at: daysAgo(50), sentAt: daysAgo(1) },
     ];
     const ds = {
       archivePrintLogBefore: vi.fn(() => 7),
@@ -20,8 +22,8 @@ describe('SchoolRetentionSweep (admin advocacy A5)', () => {
     };
     const sweep = new SchoolRetentionSweep({ datastore: ds, now: () => NOW, logger: silent });
     const result = await sweep.execute();
-    expect(result).toEqual({ archivedPrintLog: 7, droppedPrintRows: 2, droppedQuizRequests: 0 });
-    expect(pending.map((r) => r.id)).toEqual(['pr_denied_new', 'pr_pending_live']);
+    expect(result).toEqual({ archivedPrintLog: 7, droppedPrintRows: 3, droppedQuizRequests: 0 });
+    expect(pending.map((r) => r.id)).toEqual(['pr_denied_new', 'pr_pending_live', 'pr_sent_new']);
     expect(ds.archivePrintLogBefore).toHaveBeenCalledWith(daysAgo(180));
   });
 

@@ -224,7 +224,7 @@
     line-height: 2.4rem;
   }
   blockquote .verse-text{
-    font-size: 1.6rem!important;
+    font-size: var(--scripture-quote-font-size, 1.6rem) !important;
   }
 }
 

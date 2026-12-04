@@ -366,7 +366,7 @@ Two ways into a drill:
 **Nothing plays over a take.** Recording holds the one audio lane
 (`holdAudio` in `cardLadderAudio.js`, driven by `useTakeRecorder`). Starting
 a take stops whatever clip is playing, and no clip may start while the mic is
-open: not an autoplay, and not Tab / Hear it. The hold lifts at Stop, so the
+open: not an autoplay, and not F2 / Hear it. The hold lifts at Stop, so the
 take's own playback, and the native word after it, still play. It also lifts
 if the mic is refused, the capture fails to start, or the item unmounts.
 Before 2026-09-25 an autoplayed word kept talking over the child's take.
@@ -381,9 +381,9 @@ it); **Space never skips** — it records, stops, then goes Next (see Keys
 below). With the mic unavailable (`useTakeRecorder`'s `unavailable`) there is
 nothing to skip: the forward button reads **Next**, Space presses it, and it
 is logged as `item.answered` with `micOff: true` — never `item.skipped`.
-**Tab = hear it** on every say item with audio: the model word (say-after's
+**F2 = hear it** on every say item with audio: the model word (say-after's
 term, or the clip a take revealed on read-aloud / say-from-cue), else the
-cue's clip; a secondary **Hear it** button (hint Tab) shows whenever there is
+cue's clip; a secondary **Hear it** button (hint F2) shows whenever there is
 a model. Never while the mic is open or a take is saving.
 
 A **kept** take (one that passes the shared speech floor —
@@ -429,10 +429,9 @@ ignores the long-press, and is typed on the device's own keyboard.
 There is no web API that tells a page a Bluetooth keyboard is attached, so
 the keypad (`JamoKeypad.jsx`) is a **toggle**, offered on every typing item
 (copy, dictation, graded typed, and a drill's copy/dictation/type steps).
-It is a **last resort, not an option** (owner, 2026-09-23): a small
-icon-only button pinned to the item's bottom-left (`aria-label` "Show / Hide
-keypad"), out of the button row. It **hides once a hardware keyboard
-is known** — the shared heuristic in `lib/hardwareKeyboard.js` via
+The **Show keypad** control sits beside the answer field and opens the keypad
+directly beneath it. It hides once a hardware keyboard is known, with the
+dictation run retaining the fallback control — the shared heuristic in `lib/hardwareKeyboard.js` via
 `hooks/useHardwareKeyboard.js`: a real letter/digit/punctuation keydown
 (never `keyCode` 229, `Unidentified`, or a composing key), remembered per
 device in localStorage (`ds_hardware_keyboard`), or the fleet registry's
@@ -941,21 +940,11 @@ when it is still that setting's latest change and still in force. Undo:
 
 ## The day-done summary
 
-The day ends on a moment, not a line of text (2026-09-30: "a really ugly
-Done button, no ceremony, no celebration, no obvious call to action"). The
-summary draws a word card that cheers in the learner's target language
-(**잘했어요!** for Korean) and, after 1.2 s, turns to the anchor side ("Great
-job!") with the same transform-only flip every word card uses. A target
-language with no entry in `SummaryItem`'s `CHEERS` gets a single English side
-and no turn — never a guessed translation a child would learn. The School
-success tone (`playScanCeremonyTone('success')`) plays once, and the event
-`school.card-ladder.summary.celebrated` records `{quizzed, cheerLang, toned}`.
-
-**The result card (owner, 2026-11-30).** The summary never closes by itself
-(it did from 2026-11-20, and the child landed on a blank page). After the
-cheer (`SETTLE_AFTER_MS`, 3.2 s; Space/Enter during the cheer only settles it
-early) the card settles into ONE opaque block that stays until the child
-leaves it:
+The result card opens with the target-language cheer where available, an
+English acknowledgement, the credit earned and the next action. The School
+success tone plays once, and `school.card-ladder.summary.celebrated` records
+`{quizzed, cheerLang, toned}`. The card stays open until the learner chooses an
+action. Space and Enter activate the primary action from the activity background. A focused button retains its own native activation.
 
 - **Today counts** with the success tick, and the day's active minutes beside
   the day's time (`progress.activeMs` of `progress.capMs`: *9 min of 15*).
@@ -1443,28 +1432,30 @@ button that currently owns the key.
 | **Enter** | Mirrors Space everywhere outside typing; in a typing field it **submits**, and once graded goes Next | every item |
 | Space on **Say** | Record (before a take) → Stop (while recording) → Next (after a take). No mic (none, refused, errored) → **Next** (an answer, logged `item.answered` with `micOff`), never a Skip and never a dead end | `SayItem.jsx` |
 | **←** (ArrowLeft) | Record again — only after a take, not while recording/saving, never without a mic | Say |
-| **Tab** | Hear it again — the term (say-after's model and a take's revealed word on Say included), the cue's gloss clip, or the result's revealed word; `preventDefault`, so focus never moves, and it works **inside a typing field** without typing or blurring — a typed item with no audio still maps it, as a no-op, so focus stays put | every item with any audio (and every typed item) |
+| **F2** | Hear the current cue or revealed answer, including from the answer field | items with an available replay action |
+| **S** | Stop the word sequence and stay on the exercise. F2 replays it from the start once stopped. | Listen |
+| **Tab / Shift+Tab** | Move focus forward or backward through controls | all items |
 | **\** (Backslash) | Skip (Say — only while the button reads Skip: a working mic, no take yet) / the typing give-up (Show me · Don't know · Skip) / Don't know (tiles; an alias of 0 on choice) — the deliberately hunted-for give-up; touch-first | Say, every typed item, tiles, choice |
 | 1 / 2 / 3 | Not yet / Familiar / Got it | flipped flashcard |
 | U / Q | Undo / Quiz me | stream flashcards |
 | 1–4, 0 | Choices, Don't know | choice |
-| digits | Pick a word, then its meaning (both columns hinted); tiles | match, tiles |
+| digits | Pick a word, then its meaning. Only the current column shows hints. Also picks spelling tiles. | match, tiles |
 | Backspace | Remove the last tile; Back in the practice sub-menus and word picker | tiles, menus |
-| ← → ↑ ↓ | Move the cursor (four across) | word picker |
+| ← → ↑ ↓ | Move the cursor through the displayed rows and columns | word picker |
 | M | Menu | a practice item, not while typing |
 | next digit | My words | practice menu |
 | digit after My words | Learn more words (while new words remain) | practice menu |
 | 2 | Learn more words (while new words remain) | day-done result card |
 | 1 / D | Practise more / the week's dictation | day-done result card |
-| Space / Enter | Settle the cheer early; then the way on (*Next: …* / *Back to my day*) | day-done result card |
+| Space / Enter | Take the way on (*Next: …* / *Back to my day*) | day-done result card |
 
 H (and A on Listen) survive only as **silent aliases** on non-typing items;
 typing items bind **no letters at all** — on the Korean layout H is ㅗ, and
 Space types a space (Korean phrases have them: 안녕히 계세요). Keys match the
-**physical** key (`event.code` — `KeyH`, `Digit1`, `Space`, `Tab`,
+**physical** key (`event.code` — `KeyH`, `Digit1`, `Space`,
 `Backslash`, `ArrowLeft`, `NumpadEnter`…) first and `event.key` second;
 Ctrl/Alt/Meta chords are ignored. Keys typed into an input are never
-commands — Tab is the one exception. **Touch-only by design:** Leave (the
+commands. F2 can replay audio there without entering text. **Touch-only by design:** Leave (the
 header — leaving is not moving forward), the keypad toggle and the jamo keys
 themselves (a device with no keyboard).
 
@@ -1479,7 +1470,7 @@ back of a Korean front is never seen or read early. Reduced motion
 **The result panel** (`items/ResultPanel.jsx`, typed and choice items): a
 large card under the prompt that stays until Next, `role="status"`. Wrong:
 "Not quite" (warm `--ds-warning`, never red), You typed (struck, muted) and
-The answer (large, in its own `lang`), Listen (Tab). Right: a deterministic
+The answer (large, in its own `lang`), Listen (F2). Right: a deterministic
 cheer (Got it! / Nice! / Yes!) in `--ds-success` with the word; a near miss
 (score < 10) adds "Close! It's spelled:". A choice marks the chosen option
 beside the correct one. The server sends the revealed term's audio id with
@@ -1509,7 +1500,7 @@ deterministic), and the sitting service serves every anchor-side cue — 3.1,
 picture and gloss-clip asset ids, rebuilt at publish time so an item stored
 under the old kinds renders the new way. `items/AnchorCue.jsx` lays it out:
 the picture (via `CuePicture`, which simply drops out if it fails) beside the
-anchor text, and a **Listen (Tab)** for the gloss clip. No item renders an
+anchor text, and a **Listen (F2)** for the gloss clip. No item renders an
 audio-only anchor prompt. The target side is unchanged: the picture never
 appears with the target on a learning front.
 
@@ -1639,7 +1630,7 @@ a trace by `seq`, never by `_time` (the store stamps local time as UTC). The
 stamp owns `mode`, so an item-level mode is sent as `itemMode`.
 
 **Input.** `input` / `via` name how the child acted: `key:Space`,
-`key:Enter`, `key:Tab`, `key:Backslash`, `key:ArrowLeft`, `key:<letter or
+`key:Enter`, `key:F2`, `key:Backslash`, `key:ArrowLeft`, `key:<letter or
 digit>`, or `touch` (null = nothing the child did in the last 1.5 s). It is
 noted centrally (`inputVia.js`): `useCardLadderKeys` notes the key it acts
 on, and the program root's capture listeners note a touch on any button and

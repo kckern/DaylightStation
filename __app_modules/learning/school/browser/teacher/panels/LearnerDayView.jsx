@@ -56,7 +56,7 @@ export function PrintedAgenda({ learnerId, studyDay }) {
   const src = agendaPreviewSrc(learnerId, studyDay);
   return (
     <>
-      <SchoolButton variant="plain" type="button" className="teacher-btn" onClick={() => setOpen(true)}>
+      <SchoolButton variant="secondary" density="compact" onClick={() => setOpen(true)}>
         Preview printable agenda
       </SchoolButton>
       <Sheet open={open} onClose={() => setOpen(false)} title="Printable agenda preview">
@@ -223,8 +223,8 @@ export default function LearnerDayView({ learnerId, learnerName, studyDay, onCha
           <h2 id="teacher-day-print-title">Printed agenda</h2>
           <p>
             {isToday
-              ? <>Preview is inert. Printing sends today&rsquo;s agenda to the physical printer.</>
-              : 'Preview is inert. Printing is offered for today only.'}
+              ? <>Review the agenda on screen or send it to the school printer.</>
+              : 'You can preview this agenda. Select Today to print.'}
           </p>
         </div>
         <div className="teacher-action-row">

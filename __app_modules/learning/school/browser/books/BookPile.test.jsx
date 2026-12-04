@@ -21,7 +21,7 @@ describe('BookPile', () => {
     h.state = hook({ cards: [card(), card({ id: 'c2', isbn13: '9780062691026', book: { title: 'Weird School' } })] });
     render(<BookPile {...props} />);
     expect(screen.getByRole('heading', { name: 'Books to file · 2' })).toBeTruthy();
-    expect(screen.getByText('Keep scanning. Tap a face to file them.')).toBeTruthy();
+    expect(screen.getByText('File these books to')).toBeTruthy();
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Ada' })));
     expect(h.file).toHaveBeenCalledWith('child-a');
   });

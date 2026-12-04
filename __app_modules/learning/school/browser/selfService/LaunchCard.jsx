@@ -1,3 +1,4 @@
+import { SchoolActivityFrame } from '../portal/SchoolActivityFrame.jsx';
 import { SchoolButton } from '../portal/SchoolButton.jsx';
 /**
  * ContextualLaunchCard — the identified, learner-facing surface opened by a
@@ -15,7 +16,7 @@ import { sizedPlexImage, ART_BOX } from "../plexImage.js";
 import { schoolLog } from "../schoolLog.js";
 
 const PRINT_QUESTION = 'Did it print?';
-const CONFIRM_YES = 'Yes';
+const CONFIRM_YES = 'I have the page';
 /**
  * The subject's own mark leads the card header, exactly as it leads a tile on
  * the subject wall and a segment on the Today board — one icon vocabulary for
@@ -29,8 +30,7 @@ const SUBJECT_FALLBACK_ICON = 'apple';
  * is only reassuring if the child was told it would — otherwise it reads as
  * the panel losing their work.
  */
-const PRINT_AUTO_HINT = 'This closes by itself.';
-const CONFIRM_NO = 'No';
+const CONFIRM_NO = 'No page came out';
 const SYNTHESISED_EXIT = 'Close';
 /**
  * Asked before a RE-ENTERED code claims anyone. The card already shows the
@@ -317,9 +317,10 @@ function actionPresentation(action) {
   };
 }
 
-function CardAction({ action, onAction, onExit, busy, inert = false, actionRef = null, subtitle = null }) {
+function CardAction({ action, onAction, onExit, busy, inert = false, actionRef = null, subtitle = null, entryLabel = null }) {
   const role = action.role ?? (action.kind === 'exit' ? 'secondary' : 'primary');
-  const { label, icon } = actionPresentation(action);
+  const presentation = actionPresentation(action);
+  const label = entryLabel ?? presentation.label;
   // A short label is right on the glass — the lesson name is six inches above
   // it in display type — and wrong in the ear: tabbing to this button is the
   // whole context a screen-reader user gets, and "Learn at the piano" alone
@@ -328,11 +329,11 @@ function CardAction({ action, onAction, onExit, busy, inert = false, actionRef =
   const named = subtitle && action.kind !== 'exit' && subtitle !== label
     ? `${label}: ${subtitle}` : null;
   return (
-    <SchoolButton variant="plain"
-      type="button"
+    <SchoolButton variant={role === 'primary' ? 'primary' : 'secondary'}
       ref={actionRef}
-      className={`school-selfservice-card__action is-${role}`}
+      className="school-selfservice-card__action"
       data-kind={action.kind}
+      data-entry={entryLabel != null ? true : undefined}
       data-testid={`selfservice-action-${action.kind}`}
       aria-label={named ?? undefined}
       // Belt AND braces. `disabled` is what a grown-up sees and what stops a
@@ -346,7 +347,7 @@ function CardAction({ action, onAction, onExit, busy, inert = false, actionRef =
       disabled={busy || inert}
       aria-disabled={inert || undefined}
     >
-      <Icon name={icon} className="school-selfservice-card__action-icon" />
+      <Icon name={presentation.icon} className="school-selfservice-card__action-icon" />
       <span className="school-selfservice-card__action-label">{label}</span>
     </SchoolButton>
   );
@@ -361,22 +362,18 @@ function CardAction({ action, onAction, onExit, busy, inert = false, actionRef =
  * ABOVE the card rather than inside it, in the chrome, because it is not part
  * of what the child would have seen.
  *
- * It also carries the ONLY live control on the screen. Every button inside the
- * card is disabled, including the card's own exit, so the way out has to live
- * somewhere that is unambiguously not the card.
+ * The banner owns the exit. The preview disables lesson actions, including
+ * the student's back button. A failed request can offer a read-only retry.
  */
-function PreviewBanner({ card, onExit }) {
-  const learner = card?.context?.learner?.displayName ?? card?.learner ?? null;
-  const subject = card?.context?.taxonomy?.subject?.label ?? card?.subject ?? null;
-  const scope = [learner, subject].filter(Boolean).join(' · ');
+function PreviewBanner({ onExit, exitRef }) {
   return (
     <div className="school-selfservice-card__preview" data-testid="selfservice-preview-banner">
       <div className="school-selfservice-card__preview-copy">
         <strong>Teacher preview</strong>
-        <span>Nothing here is live — no work opens, nothing prints.</span>
-        {scope && <span className="school-selfservice-card__preview-scope">{scope}</span>}
+        <span>Read-only view of the learner’s launch card.</span>
       </div>
       <SchoolButton variant="plain"
+        ref={exitRef}
         type="button"
         className="school-selfservice-card__preview-leave"
         data-testid="selfservice-preview-leave"
@@ -385,6 +382,49 @@ function PreviewBanner({ card, onExit }) {
         Leave preview
       </SchoolButton>
     </div>
+  );
+}
+
+const PRINT_RESULT_LABELS = {
+  issued: 'Sent to printer',
+  reprinted: 'Sent to printer',
+  debounced: 'Recently sent',
+  already_done: 'Already finished',
+};
+
+const PRINT_FAILURE_LABELS = {
+  render_failed: 'Couldn’t prepare worksheet',
+  unavailable: 'Worksheet unavailable',
+};
+
+function printResultHeading(results) {
+  const failed = results.filter(({ status }) => !PRINT_RESULT_LABELS[status]).length;
+  if (failed > 0) return failed === 1 ? '1 worksheet couldn’t print' : `${failed} worksheets couldn’t print`;
+  if (results.every(({ status }) => status === 'issued' || status === 'reprinted')) {
+    return results.length === 1 ? 'Worksheet sent to printer' : `${results.length} worksheets sent to printer`;
+  }
+  return 'Worksheet print results';
+}
+
+function PrintResults({ results }) {
+  return (
+    <ul className="school-selfservice-card__print-results" role="list">
+      {results.map(({ subject, title, status }, index) => {
+        const label = PRINT_RESULT_LABELS[status];
+        const showSubject = title && title !== subject;
+        return (
+          <li key={index}>
+            <strong>{title || subject}</strong>
+            <div className="school-selfservice-card__print-meta">
+              {showSubject && <span>{subject}</span>}
+              <span className="school-selfservice-card__print-status" data-failed={label ? undefined : 'true'}>
+                {label ?? PRINT_FAILURE_LABELS[status] ?? 'Could not print'}
+              </span>
+            </div>
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
@@ -411,6 +451,7 @@ export default function LaunchCard({
   card,
   view = 'card',
   sentence = null,
+  printResults = null,
   busy = false,
   preview = false,
   confirmRemainingMs = null,
@@ -419,15 +460,25 @@ export default function LaunchCard({
   onConfirm,
   onConfirmIdentity = null,
   onDenyIdentity = null,
+  onRetryPreview = null,
   onExit,
 }) {
   const isPreview = preview === true || card?.preview === true;
+  const loadingPreview = isPreview && busy && view === 'sentence';
   const actionFocusRef = useRef(null);
-  // 0 → 1 as the window runs out; `null` when there is nothing to draw. A
-  // total of 0 (or missing) yields null rather than a division by zero.
-  const confirmElapsed = (view === 'confirm' && confirmRemainingMs !== null && confirmTotalMs > 0)
-    ? Math.min(1, Math.max(0, 1 - confirmRemainingMs / confirmTotalMs))
+  const previewExitRef = useRef(null);
+  const questionHeadingRef = useRef(null);
+  const printConfirm = !isPreview && view === 'confirm';
+  const batchResult = !isPreview && view === 'sentence' && printResults?.length > 0;
+  const focusHeading = printConfirm || batchResult;
+  const showDetails = !isPreview && view === 'card';
+  const [detailsOverflow, setDetailsOverflow] = useState(false);
+  const compact = view === 'identity' || view === 'confirm' || view === 'sentence';
+  const confirmFraction = printConfirm && confirmRemainingMs !== null && confirmTotalMs > 0
+    ? Math.min(1, Math.max(0, confirmRemainingMs / confirmTotalMs))
     : null;
+  const secondsRemaining = Math.ceil(confirmRemainingMs / 1000);
+  const countdownLabel = `Back to keypad in ${secondsRemaining} ${secondsRemaining === 1 ? 'second' : 'seconds'}`;
   const actions = Array.isArray(card?.actions) ? card.actions : [];
   const hasExit = actions.some((action) => action.kind === 'exit');
   const context = card?.context ?? null;
@@ -443,7 +494,7 @@ export default function LaunchCard({
   const trail = Array.isArray(context?.trail) ? context.trail : [];
   const subject = taxonomy.subject ?? (card?.subject ? { id: card.subject, label: card.subject } : null);
   const lesson = taxonomy.lesson ?? null;
-  const lessonTitle = lesson?.title ?? card?.title ?? 'Lesson';
+  const lessonTitle = lesson?.title ?? card?.title ?? (view === 'sentence' ? (isPreview ? 'Preview unavailable' : 'School') : 'Lesson');
   // Both optional, and ABSENT rather than empty when a lesson has neither — a
   // worksheet and a quiz bank never carry either, so this is the common case
   // and not a degraded one.
@@ -455,229 +506,211 @@ export default function LaunchCard({
   const descriptionLines = description
     ? description.split('\n').map((line) => line.trim()).filter(Boolean) : [];
   const message = card?.presentation?.message ?? card?.sentence ?? null;
+  const waiting = view === 'card' && message && !actions.some((action) => action.kind !== 'exit');
+  const showArtwork = !compact && !card?.bulk && !waiting;
 
   // Each state swap keeps the same contextual shell, but moves keyboard focus
-  // to the first decision in the new state. This prevents focus from falling
-  // back to the document body when the tapped button is replaced.
+  // into the new state. Print confirmation and batch results introduce the
+  // content before putting keyboard focus on a decision.
   useEffect(() => {
-    actionFocusRef.current?.focus();
-  }, [view]);
+    if (isPreview) {
+      if (document.activeElement === document.body) {
+        (view === 'sentence' ? actionFocusRef.current ?? previewExitRef.current : previewExitRef.current)?.focus({ preventScroll: true });
+      }
+      return;
+    }
+    (focusHeading ? questionHeadingRef.current : actionFocusRef.current)?.focus();
+  }, [view, isPreview, loadingPreview, focusHeading]);
 
-  return (
-    <section
-      className={`school-selfservice-card${card?.bulk ? ' school-selfservice-card--bulk' : ''}`}
-      data-testid="selfservice-card"
-      data-status={card?.presentation?.status ?? 'ready'}
-      data-preview={isPreview ? 'true' : undefined}
-    >
-      {isPreview && <PreviewBanner card={card} onExit={onExit} />}
-      <div className="school-selfservice-card__shell">
-        {/* ACROSS THE TOP, over the poster as well as the copy. Where this
-            lesson comes from is one fact about the whole card, so it is drawn
-            as one line spanning it, not as an eyebrow inside one column. */}
-        <CardHeader trail={trail} subject={subject} course={taxonomy.course} />
+  useEffect(() => {
+    if (!batchResult && !showDetails) return;
+    const heading = questionHeadingRef.current;
+    const frame = heading.closest('.school-activity__content');
+    const resultCard = heading.closest('.school-selfservice-card');
+    const measure = () => setDetailsOverflow(frame.scrollHeight > frame.clientHeight);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(frame);
+    observer.observe(resultCard);
+    return () => observer.disconnect();
+  }, [batchResult, showDetails]);
 
-        <aside className="school-selfservice-card__art">
-          <CourseArtwork course={taxonomy.course} subject={subject} />
-          <LessonStill lesson={lesson} />
-        </aside>
+  let controls;
+  if (view === 'card') {
+    controls = <>
+      {actions.flatMap((action, index) => (
+        Array.isArray(action.entries) && action.entries.length
+          ? action.entries.map((entry, i) => (
+            <CardAction
+              key={`${action.kind}-${entry.id}`}
+              action={{ ...action, role: entry.role ?? 'secondary' }}
+              entryLabel={entry.label}
+              subtitle={lesson?.title ?? null}
+              actionRef={index === 0 && i === 0 ? actionFocusRef : null}
+              onAction={() => onAction(action, { entry: entry.id })}
+              onExit={onExit}
+              busy={busy}
+              inert={isPreview || action.inert === true}
+            />
+          ))
+          : <CardAction
+            key={`${action.kind}-${index}`}
+            action={action}
+            actionRef={index === 0 ? actionFocusRef : null}
+            onAction={onAction}
+            onExit={onExit}
+            busy={busy}
+            subtitle={lesson?.title ?? null}
+            inert={isPreview || action.inert === true}
+          />
+      ))}
+      {!hasExit && !isPreview && (
+        <CardAction
+          action={{ kind: 'exit', label: SYNTHESISED_EXIT, role: 'secondary' }}
+          actionRef={actions.length === 0 ? actionFocusRef : null}
+          onAction={onAction}
+          onExit={onExit}
+          busy={busy}
+        />
+      )}
+    </>;
+  } else if (!isPreview && view === 'identity') {
+    controls = <>
+      <SchoolButton variant="primary" ref={actionFocusRef}
+        data-testid="selfservice-identity-yes" onClick={onConfirmIdentity} disabled={busy}>
+        {isReading ? (identityName === 'you' ? 'Open my books' : `Open ${identityName}'s books`) : IDENTITY_YES}
+      </SchoolButton>
+      <SchoolButton variant="secondary" data-testid="selfservice-identity-no" onClick={onDenyIdentity} disabled={busy}>
+        {IDENTITY_NO}
+      </SchoolButton>
+    </>;
+  } else if (printConfirm) {
+    controls = <>
+      <SchoolButton variant="secondary"
+        data-testid="selfservice-print-ok" onClick={() => { if (!busy) onConfirm(true); }} aria-disabled={busy || undefined}>
+        {CONFIRM_YES}
+      </SchoolButton>
+      <SchoolButton variant="secondary" data-testid="selfservice-print-failed" onClick={() => { if (!busy) onConfirm(false); }} aria-disabled={busy || undefined}>
+        {CONFIRM_NO}
+      </SchoolButton>
+    </>;
+  } else if (isPreview && view === 'sentence' && onRetryPreview) {
+    controls = <SchoolButton variant="secondary" ref={actionFocusRef} onClick={onRetryPreview}>Retry preview</SchoolButton>;
+  } else if (!isPreview && view === 'sentence') {
+    controls = <SchoolButton variant="secondary" ref={actionFocusRef}
+      data-testid="selfservice-done" onClick={onExit} disabled={busy}>Done</SchoolButton>;
+  }
 
-        <div className="school-selfservice-card__content">
-          <header className="school-selfservice-card__head">
-            {learner && (
-              <div className="school-selfservice-card__learner">
-                <ProfileAvatar id={learnerAvatarId} name={learner.displayName ?? 'Student'} size={192} />
-                <span>{learner.displayName ?? 'Student'}</span>
-              </div>
-            )}
-            {/* The unit, on its own line and directly above the title it
-                contains. It used to be the third crumb of a four-crumb trail,
-                which is where a child looking for "which unit am I in" was
-                least likely to find it. */}
-            {unitLabel && <p className="school-selfservice-card__unit">{unitLabel}</p>}
-            <h1 className="school-selfservice-card__title">{lessonTitle}</h1>
-            {descriptionLines.length > 0 && (
-              <div className="school-selfservice-card__description" data-testid="selfservice-lesson-description">
-                {descriptionLines.map((line) => (
-                  <span key={line}>{line}</span>
-                ))}
-              </div>
-            )}
-          </header>
-
-          <ProgressRows rows={context?.progress} />
-
-          <div className="school-selfservice-card__interaction" aria-busy={busy}>
-            {view === 'card' && (
-              <>
-                {/* Bulk card: one line per printable subject. When `items` is
-                    empty (nothing left to print today) there is nothing to
-                    list — the all-done `message` below and the backend's
-                    exit-only `actions` carry the whole message. */}
-                {card?.bulk && card.items?.length > 0 && (
-                  <ul className="school-selfservice-card__items" data-testid="selfservice-bulk-items">
-                    {card.items.map((item, index) => (
-                      <li key={`${item.subject}-${index}`} className="school-selfservice-card__item">
-                        <span className="school-selfservice-card__item-subject">{item.subject}</span>
-                        <span className="school-selfservice-card__item-title">{item.title}</span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-                {message && <p className="school-selfservice-card__sentence" role="status">{message}</p>}
-                <div className="school-selfservice-card__actions">
-                  {actions.flatMap((action, index) => (Array.isArray(action.entries) && action.entries.length
-                    // A program with entries (card ladder: dictation, review,
-                    // today — owner 2026-11-06) draws a button per entry, each
-                    // opening the program there; no generic "Open …" hop.
-                    ? action.entries.map((entry, i) => (
-                      <CardAction
-                        key={`${action.kind}-${entry.id}`}
-                        action={{ kind: action.kind, target: action.target, label: entry.label, role: entry.role ?? 'secondary' }}
-                        actionRef={index === 0 && i === 0 ? actionFocusRef : null}
-                        onAction={() => onAction(action, { entry: entry.id })}
-                        onExit={onExit}
-                        busy={busy}
-                        inert={isPreview || action.inert === true}
-                      />
-                    ))
-                    : [(
-                    <CardAction
-                      key={`${action.kind}-${index}`}
-                      action={action}
-                      actionRef={index === 0 ? actionFocusRef : null}
-                      onAction={onAction}
-                      onExit={onExit}
-                      busy={busy}
-                      subtitle={lesson?.title ?? null}
-                      // In a preview EVERY action is dead, the card's own exit
-                      // included: the way out is the band above, which is
-                      // unambiguously not part of what a child would see.
-                      inert={isPreview || action.inert === true}
-                    />
-                  )]))}
-                  {/* A preview never synthesises an exit — the band carries it,
-                      and a second "Close" inside the card would be the one
-                      live-looking button on a dead card. */}
-                  {!hasExit && !isPreview && (
-                    <CardAction
-                      action={{ kind: 'exit', label: SYNTHESISED_EXIT, role: 'secondary' }}
-                      actionRef={actions.length === 0 ? actionFocusRef : null}
-                      onAction={onAction}
-                      onExit={onExit}
-                      busy={busy}
-                    />
-                  )}
-                </div>
-              </>
-            )}
-
-            {view === 'identity' && (
-              <div className="school-selfservice-card__confirm">
-                {/*
-                  The card shell above still draws the avatar, the name and the
-                  work — so the question is asked WITH the answer visible, not
-                  in a modal that hides what it is asking about. `role="status"`
-                  matches the print confirmation directly below; a wall panel's
-                  one live region should not change voice between two questions
-                  that look the same.
-                */}
-                <p className="school-selfservice-card__sentence" role="status">
-                  {identityName === 'you' ? 'Is this you?' : `Is this you, ${identityName}?`}
-                </p>
-                <div className="school-selfservice-card__actions">
-                  <SchoolButton variant="plain"
-                    type="button"
-                    ref={actionFocusRef}
-                    className="school-selfservice-card__action is-primary"
-                    data-testid="selfservice-identity-yes"
-                    onClick={() => onConfirmIdentity?.()}
-                    disabled={busy}
-                  >
-                    <span className="school-selfservice-card__action-label">{isReading ? (identityName === 'you' ? 'Open my books' : `Open ${identityName}'s books`) : IDENTITY_YES}</span>
-                  </SchoolButton>
-                  <SchoolButton variant="plain"
-                    type="button"
-                    className="school-selfservice-card__action is-secondary"
-                    data-testid="selfservice-identity-no"
-                    onClick={() => onDenyIdentity?.()}
-                    disabled={busy}
-                  >
-                    {IDENTITY_NO}
-                  </SchoolButton>
-                </div>
-              </div>
-            )}
-
-            {view === 'confirm' && (
-              <div className="school-selfservice-card__confirm">
-                <p className="school-selfservice-card__sentence" role="status">{PRINT_QUESTION}</p>
-                <div className="school-selfservice-card__actions">
-                  <SchoolButton variant="plain"
-                    type="button"
-                    ref={actionFocusRef}
-                    className="school-selfservice-card__action is-primary"
-                    data-testid="selfservice-print-ok"
-                    data-countdown={confirmElapsed === null ? undefined : 'running'}
-                    onClick={() => onConfirm(true)}
-                    disabled={busy}
-                  >
-                    {/*
-                      The clock, drawn INSIDE the Yes button rather than beside
-                      it: the thing filling up is the thing that will happen,
-                      which is the whole message. Purely decorative — the
-                      button's own label is what a screen reader announces, and
-                      `useSelfService` owns the actual resolution, so a fill
-                      that fails to paint (a WebView that drops the transform)
-                      changes nothing about when the panel moves on.
-                    */}
-                    {confirmElapsed !== null && (
-                      <span
-                        className="school-selfservice-card__action-fill"
-                        style={{ transform: `scaleX(${confirmElapsed})` }}
-                        aria-hidden="true"
-                      />
-                    )}
-                    <span className="school-selfservice-card__action-label">{CONFIRM_YES}</span>
-                  </SchoolButton>
-                  <SchoolButton variant="plain"
-                    type="button"
-                    className="school-selfservice-card__action is-secondary"
-                    data-testid="selfservice-print-failed"
-                    onClick={() => onConfirm(false)}
-                    disabled={busy}
-                  >
-                    {CONFIRM_NO}
-                  </SchoolButton>
-                </div>
-                {confirmElapsed !== null && (
-                  <p className="school-selfservice-card__confirm-hint">{PRINT_AUTO_HINT}</p>
-                )}
-              </div>
-            )}
-
-            {view === 'sentence' && (
-              <div className="school-selfservice-card__outcome">
-                <p className="school-selfservice-card__sentence" role="status">
-                  {sentence || 'Something went wrong here. Tell a grown-up.'}
-                </p>
-                <div className="school-selfservice-card__actions is-single">
-                  <SchoolButton variant="plain"
-                    type="button"
-                    ref={actionFocusRef}
-                    className="school-selfservice-card__action is-primary"
-                    data-testid="selfservice-done"
-                    onClick={onExit}
-                    disabled={busy}
-                  >
-                    Done
-                  </SchoolButton>
-                </div>
-              </div>
-            )}
+  const inlinePreviewActions = isPreview && view === 'card';
+  const decision = controls && (
+    <div className="school-selfservice-card__decision" data-layout={printConfirm ? 'print-confirm' : compact ? 'message' : undefined} aria-busy={busy && !printConfirm}>
+      <div className="school-selfservice-card__actions">
+        {controls}
+        {showDetails && detailsOverflow && (
+          <p className="school-selfservice-card__results-hint">Scroll for details</p>
+        )}
+        {batchResult && detailsOverflow && (
+          <p className="school-selfservice-card__results-hint">
+            {printResults.length} worksheet results<br />Scroll to see all
+          </p>
+        )}
+      </div>
+      {printConfirm && busy && (
+        <p className="school-selfservice-card__confirm-hint" role="status">Checking if you can print again…</p>
+      )}
+      {!busy && confirmFraction !== null && (
+        <div className="school-selfservice-card__countdown">
+          <p className="school-selfservice-card__confirm-hint">{countdownLabel}</p>
+          <div className="school-selfservice-card__countdown-track" role="progressbar"
+            aria-label="Time left to confirm printing" aria-valuemin={0} aria-valuemax={100}
+            aria-valuenow={Math.round(confirmFraction * 100)} aria-valuetext={countdownLabel}>
+            <span style={{ transform: `scaleX(${confirmFraction})` }} />
           </div>
         </div>
-      </div>
-    </section>
+      )}
+    </div>
+  );
+  return (
+    <SchoolActivityFrame
+      className="school-launch-workspace"
+      header={isPreview ? <PreviewBanner onExit={onExit} exitRef={previewExitRef} /> : null}
+      actions={inlinePreviewActions ? undefined : decision}
+      contentLabel={batchResult ? 'Worksheet print results' : showDetails ? 'Lesson details' : undefined}
+    >
+      <section
+        className={`school-selfservice-card${card?.bulk ? ' school-selfservice-card--bulk' : ''}`}
+        data-testid="selfservice-card"
+        data-layout={compact ? 'message' : showArtwork ? undefined : 'list'}
+        data-print-results={batchResult ? 'true' : undefined}
+        data-status={card?.presentation?.status ?? 'ready'}
+        data-preview={isPreview ? 'true' : undefined}
+      >
+        <div className="school-selfservice-card__shell">
+          {/* ACROSS THE TOP, over the poster as well as the copy. Where this
+              lesson comes from is one fact about the whole card, so it is drawn
+              as one line spanning it, not as an eyebrow inside one column. */}
+          {!compact && <CardHeader trail={trail} subject={subject} course={taxonomy.course} />}
+
+          {showArtwork && <aside className="school-selfservice-card__art">
+            <CourseArtwork course={taxonomy.course} subject={subject} />
+            <LessonStill lesson={lesson} />
+          </aside>}
+
+          <div className="school-selfservice-card__content">
+            <header className="school-selfservice-card__head">
+              {learner && (
+                <div className="school-selfservice-card__learner">
+                  <ProfileAvatar id={learnerAvatarId} name={learner.displayName ?? 'Student'} size={192} />
+                  <span>{learner.displayName ?? 'Student'}</span>
+                </div>
+              )}
+              {/* The unit, on its own line and directly above the title it
+                  contains. It used to be the third crumb of a four-crumb trail,
+                  which is where a child looking for "which unit am I in" was
+                  least likely to find it. */}
+              {!compact && unitLabel && <p className="school-selfservice-card__unit">{unitLabel}</p>}
+              <h1 className="school-selfservice-card__title"
+                ref={questionHeadingRef} tabIndex={focusHeading ? -1 : undefined}>
+                {loadingPreview ? <span role="status" data-testid="selfservice-preview-loading">Loading the preview…</span>
+                  : batchResult ? printResultHeading(printResults) : view === 'confirm' ? PRINT_QUESTION : lessonTitle}
+              </h1>
+              {batchResult && printResults.some(({ status }) => !PRINT_RESULT_LABELS[status]) && (
+                <p className="school-selfservice-card__context">Ask a grown-up for help.</p>
+              )}
+              {view === 'confirm' && <p className="school-selfservice-card__context">{lessonTitle}</p>}
+              {waiting && <p className="school-selfservice-card__sentence" role="status">{message}</p>}
+              {!compact && !waiting && descriptionLines.length > 0 && (
+                <div className="school-selfservice-card__description" data-testid="selfservice-lesson-description">
+                  {descriptionLines.map((line) => (
+                    <span key={line}>{line}</span>
+                  ))}
+                </div>
+              )}
+            </header>
+
+            {view === 'card' && card?.bulk && card.items?.length > 0 && (
+              <ul className="school-selfservice-card__items" data-testid="selfservice-bulk-items">
+                {card.items.map((item, index) => (
+                  <li key={`${item.subject}-${index}`} className="school-selfservice-card__item">
+                    <span className="school-selfservice-card__item-subject">{item.subject}</span>
+                    <span className="school-selfservice-card__item-title">{item.title}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {view === 'card' && message && !waiting && <p className="school-selfservice-card__sentence" role="status">{message}</p>}
+            {view === 'identity' && <p className="school-selfservice-card__sentence" role="status">
+              {identityName === 'you' ? 'Is this you?' : `Is this you, ${identityName}?`}
+            </p>}
+            {view === 'sentence' && !batchResult && !loadingPreview && <p className="school-selfservice-card__sentence" role="status">
+              {sentence || 'Something went wrong here. Tell a grown-up.'}
+            </p>}
+            {batchResult && <PrintResults results={printResults} />}
+            {!compact && !waiting && <ProgressRows rows={context?.progress} />}
+          </div>
+        </div>
+      </section>
+      {inlinePreviewActions && decision}
+    </SchoolActivityFrame>
   );
 }

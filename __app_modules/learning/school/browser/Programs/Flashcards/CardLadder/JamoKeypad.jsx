@@ -22,7 +22,7 @@ const ROW_3 = [['ㅋ'], ['ㅌ'], ['ㅊ'], ['ㅍ'], ['ㅠ'], ['ㅜ'], ['ㅡ']];
  * WHEN it shows (the toggle button, the 10 s auto-open, the close-on-real-
  * keydown).
  *
- * Every key fires on `onPointerDown`, never `onClick`, and calls
+ * Pointer activation fires on `onPointerDown` and calls
  * `preventDefault()` first: a `click` is preceded by the browser moving
  * focus to the button being pressed, and `offerJamo` / `offerBackspace` act
  * on `document.activeElement` — losing focus mid-tap would land every key on
@@ -37,7 +37,7 @@ const ROW_3 = [['ㅋ'], ['ㅌ'], ['ㅊ'], ['ㅍ'], ['ㅠ'], ['ㅜ'], ['ㅡ']];
  * without this a key can silently land on nothing even though the field is
  * right there on screen with the keypad open over it.
  */
-export default function JamoKeypad({ open, onSubmit, onToggle, focusTarget }) {
+export default function JamoKeypad({ open, onSubmit, onToggle, focusTarget, submitDisabled = false, onGiveUp = null, giveUpLabel = null, giveUpDisabled = false }) {
   const { offerJamo, offerBackspace, offerSpace } = useHangulTyping();
   const [shift, setShift] = useState(false);
 
@@ -75,6 +75,13 @@ export default function JamoKeypad({ open, onSubmit, onToggle, focusTarget }) {
   };
   const pressClose = (event) => { event.preventDefault(); onToggle?.(); };
 
+  // A pointer press keeps the composing field focused. A native keyboard
+  // or assistive click has no pointer press and still needs to activate a key.
+  const keyActions = (press) => ({
+    onPointerDown: press,
+    onClick: (event) => { if (event.detail === 0) press(event); },
+  });
+
   // A plain render function, deliberately NOT a component: declaring one
   // inside JamoKeypad's body would give it a fresh function identity every
   // render, and React treats each render's `<Key .../>` as a different
@@ -86,20 +93,20 @@ export default function JamoKeypad({ open, onSubmit, onToggle, focusTarget }) {
       variant={shift && shifted ? 'primary' : 'secondary'}
       className="wl-keypad__key"
       data-jamo={base}
-      onPointerDown={pressKey(base, shifted)}
+      {...keyActions(pressKey(base, shifted))}
     >
       {jamoFor(base, shifted)}
     </TouchButton>
   );
 
   return (
-    <div className="wl-keypad" data-testid="jamo-keypad">
+    <div className="wl-keypad" role="group" aria-label="Korean keypad" data-testid="jamo-keypad">
       {onToggle && (
         <TouchButton
           variant="secondary"
           className="wl-keypad__close"
           aria-label="Close keypad"
-          onPointerDown={pressClose}
+          {...keyActions(pressClose)}
         >
           ✕
         </TouchButton>
@@ -116,7 +123,7 @@ export default function JamoKeypad({ open, onSubmit, onToggle, focusTarget }) {
           className="wl-keypad__key wl-keypad__shift"
           aria-pressed={shift}
           aria-label="Shift"
-          onPointerDown={pressShift}
+          {...keyActions(pressShift)}
         >
           ⇧
         </TouchButton>
@@ -125,7 +132,7 @@ export default function JamoKeypad({ open, onSubmit, onToggle, focusTarget }) {
           variant="secondary"
           className="wl-keypad__key wl-keypad__backspace"
           aria-label="Backspace"
-          onPointerDown={pressBackspace}
+          {...keyActions(pressBackspace)}
         >
           ⌫
         </TouchButton>
@@ -136,16 +143,22 @@ export default function JamoKeypad({ open, onSubmit, onToggle, focusTarget }) {
           variant="secondary"
           className="wl-keypad__key wl-keypad__space"
           aria-label="Space"
-          onPointerDown={pressSpace}
+          {...keyActions(pressSpace)}
         >
-          space
+          Space
         </TouchButton>
+        {onGiveUp && (
+          <TouchButton variant="secondary" className="wl-keypad__give-up" disabled={giveUpDisabled} onClick={onGiveUp}>
+            {giveUpLabel}
+          </TouchButton>
+        )}
         <TouchButton
           variant="primary"
-          className="wl-keypad__enter"
-          onPointerDown={pressSubmit}
+          className="wl-keypad__enter wl-drill__forward"
+          disabled={submitDisabled}
+          {...keyActions(pressSubmit)}
         >
-          Enter
+          Check
         </TouchButton>
       </div>
     </div>

@@ -1,3 +1,4 @@
+import { SchoolActivityFrame } from '../../portal/SchoolActivityFrame.jsx';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createSchoolDebriefApi } from "./schoolDebriefApi.js";
 import { schoolDebriefLog } from "./schoolDebriefLog.js";
@@ -59,8 +60,12 @@ export default function SchoolDebriefProgram({ learnerId, learnerName = null, de
   useEffect(() => { if (!nudge) return undefined; const t = setTimeout(() => onExit?.(), EXIT_AFTER_MS - NUDGE_AT_MS); return () => clearTimeout(t); }, [nudge, onExit]);
   useEffect(() => {
     const clear = () => setNudge(false);
-    window.addEventListener('keydown', clear); window.addEventListener('pointerdown', clear);
-    return () => { window.removeEventListener('keydown', clear); window.removeEventListener('pointerdown', clear); };
+    window.addEventListener('keydown', clear);
+    window.addEventListener('click', clear);
+    return () => {
+      window.removeEventListener('keydown', clear);
+      window.removeEventListener('click', clear);
+    };
   }, []);
 
   const apply = (r) => { if (r.ok) { setView(r.data); setError(null); } else setError(r.data?.error ?? 'Something went wrong. Try again.'); return r.ok; };
@@ -239,16 +244,17 @@ export default function SchoolDebriefProgram({ learnerId, learnerName = null, de
   const stop = onExit && !finished ? () => { schoolDebriefLog.stop({ day, phase: view?.phase ?? null, promptIdx }); onExit(); } : null;
 
   return (
-    <div className="sd-program">
+    <SchoolActivityFrame className="sd-program" layout="split" navigation={
       <SchoolDebriefRail learnerId={learnerId} learnerName={learnerName} late={Boolean(view?.late ?? (day && day === lateDay))} steps={steps} onStop={stop} />
-      <main className="sd-main">
-        {nudge && !finished && <p className="sd-nudge" role="status">Still there? Press any key to keep going.</p>}
+    }>
+      <div className="sd-main">
+        {nudge && !finished && <p className="sd-nudge" role="status">Still there? Tap the screen or press any key to keep going.</p>}
         {error && view && <p className="sd-alert" role="alert">{error}</p>}
         <div className="sd-panel">
           {stepLabel && <p className="sd-panel__step">{stepLabel}</p>}
           {body}
         </div>
-      </main>
-    </div>
+      </div>
+    </SchoolActivityFrame>
   );
 }

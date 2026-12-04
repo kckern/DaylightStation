@@ -62,7 +62,9 @@ describe('GET /api/v1/school/progress-report', () => {
   });
 
   it('format=pdf renders with a safe filename', async () => {
-    const res = await request(appWith()).get('/api/v1/school/progress-report?learnerId=learner4&periodId=2026-fall&format=pdf');
+    const renderProgressReportPdf = vi.fn(async () => ({ pdf: Buffer.from('%PDF-fake'), pageCount: 1 }));
+    const res = await request(appWith({ renderProgressReportPdf })).get('/api/v1/school/progress-report?learnerId=learner4&periodId=2026-fall&format=pdf');
+    expect(renderProgressReportPdf).toHaveBeenCalledWith(REPORT, { learnerName: 'Learner4' });
     expect(res.status).toBe(200);
     expect(res.headers['content-type']).toMatch(/application\/pdf/);
     expect(res.headers['content-disposition']).toBe('inline; filename="progress-report-learner4-2026-fall.pdf"');

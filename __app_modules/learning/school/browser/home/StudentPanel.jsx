@@ -1,6 +1,6 @@
 import { useSchoolApi } from '../runtime/useSchoolApi.js';
 import { SchoolButton } from '../portal/SchoolButton.jsx';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { schoolLog } from "../schoolLog.js";
 import { sectionForReport } from "../programs.js";
@@ -111,6 +111,7 @@ export default function StudentPanel({ onOpen, bankTitles }) {
   // SHOULD 9). Both hooks no-op quietly with no claimed learner.
   const { items: feedback, hasNew, markSeen } = useLearnerFeedback(currentUser?.id ?? null);
   const { courses: standing } = useLearnerStanding(currentUser?.id ?? null);
+  const feedbackHeading = useRef(null);
 
   if (!currentUser) {
     // The faces ARE the claim affordance: one tap on your own face, no
@@ -123,20 +124,21 @@ export default function StudentPanel({ onOpen, bankTitles }) {
     const kids = roster.filter(
       (u) => !u.birthyear || new Date().getFullYear() - u.birthyear < 18,
     );
+    const firstNames = kids.map(user => String(user.name).trim().split(/\s+/)[0]);
     return (
       <section className="school-rail__student school-rail__student--unclaimed">
         <p className="school-rail__ask">Who&apos;s learning?</p>
         {kids.length ? (
           <div className="school-rail__faces">
-            {kids.map((u) => (
+            {kids.map((u, index) => (
               <SchoolButton variant="plain"
                 key={u.id}
                 type="button"
                 className="school-rail__face"
                 onClick={() => claim(u.id)}
               >
-                <ProfileAvatar id={u.id} name={u.name} />
-                <span>{String(u.name).split(' ')[0]}</span>
+                <span aria-hidden="true"><ProfileAvatar id={u.id} name={u.name} showInitialsWhileLoading /></span>
+                <span>{firstNames.indexOf(firstNames[index]) === firstNames.lastIndexOf(firstNames[index]) ? firstNames[index] : u.name}</span>
               </SchoolButton>
             ))}
           </div>
@@ -166,16 +168,9 @@ export default function StudentPanel({ onOpen, bankTitles }) {
       </SchoolButton>
 
       {model.primary && (
-        <SchoolButton variant="plain"
-          type="button"
-          className={`school-rail__next${blocked ? ' is-blocked' : ''}`}
-          onClick={primarySection ? () => onOpen(primarySection) : undefined}
-          disabled={!primarySection}
-        >
+        <div className={`school-rail__next${blocked ? ' is-blocked' : ''}`}>
           <span className="school-rail__next-tag">Up next</span>
           <span className="school-rail__next-course">{labelize(model.primary.label)}</span>
-          {/* When blocked, the REMEDY is the button text (LearnerHome's rule,
-              carried forward): a child never meets a wall without a sign. */}
           <span className="school-rail__next-action">
             {blocked ? model.primary.next.blockedReason : model.primary.next?.label}
           </span>
@@ -184,7 +179,12 @@ export default function StudentPanel({ onOpen, bankTitles }) {
               {model.today.value} of {model.today.total} today
             </span>
           )}
-        </SchoolButton>
+          {primarySection && (
+            <SchoolButton variant={blocked ? 'secondary' : 'primary'} density="compact" onClick={() => onOpen(primarySection)}>
+              {blocked ? 'Open activity' : 'Continue'}
+            </SchoolButton>
+          )}
+        </div>
       )}
 
       {model.allDone && (
@@ -253,14 +253,21 @@ export default function StudentPanel({ onOpen, bankTitles }) {
           kid needs no empty scold. */}
       {feedback.length > 0 && (
         <div className="school-rail__feedback">
-          <h4 className="school-rail__feedback-title" onClick={markSeen}>
-            Feedback
-            {hasNew && <span className="school-rail__feedback-new" data-testid="feedback-new">New</span>}
-          </h4>
+          <div className="school-rail__feedback-heading">
+            <h2 className="school-rail__feedback-title" ref={feedbackHeading} tabIndex={-1}>
+              Feedback
+              {hasNew && <span className="school-rail__feedback-new" data-testid="feedback-new">New</span>}
+            </h2>
+            {hasNew && <SchoolButton variant="secondary" density="compact" onClick={() => {
+              markSeen();
+              feedbackHeading.current?.focus({ preventScroll: true });
+            }}>Mark as read</SchoolButton>}
+          </div>
           <ul className="school-rail__feedback-list">
             {feedback.map((item) => (
               <li key={item.itemId} className={`school-rail__feedback-item is-${item.kind === 'note' ? 'note' : item.verdict}`}>
-                <span className="school-rail__feedback-verdict" aria-hidden="true">
+                <span className="school-rail__feedback-verdict" role="img"
+                  aria-label={item.kind === 'note' ? 'Note' : item.verdict === 'correct' ? 'Correct' : 'Incorrect'}>
                   {/* A parent's NOTE is never a wrong-answer X (student-advocacy #4). */}
                   {item.kind === 'note' ? <NoteIcon /> : item.verdict === 'correct' ? <CorrectIcon /> : <IncorrectIcon />}
                 </span>

@@ -51,12 +51,17 @@ describe('makeupDocument', () => {
       action: 'sch:MATHMATHMATH2222', label: 'Math', presentation: 'lesson',
       rail: 'Makeup · Mon, Wed', panelCode: '123456',
     });
-    expect(cards[0].description).toMatch(/^Two lessons, for Mon and Wed\./);
+    expect(cards[0].description).toBe('Two lessons. Use this card once per lesson.');
     expect(cards[1]).toMatchObject({ label: 'English', rail: 'Makeup · Wed', panelCode: '654321' });
   });
 
   it('names the deadline at the top', () => {
     expect(doc.blocks.some((b) => b.type === 'rich_text' && b.md.startsWith('Due Saturday night.'))).toBe(true);
+  });
+
+  it('prints the empty verdict without a deadline or action', () => {
+    const empty = makeupDocument({ learnerId: 'kid', items: [], deadline: '2026-09-12' });
+    expect(empty.blocks).toEqual([{ type: 'rich_text', md: '## NOTHING TO MAKE UP' }]);
   });
 
   it('a subject with no ticket prints words, not a dead QR', () => {
@@ -89,7 +94,7 @@ describe('agendaDocument makeup card', () => {
     expect(doc.blocks.find((b) => b.type === 'done_summary' && b.mark === 'none')).toEqual({
       type: 'done_summary',
       mark: 'none',
-      label: 'Makeup work · 3 to do · due saturday night',
+      label: 'Makeup work · 3 lessons · due saturday night',
       entries: [
         { subject: 'Math', icon: 'math', aside: 'Mon Wed' },
         { subject: 'English', icon: 'english', aside: 'Wed' },
@@ -99,7 +104,7 @@ describe('agendaDocument makeup card', () => {
     expect(doc.blocks.some((b) => /^Makeup work:/.test(b.md ?? ''))).toBe(false);
     const card = qrs(doc).find((b) => b.action === 'sch:MAKEMAKEMAKE4444');
     expect(card).toEqual({
-      type: 'scan_action', action: 'sch:MAKEMAKEMAKE4444', label: 'Scan to print your 2 makeup cards', panelCode: '777777',
+      type: 'scan_action', action: 'sch:MAKEMAKEMAKE4444', label: 'Scan to print makeup work', panelCode: '777777',
     });
     expect(qrs(doc)).toHaveLength(2);
   });
@@ -110,8 +115,21 @@ describe('agendaDocument makeup card', () => {
       ...base, generatedAt: '2026-09-12T15:30:00.000Z', timeZone: 'America/Los_Angeles',
       makeup: { token: 'sch:MAKEMAKEMAKE4444', items: ITEMS.slice(0, 1), deadline: '2026-09-12' },
     });
-    expect(doc.blocks.find((b) => b.type === 'done_summary').label).toBe('Makeup work · 1 to do · due tonight');
-    expect(qrs(doc).find((b) => b.action === 'sch:MAKEMAKEMAKE4444').label).toBe('Scan to print your makeup card');
+    expect(doc.blocks.find((b) => b.type === 'done_summary').label).toBe('Makeup work · 1 lesson · due tonight');
+    expect(qrs(doc).find((b) => b.action === 'sch:MAKEMAKEMAKE4444').label).toBe('Scan to print makeup work');
+  });
+
+  it('distinguishes completed scheduled work from outstanding makeup', () => {
+    const doc = agendaDocument({
+      ...base,
+      sections: [{ subject: 'math', servedToday: true }],
+      makeup: { token: 'sch:MAKEMAKEMAKE4444', items: ITEMS, deadline: '2026-09-12' },
+    });
+    const summaries = doc.blocks.filter(block => block.type === 'done_summary');
+    expect(summaries.map(block => block.label)).toEqual([
+      'Makeup work · 3 lessons · due saturday night',
+      'Today’s scheduled work is complete',
+    ]);
   });
 });
 

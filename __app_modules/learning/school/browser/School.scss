@@ -28,7 +28,7 @@
   height: auto; min-height: 0; flex: 1 1 auto; align-self: stretch;
 }
 
-.school-app {
+:where(.school-app, .school-term-modal) {
   // The locked Portal's Today board is a wall fixture in its own warm palette
   // (cream on dark), not app chrome — so it gets named tokens rather than
   // reusing --school-accent, which is the interactive green and would make a
@@ -72,6 +72,9 @@
   // A stay-home day off with nothing asked: violet, solid. Neither a vacation
   // (blue), a miss (grey) nor done (green), and it must read as none of them.
   --school-board-dayoff: #b98be8;
+}
+
+.school-app {
   --kind-video: #5b8dd6;  // blue — watch
   --kind-audio: #b085e6;  // violet — listen
   --kind-app:   #3fbfae;  // teal — do
@@ -117,8 +120,6 @@
   // double-tap zoom.
   touch-action: manipulation;
 
-  &--loading { align-items: center; justify-content: center; color: var(--school-muted); }
-
   // 80px is measured, not chosen for looks: the Portal is 1280x800 and the
   // header is the only chrome left (the screen framework's touch lane is not
   // drawn under this app), so the body below it IS the video stage. 800 - 80
@@ -160,6 +161,11 @@
     padding: 0 1rem; border: 1px solid var(--school-border); border-radius: 999px;
     background: var(--school-surface-2); color: var(--school-fg); font-size: 1rem; cursor: pointer;
     .piano-avatar { width: 2rem; height: 2rem; }
+    @media (max-width: 480px) {
+      max-inline-size: 48%;
+      > span { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .piano-avatar { flex: 0 0 auto; }
+    }
   }
   // Positioned so a full-bleed takeover (the material player) can fill THIS
   // body via position:absolute — staying inside the screen-framework's
@@ -167,19 +173,25 @@
   &__body { position: relative; flex: 1; overflow: auto; padding: 1rem; }
 }
 
+// --- practice shelves ---
+.school-practice-shelves { display: grid; gap: 1.5rem; }
+.school-browse__heading { margin: 0 0 0.75rem; font-size: 1.25rem; }
+.school-browse__description { margin: 0 0 0.25rem; overflow-wrap: anywhere; }
+.school-browse__inline-status { display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem 0.75rem; }
+.school-browse__inline-status p { margin: 0; color: var(--school-muted); }
+.school-browse__opening { display: flex; align-items: center; min-height: var(--ds-control-compact-height); margin: 0; font-weight: 700; }
+.school-browse__card[data-opening] { border-color: var(--ds-accent); }
+
 // --- bank browser ---
 .school-browse {
   &--loading, &--empty { display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100%; color: var(--school-muted); text-align: center; gap: 0.5rem; }
   &__notice { margin-bottom: 1rem; padding: 0.85rem 1rem; border-radius: 12px; background: var(--school-warn); color: var(--school-warn-ink); font-weight: 700; }
-  &__grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 1rem; }
+  &__grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 17.5rem), 1fr)); gap: 1rem; }
   &__card { display: flex; flex-direction: column; gap: 0.5rem; padding: 1rem; border: 1px solid var(--school-border); border-radius: 12px; background: var(--school-surface); }
   &__title { margin: 0; font-size: 1.2rem; }
   &__meta { margin: 0; color: var(--school-muted); }
   &__hint { color: var(--school-muted); font-size: 0.9rem; }
-  &__actions {
-    display: flex; gap: 0.5rem; margin-top: auto;
-    button { flex: 1; min-height: 64px; border: 1px solid var(--school-border); border-radius: 12px; background: var(--school-surface-2); color: var(--school-fg); font-size: 1rem; cursor: pointer; }
-  }
+  &__actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: auto; }
 }
 
 // --- browse shelves (the tiles) ---
@@ -252,10 +264,7 @@
     &.is-unknown { background: transparent; border: 2px dashed var(--school-border); }
   }
   &--summary { text-align: center; align-items: center; }
-  &__grades { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.75rem; button { min-height: 64px; border-radius: 12px; font-size: 1.1rem; cursor: pointer; } }
-  &__missed { border: 1px solid var(--school-danger); background: transparent; color: var(--school-danger); }
-  &__again-later { border: 1px solid var(--school-border); background: var(--school-surface-2); color: var(--school-fg); span { display: block; color: var(--school-muted); font-size: 0.72em; } }
-  &__got { border: none; background: var(--school-accent); color: var(--school-accent-ink); }
+  &__grades { display: flex; justify-content: center; flex-wrap: wrap; gap: 0.75rem; }
   &__score { font-size: 2rem; font-weight: 800; margin: 0; }
   &__loading, &__hint, &__cards-seen, &__unrecorded-summary { color: var(--school-muted); }
 
@@ -264,14 +273,6 @@
   &__cheer { font-size: 1.15rem; font-weight: 800; margin: 0; }
   &__passbar { margin: 0; font-weight: 700; }
   &__skipped, &__flag { color: var(--school-muted); margin: 0; }
-  &__flag-btn {
-    min-height: 52px; padding: 0 1rem; border: 1px solid var(--school-border); border-radius: 10px;
-    background: var(--school-surface); color: var(--school-fg); font-weight: 700; cursor: pointer;
-  }
-  &__tutor-btn {
-    min-height: 60px; padding: 0 1.25rem; border: none; border-radius: 12px;
-    background: var(--school-accent); color: var(--school-accent-ink); font-weight: 800; cursor: pointer;
-  }
   &__tutor-status { margin: 0; color: var(--school-muted); }
   &__stop {
     min-height: 40px; padding: 0 0.9rem; margin-left: auto; border: 1px solid var(--school-border);
@@ -285,10 +286,81 @@
   .school-runner__progress { display: flex; align-items: center; gap: 0.6rem; }
 }
 
+.school-runner-frame {
+  container: school-runner / inline-size;
+
+  .school-runner {
+    flex: none;
+    box-sizing: border-box;
+    width: min(100%, 54rem);
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .school-runner__progress, .school-runner__summary-actions { flex-wrap: wrap; }
+  .school-runner > .ds-touch { align-self: center; max-width: 100%; }
+  .school-runner__grades > .ds-touch { min-width: 0; }
+  .school-runner__result { display: grid; gap: 0.35rem; }
+  .school-runner__result p { margin: 0; }
+  .school-runner__text-action.ds-touch {
+    display: block;
+    font-size: 1rem;
+  }
+  .school-runner__text-action-label {
+    text-decoration: underline;
+    text-underline-offset: 0.18em;
+  }
+  .school-runner__text-action-note { display: block; color: var(--school-muted); font-size: 0.85em; }
+
+  .school-runner.school-runner--cards { width: min(100%, 38rem); }
+  .school-runner--quiz-result {
+    width: min(100%, 36rem);
+    gap: 0.65rem;
+    h2 { margin: 0; font-size: clamp(1.3rem, 4cqi, 2rem); }
+    .school-runner__summary-actions { gap: 0.4rem; align-items: center; }
+    .ds-touch { min-height: 44px; }
+  }
+  .school-quiz-result__score {
+    display: grid; gap: 0.35rem; justify-items: center;
+    box-sizing: border-box; width: 100%; padding: clamp(0.65rem, 3cqi, 1.35rem);
+    border: 1px solid var(--school-border); border-radius: 0.75rem;
+    background: var(--school-surface);
+    p { margin: 0; }
+    .school-runner__score { font-size: clamp(1.75rem, 7cqi, 3rem); line-height: 1.15; }
+    .school-runner__dots { gap: 0.3rem; }
+    .school-runner__dot { width: 0.7rem; height: 0.7rem; box-sizing: border-box; }
+  }
+  .school-quiz-result__caption { color: var(--school-muted); font-size: 0.9rem; }
+
+  .school-card {
+    align-self: center;
+    box-sizing: border-box;
+    width: 100%;
+    min-height: 10rem;
+  }
+
+  .school-card__prompt { font-size: clamp(1.4rem, 4cqi, 2rem); font-weight: 700; }
+  .school-item__choice--right:disabled,
+  .school-item__choice--chosen-wrong:disabled { opacity: 1; }
+
+  > .school-activity__content:has(.school-runner--quiz, .school-runner--cards, .school-runner--geo, .school-probe__header) {
+    justify-content: flex-start;
+    padding-block: clamp(0.5rem, 5cqh, 2.5rem);
+  }
+  .school-item__choices { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@container school-runner (max-width: 34rem) {
+  .school-runner-frame .school-item__choices { grid-template-columns: minmax(0, 1fr); }
+}
+
 .school-probe__out-of-tries { color: var(--school-muted); margin: 0; }
 
 .school-item__choice--chosen-wrong { border: 2px solid var(--school-warn); opacity: 1; }
 .school-item__confirm { display: block; margin-top: 0.2rem; font-size: 0.72em; color: var(--school-accent); }
+.school-item__choice-hint[aria-hidden="true"] { visibility: hidden; }
 .school-item__choice-hint { margin: -0.3rem 0 0; text-align: center; color: var(--school-muted); font-size: 0.9rem; }
 .school-item__you { font-size: 0.8em; color: var(--school-muted); }
 .school-item__verdict { margin: 0.35rem 0 0; font-weight: 700; }
@@ -299,14 +371,11 @@
   font-size: 0.7rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.05em;
 }
 
-.school-print__ask { display: flex; justify-content: space-between; gap: 0.75rem; align-items: baseline; }
-.school-print__ask-status { color: var(--school-muted); font-weight: 700; }
-.school-print__ask.is-denied .school-print__ask-status { color: var(--school-danger); }
 
 
 .school-probe {
   &__header {
-    display: flex; justify-content: space-between; align-items: start; gap: 1rem;
+    display: flex; justify-content: space-between; align-items: start; flex-wrap: wrap; gap: 0.5rem 1rem;
     padding-bottom: 0.6rem; border-bottom: 1px solid var(--school-border);
   }
   &__header > div { display: flex; flex-direction: column; gap: 0.15rem; }
@@ -320,98 +389,173 @@
   &__feedback.is-corrective { border-color: var(--school-warn); }
   &__feedback p, &__improvement { margin: 0; }
   &__actions { display: flex; gap: 0.65rem; flex-wrap: wrap; }
-  &__actions button {
-    min-height: 52px; padding: 0 1rem; border: 1px solid var(--school-border);
-    border-radius: 10px; background: var(--school-surface); color: var(--school-fg);
-    font-weight: 700; cursor: pointer;
-  }
-  &__actions button:first-child { background: var(--school-accent); color: var(--school-accent-ink); border-color: transparent; }
-  &__actions button:disabled { opacity: 0.55; cursor: default; }
+
 }
 
 // --- authored Catalog: the same Course → Unit → Lesson structure served to
 // every School surface. Subjects are content, never hard-coded UI branches. ---
 .school-learning-catalog {
-  display: flex; flex-direction: column; gap: 1rem; max-width: 980px; margin: 0 auto;
-  &.is-status, &__status { color: var(--school-muted); }
-  &__trail { display: flex; align-items: center; gap: 0.45rem; flex-wrap: wrap; }
-  &__trail > span { display: flex; align-items: center; gap: 0.45rem; }
-  &__trail button {
-    min-height: 44px; padding: 0 0.65rem; border: none; background: transparent;
-    color: var(--school-muted); font-size: 1rem; font-weight: 700; cursor: pointer;
+  container: school-catalog / inline-size;
+  max-width: 61rem; margin-inline: auto;
+  &__trail, &__trail > span {
+    display: flex; align-items: center; flex-wrap: wrap; gap: 0.45rem;
   }
-  &__trail span:last-child button { color: var(--school-fg); }
-  &__error { padding: 0.85rem 1rem; border-radius: 12px; background: var(--school-danger); color: var(--school-danger-ink); font-weight: 700; }
+  &__trail [aria-current='page'] { font-weight: 700; overflow-wrap: anywhere; }
+  &__trail-separator { flex: none; color: var(--school-muted); }
+  &__failure {
+    display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem 0.85rem;
+    margin-bottom: 0.85rem; padding: 0.65rem 0.8rem;
+    border: 1px solid var(--school-border); border-inline-start: 3px solid var(--school-warn);
+    border-radius: 0.625rem; background: var(--school-surface);
+    .ds-touch { min-height: 44px; }
+    .ds-touch[aria-disabled='true'] { color: var(--school-muted); cursor: progress; }
+    .school-learning-catalog__readiness, .school-learning-catalog__error { margin: 0; }
+  }
+  &__failure--readiness { flex-direction: column; align-items: flex-start; }
+  &__error { margin: 0; font-weight: 700; overflow-wrap: anywhere; }
+  &__browse-heading {
+    margin: 0 0 0.55rem;
+    padding: 0.2rem 0.4rem;
+    width: fit-content;
+    font-size: 1.2rem;
+    &:focus-visible {
+      outline: var(--ds-focus-width) solid var(--ds-accent);
+      outline-offset: calc(-1 * var(--ds-focus-width));
+      border-radius: 0.25rem;
+    }
+  }
   &__grid {
-    display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 0.8rem;
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: 0.8rem;
   }
   &__grid > button {
-    min-height: 92px; display: flex; flex-direction: column; align-items: flex-start; gap: 0.3rem;
-    padding: 1rem; text-align: left; border: 1px solid var(--school-border); border-radius: 12px;
-    background: var(--school-surface); color: var(--school-fg); cursor: pointer;
+    flex-direction: column; align-items: flex-start; gap: 0.3rem;
+    min-width: 0; padding: 1rem; text-align: start; overflow-wrap: anywhere;
   }
   &__grid strong { font-size: 1.1rem; }
-  &__grid span, &__grid small { color: var(--school-muted); }
-  &__lesson { display: grid; grid-template-columns: minmax(210px, 0.8fr) minmax(320px, 1.2fr); gap: 1rem; }
-  &__lesson > header { padding: 1rem; border: 1px solid var(--school-border); border-radius: 12px; background: var(--school-surface); }
-  &__lesson h2, &__lesson p { margin-top: 0; }
-  &__badge {
-    display: inline-block; margin-left: 0.5rem; padding: 0.15rem 0.55rem; vertical-align: middle;
-    border: 1px solid var(--school-border); border-radius: 999px; background: var(--school-surface-2);
-    color: var(--school-muted); font-size: 0.7rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em;
-  }
-  &__lesson header > p { color: var(--school-muted); text-transform: uppercase; letter-spacing: 0.06em; font-size: 0.75rem; }
-  &__modules { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.65rem; }
+  &__grid span, &__grid small { color: var(--school-muted); font-size: 0.95rem; }
+  &__lesson { display: grid; grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr); gap: 1rem; }
+  &__lesson > header { align-self: start; min-width: 0; overflow-wrap: anywhere; }
+  &__lesson h2 { margin: 0; }
+  &__lesson h2:focus-visible { outline: var(--ds-focus-width) solid var(--ds-accent); outline-offset: calc(-1 * var(--ds-focus-width)); border-radius: 0.25rem; }
+  &__readiness { color: var(--school-muted); margin-block: 0.55rem 0; }
+  &__modules { list-style: none; margin: 0; padding: 0; display: grid; align-content: start; gap: 0.65rem; }
   &__modules button {
-    width: 100%; min-height: 72px; display: grid; grid-template-columns: 2.4rem 1fr auto; align-items: center; gap: 0.75rem;
-    padding: 0.65rem 1rem; text-align: left; border: 1px solid var(--school-border); border-radius: 12px;
-    background: var(--school-surface-2); color: var(--school-fg); cursor: pointer;
+    width: 100%; min-width: 0; justify-content: space-between; text-align: start; overflow-wrap: anywhere;
   }
-  &__modules button > span:nth-child(2) { display: flex; flex-direction: column; gap: 0.15rem; }
-  &__modules small { color: var(--school-muted); text-transform: uppercase; letter-spacing: 0.05em; }
-  &__calculator-code {
-    margin-top: 0.25rem; color: var(--school-accent) !important;
-    text-transform: none !important; letter-spacing: normal !important;
-    font-size: 0.78rem;
-  }
-  &__module-index {
-    width: 2.2rem; height: 2.2rem; display: flex; align-items: center; justify-content: center;
-    border-radius: 50%; background: var(--school-surface); color: var(--school-muted); font-weight: 800;
-  }
+  &__modules .ds-touch[data-density='compact'] { min-height: 44px; }
+  &__modules .ds-touch:disabled { opacity: 1; color: var(--school-muted); background: var(--school-surface); }
+  &__modules button > span:first-child { display: grid; gap: 0.15rem; min-width: 0; }
+  &__modules small { color: var(--school-muted); font-size: 0.85rem; }
+  &__modules &__calculator-code { display: block; margin: 0.25rem 0.75rem 0; }
+}
+@container school-catalog (max-width: 42rem) {
+  .school-learning-catalog__lesson { grid-template-columns: minmax(0, 1fr); }
+  .school-learning-catalog__trail > span:nth-last-child(n + 3) { display: none; }
+  .school-learning-catalog__trail:not([data-lesson]) > span:last-child { flex-basis: 100%; }
+  .school-learning-catalog__trail:not([data-lesson]) > span:last-child > .school-learning-catalog__trail-separator { display: none; }
+  .school-learning-catalog__trail[data-lesson] > span:nth-last-child(n + 2) { display: none; }
 }
 
 .school-learning-reader {
-  display: flex; flex-direction: column; gap: 1rem; max-width: 760px; margin: 0 auto;
-  & > header p { margin-bottom: 0.2rem; color: var(--school-muted); text-transform: uppercase; letter-spacing: 0.05em; font-size: 0.75rem; }
-  & > header h2 { margin-top: 0; }
-  &__body { display: flex; flex-direction: column; gap: 0.8rem; }
-  &__body > * { margin: 0; padding: 1rem; border: 1px solid var(--school-border); border-radius: 10px; background: var(--school-surface); }
-  &__body table { width: 100%; border-collapse: collapse; }
-  &__body th, &__body td { padding: 0.5rem; border: 1px solid var(--school-border); text-align: left; }
-  &__step::before { content: '› '; color: var(--school-accent); font-weight: 800; }
+  container: school-reader / inline-size;
+  > .school-activity__content { flex: 0 1 auto; }
+  .school-activity__title { font-size: clamp(1.45rem, 4cqi, 2rem); }
+  & > .school-activity__header, & > .school-activity__actions, &__body {
+    width: min(100%, 46rem); margin-inline: auto;
+  }
+  &__body { display: grid; gap: 1rem; padding-block: 1rem; line-height: 1.55; overflow-wrap: anywhere; }
+  &__body :is(p, h2, h3, h4, ol, dl) { margin: 0; }
+  &__body h2 { font-size: 1.25rem; }
+  &__body :is(dd, li + li) { margin-top: 0.35rem; }
+  &__body dd { margin-inline-start: 0; }
+  &__body dt { font-weight: 700; }
+  &__inset {
+    display: grid; gap: 0.65rem; margin: 0; padding: 0.85rem;
+    border: 1px solid var(--school-border); border-radius: 0.75rem; background: var(--school-surface);
+    &[data-tone='warning'] { border-color: var(--school-warn); }
+  }
+  pre { white-space: pre-wrap; }
+  &__table { max-width: 100%; overflow: auto; }
+  table { border-collapse: collapse; width: 100%; }
+  caption { text-align: start; margin-bottom: 0.35rem; font-weight: 700; }
+  th, td { min-width: 3.35rem; padding: 0.5rem; border: 1px solid var(--school-border); text-align: start; }
+  table[data-wide] :is(th, td) { min-width: 5rem; }
+  &__table:focus-visible { outline: var(--ds-focus-width) solid var(--ds-accent); outline-offset: 2px; }
+}
+
+@container school-reader (max-width: 28rem) {
+  .school-learning-reader__body h2 { font-size: 1.12rem; }
+  .school-learning-reader table { font-size: 0.875rem; }
+  .school-learning-reader :is(th, td) { padding: 0.35rem; }
 }
 
 .school-reflection {
-  display: flex; flex-direction: column; gap: 0.75rem; padding: 1rem;
-  border: 1px solid var(--school-border); border-radius: 12px; background: var(--school-surface);
-  & p, & h3 { margin: 0; }
-  & > div:first-child p { color: var(--school-muted); text-transform: uppercase; letter-spacing: 0.05em; font-size: 0.75rem; }
-  &__choices, &__strategies, &__confidence, &__actions { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
-  &__confidence > span { color: var(--school-muted); margin-right: 0.25rem; }
-  &__choices button, &__strategies button, &__confidence button, &__actions button {
-    min-height: 48px; padding: 0 0.85rem; border: 1px solid var(--school-border); border-radius: 10px;
-    background: var(--school-surface-2); color: var(--school-fg); font-weight: 700; cursor: pointer;
+  display: grid;
+  gap: 0.85rem;
+  text-align: start;
+  &__group {
+    display: grid;
+    gap: 0.35rem;
+    p { margin: 0; font-weight: 700; }
   }
-  button[aria-pressed='true'] { border-color: var(--school-accent); color: var(--school-accent); }
-  &__actions { justify-content: flex-end; }
-  &__actions button:last-child { background: var(--school-accent); color: var(--school-accent-ink); border-color: transparent; }
-  &__actions button:disabled { opacity: 0.5; cursor: default; }
-  &__error { color: var(--school-danger); }
+  &__choices, &__actions {
+    display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap;
+  }
+  &__choices--strategies {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    .ds-touch[data-density='compact'] { padding: 0.3rem 0.35rem; white-space: normal; line-height: 1.2; }
+  }
+  &__actions { justify-content: center; }
+  &__scale {
+    display: grid; grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 0.25rem; max-width: 25rem;
+    .ds-touch[data-density='compact'] { min-width: 0; padding-inline: 0.2rem; }
+  }
+  &__scale-labels {
+    max-width: 25rem;
+    display: flex; justify-content: space-between; gap: 0.4rem;
+    color: var(--school-muted); font-size: 0.85rem;
+  }
+  .ds-touch[aria-pressed='true'] {
+    position: relative;
+    border-color: var(--school-accent);
+    background: color-mix(in srgb, var(--school-accent) 16%, var(--school-surface));
+    color: var(--school-fg);
+    &::after {
+      content: '';
+      position: absolute;
+      inset-block-start: 0.25rem; inset-inline-end: 0.3rem;
+      width: 0.35rem; height: 0.55rem;
+      border: solid var(--school-accent);
+      border-width: 0 2px 2px 0;
+      transform: rotate(45deg);
+    }
+  }
+  &__error {
+    display: block;
+    padding: 0.4rem 0.6rem;
+    border: 1px solid var(--school-border);
+    border-inline-start: 3px solid var(--school-warn);
+    border-radius: 0.5rem;
+    color: var(--school-fg);
+    font-size: 0.9rem;
+    line-height: 1.25;
+  }
 }
-
-@media (max-width: 720px) {
-  .school-learning-catalog__lesson { grid-template-columns: 1fr; }
+.school-reflection-dialog {
+  .school-dialog-frame__panel { width: min(100%, 34rem); }
+  .school-activity__header { align-items: flex-start; }
+  .school-activity__content { scrollbar-width: thin; scrollbar-color: var(--school-muted) transparent; }
+  .school-activity__actions { gap: 0.4rem; }
+  .ds-touch[data-density='compact'] { min-height: 44px; }
+  @media (max-height: 540px) {
+    .school-dialog-frame__panel { gap: 0.4rem; padding: 0.625rem; }
+    .school-reflection { gap: 0.45rem; }
+    .school-reflection__group { gap: 0.25rem; }
+  }
 }
+.school-reflection__actions .ds-touch[data-density='compact'] { min-height: 44px; }
 
 .school-card {
   display: flex; flex-direction: column; gap: 1rem; padding: 1.5rem;
@@ -423,7 +567,7 @@
 // --- materials catalog grid (spec §2b/§3) ---
 .school-materials {
   &--empty { display: flex; align-items: center; justify-content: center; height: 100%; color: var(--school-muted); }
-  &__grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 1rem; }
+  &__grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 13.75rem), 1fr)); gap: 1rem; }
   &__tile {
     display: flex; flex-direction: column; align-items: stretch; gap: 0.5rem;
     min-height: 64px; padding: 0; text-align: left; overflow: hidden;
@@ -441,9 +585,10 @@
   // Square tiles for anthologies (collection) and their works — an abstract
   // shelf, not a single cover — smaller than the portrait poster grid.
   &__grid--square {
-    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 9.375rem), 1fr));
     list-style: none; margin: 0; padding: 0;
   }
+  &__tile--text { min-height: 4.5rem; justify-content: center; }
   &__tile--square .school-materials__poster { aspect-ratio: 1 / 1; }
 }
 
@@ -452,6 +597,7 @@
 // unit grid right. Full-width — the old 720px single-column cap wasted the
 // panel's horizontal space.
 .school-material-detail {
+  container: school-material / inline-size;
   display: flex; flex-direction: column; gap: 0.75rem;
   &__back {
     align-self: flex-start; min-height: 64px; padding: 0 1rem;
@@ -459,18 +605,25 @@
   }
   &__notice { padding: 0.85rem 1rem; border-radius: 12px; background: var(--school-warn); color: var(--school-warn-ink); font-weight: 700; }
   &__loading, &__empty { color: var(--school-muted); }
-  &__retry {
-    margin-top: 0.75rem; min-height: 48px; padding: 0 1.25rem;
-    border: 1px solid var(--school-border); border-radius: 10px;
-    background: var(--school-surface-2); color: var(--school-fg);
-    font-size: 1rem; font-weight: 700; cursor: pointer;
+  &__recovery {
+    display: grid;
+    justify-items: start;
+    gap: 0.65rem;
+    padding: 0.75rem;
+    border: 1px solid var(--school-border);
+    border-radius: 0.625rem;
+    p { margin: 0; }
+    .ds-touch { min-height: 44px; }
+    .ds-touch[aria-disabled='true'] { color: var(--school-muted); cursor: progress; }
   }
+
 
   // Poster column is sized to the poster (not a wide 1fr) so it doesn't leave a
   // big gap before the works/chapters; the content takes the rest.
   &__layout {
-    display: grid; grid-template-columns: minmax(180px, 230px) 1fr; gap: 1.25rem;
+    display: grid; grid-template-columns: minmax(11.25rem, 14.375rem) minmax(0, 1fr); gap: 1.25rem;
     align-items: start;
+    &--no-poster { grid-template-columns: minmax(0, 1fr); }
   }
 
   &__info {
@@ -494,7 +647,7 @@
   // row clear of the scroll edge.
   &__works {
     list-style: none; margin: 0; padding: 0 0 1.5rem;
-    display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.85rem;
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 8rem), 1fr)); gap: 0.85rem;
     li { display: flex; }
     .school-materials__tile { flex: 1; }
     .school-materials__title {
@@ -561,7 +714,7 @@
   &__group-title { margin: 1rem 0 0.25rem; color: var(--school-muted); font-size: 1rem; }
   &__units {
     list-style: none; margin: 0; padding: 0;
-    display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 0.85rem;
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 12.5rem), 1fr)); gap: 0.85rem;
   }
   &__unit {
     width: 100%; display: flex; flex-direction: column; gap: 0.45rem;
@@ -577,10 +730,18 @@
     background: var(--school-surface-2); border: 1px solid var(--school-border);
     img { width: 100%; height: 100%; object-fit: cover; display: block; }
   }
-  &__thumb-fallback {
-    display: flex; align-items: center; justify-content: center; height: 100%;
-    color: var(--school-muted); font-size: 1.8rem; font-weight: 800;
+  &__unit--text {
+    min-height: 4.5rem; align-items: flex-start; justify-content: center;
+    padding: 0.75rem 1rem; border: 1px solid var(--school-border);
+    background: var(--school-surface);
   }
+  &__unit--text.school-material-detail__unit--current { border-color: var(--school-accent); }
+  &__unit--text.school-material-detail__unit--locked:disabled {
+    opacity: 1;
+    color: var(--school-muted);
+    background: transparent;
+  }
+  &__unit-meta { font-size: 0.85rem; color: var(--school-muted); }
   &__thumb-lock {
     position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
     background: color-mix(in srgb, var(--school-black) 45%, transparent); color: var(--school-fg);
@@ -629,7 +790,7 @@
     border-radius: 50%; background: var(--school-surface);
     color: var(--school-muted); font-weight: 800; font-size: 0.9rem;
   }
-  &__chapter-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 0.15rem; }
+  &__chapter-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 0.15rem; overflow-wrap: anywhere; }
   &__chapter-title { font-size: 1rem; font-weight: 700; line-height: 1.25; }
   &__chapter-lockreason { color: var(--school-muted); font-size: 0.82rem; font-style: italic; }
   &__chapter-status { flex: 0 0 auto; color: var(--school-muted); font-size: 0.85rem; display: flex; align-items: center; }
@@ -662,6 +823,10 @@
 .school-material-player {
   position: absolute; inset: 0; z-index: 40;
   display: flex; flex-direction: column; background: var(--school-black);
+  &.school-activity { padding: 0; gap: 0; }
+  &.school-activity > .school-activity__content { display: flex; align-items: stretch; overflow: hidden; }
+  &.school-activity > .school-activity__actions { display: block; }
+
   &__stage { position: relative; flex: 1; min-height: 0; overflow: hidden; background: var(--school-black); }
   &__loading, &__placeholder {
     flex: 1; display: flex; align-items: center; justify-content: center;
@@ -691,10 +856,11 @@
   &__overlay-chrome {
     position: relative;
     background: linear-gradient(to top, color-mix(in srgb, var(--school-black) 90%, transparent), color-mix(in srgb, var(--school-black) 0%, transparent));
-    padding-top: 3rem;
+    padding-top: 1rem;
     transition: opacity var(--ds-motion-fast);
+    &:has(:focus-visible) { transition: none; }
   }
-  &__overlay.is-hidden &__overlay-chrome { opacity: 0; pointer-events: none; }
+  &__overlay.is-hidden &__overlay-chrome:not(:has(:focus-visible)) { opacity: 0; pointer-events: none; }
   // We supply the whole transport; hide the shared Player's own chrome so it
   // isn't a second, partial progress bar underneath ours.
   .audio-player .progress-bar, .audio-player .audio-timing,
@@ -705,31 +871,68 @@
 // The progress bar spans the FULL width (edge to edge); the button row is
 // padded. Used for both the persistent audio bar and the video tap overlay.
 .school-chrome {
+  container: school-chrome / inline-size;
+  position: relative;
   display: flex; flex-direction: column; gap: 0;
+  padding-inline: clamp(4px, (100% - 320px) / 9, 24px);
   &--audio {
     background: var(--school-surface); border-top: 1px solid var(--school-border);
   }
   &__bar {
-    position: relative; height: 10px; border-radius: 0;
-    background: color-mix(in srgb, var(--school-white) 25%, transparent); cursor: pointer;
+    --track: color-mix(in srgb, var(--school-white) 40%, transparent);
+    appearance: none;
+    width: 100%;
+    height: 30px;
+    margin: 0;
+    color: var(--school-white);
+    background: transparent;
+    cursor: pointer;
+
+    &::-webkit-slider-runnable-track {
+      height: 5px;
+      border-radius: 999px;
+      background: linear-gradient(90deg, currentColor var(--school-chrome-progress), var(--track) var(--school-chrome-progress));
+    }
+    &::-moz-range-track {
+      height: 5px;
+      border-radius: 999px;
+      background: linear-gradient(90deg, currentColor var(--school-chrome-progress), var(--track) var(--school-chrome-progress));
+    }
+    &::-webkit-slider-thumb {
+      appearance: none;
+      width: 15px;
+      height: 15px;
+      margin-top: -5px;
+      border-radius: 50%;
+      background: currentColor;
+    }
+    &::-moz-range-thumb { width: 15px; height: 15px; border: 0; border-radius: 50%; background: currentColor; }
+    &:disabled { cursor: default; opacity: 0.5; }
+    &:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
   }
-  &--audio .school-chrome__bar { background: var(--school-surface-2); }
-  &__progress { position: absolute; left: 0; top: 0; bottom: 0; background: var(--school-fg); }
-  // Video only: the progress numbers float centered just above the seek bar.
+  &--audio .school-chrome__bar { --track: var(--school-border); color: var(--school-fg); }
   &__time-float {
-    display: flex; justify-content: center; padding: 0 1rem 0.35rem;
+    display: flex; justify-content: center; padding: 0.15rem 0;
     text-shadow: 0 1px 3px color-mix(in srgb, var(--school-black) 60%, transparent);
   }
-  &__row { display: flex; align-items: center; gap: 0.4rem; padding: 0.6rem 1rem 0.9rem; }
+  &__row {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    grid-template-areas: "volume transport exit";
+    align-items: center;
+    gap: 0 6px;
+    padding-block: 2px 6px;
+  }
+  &__transport { grid-area: transport; display: flex; align-items: center; justify-content: center; gap: 2px; }
+
   &__time { flex: 0 0 auto; color: color-mix(in srgb, var(--school-white) 85%, transparent); font-size: 0.9rem; font-variant-numeric: tabular-nums; }
   &--audio .school-chrome__time { color: var(--school-muted); }
   // On the light audio bar the video's dark text-shadow reads as grime; drop it.
   &--audio .school-chrome__time-float { text-shadow: none; }
   // The X exit sits at the far right of the video control row.
-  &__btn--exit { font-size: 1.25rem; }
-  &__spacer { flex: 1; }
-  &__btn {
-    flex: 0 0 auto; min-width: 48px; min-height: 48px;
+  &__btn--exit { grid-area: exit; justify-self: end; font-size: 1.25rem; }
+  &__btn.ds-touch {
+    flex: 0 0 auto; min-width: 44px; min-height: 44px; padding: 4px;
     display: flex; align-items: center; justify-content: center;
     border: none; background: transparent; color: var(--school-white); font-size: 1.35rem; cursor: pointer;
     border-radius: 10px;
@@ -737,156 +940,57 @@
     &.is-on { color: var(--school-fg); background: color-mix(in srgb, var(--school-white) 15%, transparent); }
   }
   &--audio .school-chrome__btn { color: var(--school-fg); }
-  &__btn--play { font-size: 1.7rem; min-width: 56px; min-height: 56px; }
-  &__volume { position: relative; flex: 0 0 auto; }
+  &__btn .school-icon { display: inline-flex; width: 20px; height: 20px; }
+  &__btn .school-icon svg { width: 100%; height: 100%; }
+  &__btn--skip.ds-touch { gap: 2px; font-size: 0.7rem; }
+  &__btn--skip .school-icon { width: 17px; height: 17px; }
+  &__btn--play.ds-touch {
+    min-width: 48px;
+    min-height: 48px;
+    border-radius: 50%;
+    background: color-mix(in srgb, var(--school-white) 15%, transparent);
+  }
+  &--audio .school-chrome__btn--play { background: var(--school-surface-2); }
+
+  &__volume { grid-area: volume; justify-self: start; }
   &__volume-pop {
-    position: absolute; bottom: calc(100% + 6px); right: 0;
-    display: flex; gap: 0.25rem; padding: 0.35rem;
+    position: absolute; bottom: calc(100% + 6px); inset-inline-start: 8px; z-index: 2;
+    display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; padding: 5px;
+    inline-size: min(17rem, calc(100% - 16px));
     background: var(--school-surface-2); border: 1px solid var(--school-border); border-radius: 10px;
   }
-  &__vol-step {
-    min-width: 40px; min-height: 40px; border-radius: 8px;
+  &__vol-step.ds-touch {
+    min-width: 0; min-height: 44px; padding: 4px; border-radius: 8px;
     border: 1px solid var(--school-border); background: var(--school-surface); color: var(--school-fg);
-    font-size: 0.85rem; font-weight: 700; cursor: pointer;
+    font-size: 0.85rem; font-weight: 700; cursor: pointer; transition: none;
     &.is-active { border-color: var(--school-fg); background: var(--school-fg); color: var(--school-bg); }
   }
 }
 
-// Read-along viewer (1280x800 touch kiosk, child users). Layout follows the
-// screen-framework playbook (PanelRenderer.css): a definite height at the top,
-// then nested flex with min-height:0 at every level. `height: 100%`, NOT
-// `min-height: 100%` — a min-height leaves the container's own height
-// indefinite, so the percentage chain hanging below the stage
-// (.player{height:100%} → .content-scroller{height:100%}) resolved to auto and
-// the verse panel collapsed to nothing: the stage stretched, its content
-// didn't, and ~460px of the 800px viewport rendered as bare background.
-.readalong-playlist {
-  height: 100%; display: flex; flex-direction: column; overflow: hidden;
-  background: var(--school-bg); color: var(--school-fg);
-
-  // One bar answers "where am I": each chapter chip is the picker AND that
-  // chapter's progress bar. (This replaces the old three overlapping
-  // representations: segment bars + numbered picker + header counter.)
-  &__topbar {
-    flex: 0 0 auto; display: flex; align-items: stretch; gap: 0.6rem;
-    padding: 0.6rem 0.75rem;
-    border-bottom: 1px solid var(--school-border); background: var(--school-surface);
-  }
-  &__back {
-    flex: 0 0 auto; display: flex; align-items: center; justify-content: center; gap: 0.5rem;
-    min-height: 56px; min-width: 56px; padding: 0 1.1rem;
-    border: 1px solid var(--school-border); border-radius: 12px;
-    background: var(--school-surface-2); color: var(--school-fg);
-    font: inherit; font-size: 1.05rem; font-weight: 700; cursor: pointer;
-    svg { width: 22px; height: 22px; }
-  }
-  &__chapters { flex: 1 1 auto; min-width: 0; display: flex; gap: 0.5rem; }
-  &__chapter {
-    flex: 1 1 0; min-width: 0;
-    display: flex; flex-direction: column; justify-content: center; gap: 0.35rem;
-    min-height: 56px; padding: 0.4rem 0.8rem;
-    border: 1px solid var(--school-border); border-radius: 12px;
-    background: var(--school-surface-2); color: var(--school-muted);
-    font: inherit; font-size: 1.05rem; font-weight: 700; text-align: left; cursor: pointer;
-    &.is-current { border-color: var(--school-accent); color: var(--school-fg); cursor: default; }
-    &.is-complete { color: var(--school-fg); }
-  }
-  &__chapter-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  &__chapter-fill {
-    display: block; height: 6px; border-radius: 999px; overflow: hidden;
-    background: color-mix(in srgb, var(--school-fg) 14%, transparent);
-    i { display: block; height: 100%; background: var(--school-accent); }
-  }
-
-  // The verse text owns everything between the two bars. Flex stretch (the
-  // framework pattern) makes the stage's child definite-height, which is what
-  // lets the scroller's internal percentage sizing work.
-  &__stage {
-    flex: 1 1 auto; min-height: 0; position: relative; display: flex;
-    > * { flex: 1 1 auto; min-width: 0; min-height: 0; }
-  }
-  &__empty { align-self: center; margin: 0 auto; color: var(--school-muted); font-size: 1.2rem; }
-
-  // The completion card. OVER the stage, not instead of it: the reading stays
-  // mounted behind, so "Keep going" puts a child straight back into it.
-  &__finish {
-    position: absolute; inset: 0; z-index: 2;
-    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1.5rem;
-    padding: 2rem; text-align: center;
-    background: var(--school-surface);
-  }
-  &__finish-lead { margin: 0; max-width: 34ch; font-size: 1.6rem; font-weight: 700; line-height: 1.35; }
-  &__finish-action {
-    min-height: 64px; min-width: 160px; padding: 0 2rem;
-    border: 1px solid transparent; border-radius: 12px;
-    background: var(--school-accent); color: var(--school-accent-ink);
-    font: inherit; font-size: 1.15rem; font-weight: 700; cursor: pointer;
-  }
-  // The letters a child copies onto paper, from across a table, on a 1280x800
-  // kiosk. Everything else on this card exists to point at them, so they are
-  // deliberately enormous — and letter-spaced, because a gate row is filled in
-  // one bubble per letter and the code has to read as separate marks.
-  &__code {
-    margin: 0; padding: 0.5rem 2rem;
-    border-radius: 16px; background: var(--school-surface-2);
-    font-size: clamp(5rem, 18vh, 9rem); font-weight: 800; line-height: 1.1;
-    letter-spacing: 0.18em; text-indent: 0.18em; // trailing tracking, re-centred
-    color: var(--school-fg);
-  }
-
-  // One transport row: icon + word on every control, 64px minimum targets.
-  &__controls {
-    flex: 0 0 auto; display: flex; justify-content: center; align-items: stretch; gap: 0.75rem;
-    padding: 0.7rem 1rem;
-    border-top: 1px solid var(--school-border); background: var(--school-surface);
-  }
-  &__control {
-    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.25rem;
-    min-width: 108px; min-height: 64px; padding: 0.4rem 1rem;
-    border: 1px solid var(--school-border); border-radius: 12px;
-    background: var(--school-surface-2); color: var(--school-fg);
-    font: inherit; font-size: 0.95rem; font-weight: 700; cursor: pointer;
-    svg { width: 26px; height: 26px; }
-    &:disabled { opacity: 0.35; cursor: default; }
-  }
-  &__control--primary {
-    min-width: 150px;
-    border-color: transparent; background: var(--school-accent); color: var(--school-accent-ink);
-  }
-
-  // Scoped adjustments to the shared ContentScroller, kiosk only.
-  .content-scroller {
-    // Title and superscription read as one deliberate left-aligned line
-    // instead of a centered title fighting a right-parked superscription.
-    .scroller-header { justify-content: flex-start; gap: 1.25rem; }
-    .scroller-header-title { margin: 0; font-size: 2.3rem; }
-    .scroller-header-subtitle { flex: 1 1 auto; min-width: 0; text-align: left; }
-    // Seek strip tall enough for a child's finger (tap-to-seek; the discrete
-    // ±15s controls below remain the primary seek affordance).
-    .controls { height: 2.75rem; }
+@container school-chrome (max-width: 335px) {
+  .school-chrome__row, .school-chrome__transport { gap: 0; }
+}
+@container school-chrome (max-width: 311px) {
+  .school-chrome__row {
+    grid-template-areas: "transport transport transport" "volume . exit";
   }
 }
 
 // --- program report: every program x every learner, one shape ---------------
 // Renders purely from the closed report contract, so nothing here is specific
 // to quizzes, courses or the sentence ladder. No animation (kiosk WebView).
+.school-report-workspace .school-activity__header,
+.school-report-workspace .school-activity__content > :is(.school-report__status, .school-browse__inline-status),
+.school-report {
+  width: min(100%, 64rem); margin-inline: auto;
+}
 .school-report {
   display: flex; flex-direction: column; gap: 1.5rem;
 
   &__status { color: var(--school-muted); text-align: center; padding: 2rem 0; }
-  &__all {
-    align-self: flex-start; min-height: 56px; padding: 0 1rem;
-    border: 1px solid var(--school-border); border-radius: 12px;
-    background: var(--school-surface-2); color: var(--school-fg);
-    font-size: 1rem; cursor: pointer;
-  }
-
-  &__learner-head { display: flex; align-items: center; gap: 0.75rem; margin-bottom: 0.5rem; }
-  &__learner-name {
-    min-height: 56px; padding: 0 0.5rem;
-    border: none; background: transparent; color: var(--school-fg);
-    font-size: 1.2rem; font-weight: 800; cursor: pointer;
-  }
+  &__all { align-self: flex-start; }
+  &__learner-head { display: flex; align-items: center; flex-wrap: wrap; gap: 0.75rem; margin-bottom: 0.5rem; }
+  &__learner-name { margin: 0; font-size: 1.2rem; }
   &__flag {
     padding: 0.2rem 0.6rem; border-radius: 999px;
     background: var(--school-warn); color: var(--school-warn-ink);
@@ -978,18 +1082,22 @@
   padding: 1rem; border: 1px solid var(--school-border); border-radius: 14px;
   background: var(--school-surface-2);
 
+  &__heading { margin: 0; font-size: 1.25rem; }
   &__filters { display: flex; flex-wrap: wrap; align-items: end; gap: 0.75rem; }
-  &__filters label { display: flex; flex-direction: column; gap: 0.25rem; color: var(--school-muted); font-size: 0.85rem; }
+  &__filters label { max-width: 100%; min-width: 0; display: flex; flex-direction: column; gap: 0.25rem; color: var(--school-muted); font-size: 0.85rem; }
   &__filters select {
-    min-height: 44px; min-width: 10rem; padding: 0 0.65rem;
+    min-height: 44px; min-width: min(10rem, 100%); max-width: 100%; padding: 0 0.65rem;
     border: 1px solid var(--school-border); border-radius: 9px;
     background: var(--school-surface); color: var(--school-fg); font: inherit;
   }
   &__check { min-height: 44px; flex-direction: row !important; align-items: center; gap: 0.5rem !important; }
   &__check input { width: 22px; height: 22px; }
+  &__clear.ds-touch { align-self: flex-start; min-height: 44px; }
 
-  &__summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.65rem; }
+  &__summary { display: flex; flex-wrap: wrap; gap: 0.65rem; }
   &__figure {
+    flex: 1 1 min(100%, 7rem);
+    min-inline-size: 0; overflow-wrap: anywhere;
     display: flex; flex-direction: column; gap: 0.2rem; padding: 0.7rem;
     border-radius: 10px; background: var(--school-surface);
     span { color: var(--school-muted); font-size: 0.85rem; }
@@ -997,20 +1105,26 @@
     &.is-pending { border: 1px solid var(--school-warn); }
   }
 
-  &__actions { display: flex; flex-wrap: wrap; gap: 0.55rem; }
-  &__actions button {
-    min-height: 48px; padding: 0 1rem; border: none; border-radius: 10px;
-    background: var(--school-accent); color: var(--school-accent-ink); font-size: 1rem; font-weight: 800; cursor: pointer;
-    &:disabled { opacity: 0.4; cursor: default; }
+  &__actions {
+    display: flex; flex-wrap: wrap; gap: 0.55rem;
+    padding: 0; margin: 0; list-style: none;
+    > li { max-inline-size: 100%; min-inline-size: 0; }
+    .ds-touch[data-density='compact'] { min-height: 44px; white-space: normal; overflow-wrap: anywhere; }
   }
-
-  &__recent h3 { margin: 0 0 0.45rem; font-size: 1rem; }
+  &__unavailable {
+    height: 100%; padding: 0.55rem 0.75rem;
+    border: 1px solid var(--school-border); border-radius: 9px;
+    overflow-wrap: anywhere;
+    p { margin: 0.2rem 0 0; color: var(--school-muted); font-size: 0.85rem; }
+  }
+  &__follow-ups h3, &__recent h3 { margin: 0 0 0.45rem; font-size: 1rem; }
   &__score-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: 0.5rem; }
   &__score {
-    display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.2rem 0.6rem;
+    display: grid; gap: 0.25rem;
     padding: 0.65rem 0.75rem; border-radius: 9px; background: var(--school-surface);
     strong { min-width: 0; overflow-wrap: anywhere; }
   }
+  &__score-details { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem 0.65rem; }
   &__score-learner, &__score-when { color: var(--school-muted); font-size: 0.82rem; }
   &__score-value { font-weight: 800; }
   &__pending { color: var(--school-warn); font-size: 0.8rem; font-weight: 700; }
@@ -1018,21 +1132,15 @@
 
 // Shared adaptive-remediation client. Connection state is explicit because a
 // retained idempotent action must never look like an ordinary disabled button.
+.school-tutor-frame { container: school-tutor / inline-size; }
 .school-tutor {
   width: min(52rem, 100%); margin: 0 auto; padding: 1rem;
   display: flex; flex-direction: column; gap: 0.85rem;
   border: 1px solid var(--school-border); border-radius: 14px;
   background: var(--school-surface-2);
 
-  &__header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
-  &__header h2 { margin: 0.1rem 0 0; }
-  &__eyebrow { color: var(--school-muted); font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.06em; }
-  &__back, &__empty button, &__pending button, &__controls button {
-    min-height: 44px; padding: 0.55rem 0.8rem;
-    border: 1px solid var(--school-border); border-radius: 9px;
-    background: var(--school-surface); color: var(--school-fg); font: inherit; cursor: pointer;
-    &:disabled { opacity: 0.45; cursor: default; }
-  }
+  &__header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.65rem; }
+  &__header h2 { margin: 0; }
   &__connection {
     display: flex; align-items: center; gap: 0.45rem;
     color: var(--school-muted); font-size: 0.85rem;
@@ -1045,9 +1153,9 @@
   &__connection.is-sending > span, &__connection.is-retrying > span { background: var(--school-warn); }
   &__connection.is-disconnected > span { background: var(--school-danger); }
   &__mastery {
-    display: grid; grid-template-columns: auto auto 1fr auto; align-items: center; gap: 0.6rem;
+    display: grid; grid-template-columns: 1fr auto; align-items: baseline; gap: 0.3rem 0.75rem;
   }
-  &__mastery progress { width: 100%; accent-color: var(--school-accent); }
+  &__mastery progress { grid-column: 1 / -1; width: 100%; accent-color: var(--school-accent); }
   &__mastery small { color: var(--school-muted); }
   &__notice, &__pending, &__feedback, &__terminal, &__empty {
     margin: 0; padding: 0.75rem; border-radius: 10px; background: var(--school-surface);
@@ -1056,82 +1164,68 @@
   &__turn { display: flex; flex-direction: column; gap: 0.8rem; }
   &__turn h3, &__turn p, &__terminal h3, &__terminal p, &__feedback p { margin: 0; }
   &__explanation { white-space: pre-wrap; line-height: 1.5; }
-  &__primary {
-    min-height: 50px; padding: 0.65rem 1rem; border: none; border-radius: 10px;
-    background: var(--school-accent); color: var(--school-accent-ink); font: inherit; font-weight: 800; cursor: pointer;
-    &:disabled { opacity: 0.45; cursor: default; }
-  }
+  &__turn > .ds-touch { align-self: flex-start; }
   &__choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.55rem; }
-  &__choices button {
-    min-height: 58px; padding: 0.65rem; display: flex; align-items: center; gap: 0.65rem;
-    text-align: left; border: 1px solid var(--school-border); border-radius: 10px;
-    background: var(--school-surface); color: var(--school-fg); font: inherit; cursor: pointer;
-    &:hover:not(:disabled), &:focus-visible { border-color: var(--school-accent); }
-    &:disabled { opacity: 0.45; cursor: default; }
+  &__choices .ds-touch {
+    min-width: 0; min-height: 58px; padding: 0.65rem 0.85rem;
+    justify-content: flex-start; text-align: start; overflow-wrap: anywhere;
   }
-  &__choices kbd { color: var(--school-accent); font: inherit; font-weight: 800; }
   &__controls { display: flex; flex-wrap: wrap; gap: 0.5rem; }
-  &__controls .is-stop { margin-left: auto; }
   &__feedback { border-left: 4px solid var(--school-accent); }
   &__feedback.is-review { border-left-color: var(--school-warn); }
   &__feedback strong { display: block; margin-bottom: 0.2rem; }
   &__pending { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; }
-  &__terminal { border: 1px solid var(--school-accent); }
+  &__terminal { display: grid; gap: 0.75rem; justify-items: start; border: 1px solid var(--school-accent); }
+  &__session-actions {
+    display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.25rem 0.75rem;
+    padding-top: 0.5rem; border-top: 1px solid var(--school-border);
+    button > span { text-decoration: underline; text-underline-offset: 0.18em; }
+  }
   &__pause-note { margin: 0; color: var(--school-muted); font-size: 0.82rem; }
 }
 
 // The overview / history / insights rules live in progress/ProgressOverview.scss,
 // imported by the components themselves so the teacher console gets them too.
 
-@media (max-width: 700px) {
-  .school-progress__summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .school-tutor__header, .school-tutor__pending { align-items: stretch; flex-direction: column; }
-  .school-tutor__mastery { grid-template-columns: auto 1fr auto; }
-  .school-tutor__mastery progress { grid-column: 1 / -1; }
+@container school-tutor (max-width: 42rem) {
+  .school-tutor__pending { align-items: stretch; flex-direction: column; }
   .school-tutor__choices { grid-template-columns: 1fr; }
-  .school-tutor__controls .is-stop { margin-left: 0; }
 }
 
 // --- the home: subject shelves left, meta rail right -----------------------
-// Nine fixed subjects (3×3) on the left two-thirds; the student panel and
-// Library on the right third. One home for claimed and unclaimed — the panel
-// carries the claim affordance. No animation (kiosk WebView).
+// The learner, subjects and resources share one scrollable workspace.
+.school-home-workspace { container: school-home / inline-size; }
 .school-home2 {
-  display: grid; grid-template-columns: 2fr 1fr; gap: 1rem;
-  // Fixed, no-scroll view: the 3×3 wall is a fixed panel, so bound it to the
-  // body height and clip — never let the icons grow it into a scroll.
-  height: 100%; min-height: 0; overflow: hidden;
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(17rem, 1fr);
+  grid-template-rows: auto 1fr;
+  grid-template-areas: 'subjects learner' 'subjects resources';
+  gap: 1rem;
 
+  &__learner { grid-area: learner; min-width: 0; }
   &__subjects {
+    grid-area: subjects;
     display: grid; gap: 0.85rem;
-    grid-template-columns: repeat(3, 1fr);
-    grid-auto-rows: 1fr; min-height: 0;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    align-content: start;
   }
 
   &__subject {
     display: flex; flex-direction: column; align-items: center;
     justify-content: center; gap: 0.5rem;
-    padding: 1.25rem; text-align: center; overflow: hidden; min-height: 0;
+    padding: clamp(0.65rem, 2cqi, 1.25rem); text-align: center; min-width: 0; min-height: 8rem; overflow-wrap: anywhere;
     border: 1px solid var(--school-border); border-radius: 14px;
     background: var(--school-surface); color: var(--school-fg); cursor: pointer;
 
     // Greyed, not hidden: the curriculum's shape stays visible even where
     // nothing is shelved yet (the registry convention).
-    &.is-empty { opacity: 0.45; cursor: default; }
+    &.is-empty:disabled { opacity: 1; color: var(--school-muted); cursor: default; }
+    &.is-empty .school-home2__subject-icon { opacity: 0.45; }
   }
 
-  // Prominent and monochrome: the icon IS the tile's identity, so let it grow
-  // to fill the space left after the label/hint, bounded only by the tile's own
-  // ~1.25rem padding. The subject SVGs ship at an intrinsic `1em`; override that
-  // so the glyph scales to the icon area (default preserveAspectRatio keeps it
-  // undistorted). Scoped to the wall — small chip `.school-icon`s are untouched.
   &__subject-icon {
-    flex: 1 1 auto; min-height: 0; width: 100%;
     display: flex; align-items: center; justify-content: center;
-    line-height: 1; color: var(--school-fg);
-    // Fill the space the tile leaves, but capped so a row of tiles never needs
-    // to grow (which is what forced the scroll). Prominent, not dominating.
-    svg { width: auto; height: 100%; max-height: 5.5rem; max-width: 100%; }
+    font-size: clamp(1.75rem, 5cqi, 3.5rem); line-height: 1;
   }
   // A splash of colour per slot: off-white / pastel / sun-washed tints so the
   // wall reads as nine distinct subjects at a glance. The SVGs fill with
@@ -1150,7 +1244,7 @@
   &__subject-label { margin: 0; font-size: 1.25rem; font-weight: 800; }
   &__subject-hint { margin: 0; color: var(--school-muted); font-size: 0.9rem; }
 
-  &__rail { display: flex; flex-direction: column; gap: 0.85rem; min-height: 0; }
+  &__rail { grid-area: resources; display: grid; align-content: start; gap: 0.75rem; min-width: 0; }
 
   &__library {
     display: flex; flex-direction: column; align-items: flex-start; gap: 0.35rem;
@@ -1160,17 +1254,33 @@
   }
 }
 
+@container school-home (max-width: 55rem) {
+  .school-home2 {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto;
+    grid-template-areas: 'learner' 'resources' 'subjects';
+  }
+  .school-home2__rail { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@container school-home (max-width: 36rem) {
+  .school-home2__subjects { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .school-home2__subject-label { font-size: 1rem; }
+  .school-home2__library { padding: 0.75rem; min-width: 0; }
+}
+
 // --- typing tutor (barebones drill) -----------------------------------------
+.school-typing-frame { container-type: inline-size; }
 .school-typing {
-  display: flex; flex-direction: column; gap: 1.25rem; max-width: 900px; margin: 0 auto;
-  &__bar { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; color: var(--school-muted); }
+  display: flex; flex-direction: column; gap: 1rem; width: min(100%, 56rem); flex: none; text-align: start;
+  &__bar { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 0.35rem 1rem; color: var(--school-muted); }
   &__lesson { font-size: 1rem; font-weight: 700; }
   &__stats { display: flex; gap: 1.25rem; font-size: 1.05rem; strong { color: var(--school-fg); font-size: 1.3rem; } }
   &__target {
-    margin: 0; padding: 1.5rem 1.75rem; border-radius: 16px;
+    margin: 0; padding: clamp(0.75rem, 3cqi, 1.5rem); border-radius: 16px;
     background: var(--school-surface); border: 1px solid var(--school-border);
     font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-    font-size: 2rem; line-height: 1.7; letter-spacing: 0.02em; word-break: break-word;
+    font-size: clamp(1.15rem, 4cqi, 2rem); line-height: 1.7; letter-spacing: 0.02em; word-break: break-word;
   }
   &__char {
     color: var(--school-muted);
@@ -1182,95 +1292,35 @@
   }
   &__hint { margin: 0; color: var(--school-muted); font-size: 1rem; }
   &__linedone {
-    display: flex; align-items: center; justify-content: space-between; gap: 1rem;
+    display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.75rem;
     padding: 1rem 1.25rem; border-radius: 12px;
     background: var(--school-surface-2); border: 1px solid var(--school-border); font-weight: 700;
   }
-  &__linedone-actions { display: flex; gap: 0.6rem; }
-  &__button {
-    min-height: 56px; padding: 0 1.4rem; border-radius: 10px; cursor: pointer; font-weight: 700; font-size: 1rem;
-    border: 1px solid var(--school-border); background: var(--school-surface); color: var(--school-fg);
-    &--primary { border-color: var(--school-fg); }
-  }
-  &--done { align-items: center; text-align: center; justify-content: center; min-height: 60vh; }
-  &__done-title { margin: 0; font-size: 2rem; font-weight: 800; }
+  &__line-summary { display: grid; gap: 0.3rem; }
+  &__line-summary > span { color: var(--school-muted); font-size: 0.9rem; font-weight: 400; }
+  &__linedone-actions { display: flex; flex-wrap: wrap; gap: 0.6rem; }
+  &--done { align-items: center; text-align: center; justify-content: center; }
+  &__done-title { margin: 0; font-size: clamp(1.4rem, 5cqi, 2rem); font-weight: 800; }
   &__done-sub { margin: 0; color: var(--school-muted); }
   // The result card (2026-11-30): one opaque block, three figures, one way on.
   &__result {
     display: flex; flex-direction: column; align-items: center; gap: 1.25rem;
-    width: min(720px, 100%); padding: 2rem 2.25rem 1.75rem; border-radius: 24px;
+    box-sizing: border-box; width: min(42rem, 100%); padding: clamp(0.75rem, 4cqi, 2rem); border-radius: 24px;
     background: var(--school-surface); border: 2px solid var(--school-border);
   }
   &__figures {
-    display: flex; justify-content: center; gap: 1rem; width: 100%; margin: 0; padding: 0; list-style: none;
+    display: flex; justify-content: center; gap: clamp(0.35rem, 2cqi, 1rem); width: 100%; margin: 0; padding: 0; list-style: none;
     li {
       flex: 1 1 0; display: flex; flex-direction: column; align-items: center; gap: 0.15rem;
       padding: 0.9rem 0.5rem; border-radius: 14px; background: var(--school-surface-2); border: 1px solid var(--school-border);
     }
-    strong { font-size: 2.5rem; font-weight: 800; color: var(--school-fg); line-height: 1.1; }
-    span { font-size: 1rem; color: var(--school-muted); font-weight: 700; }
+    strong { font-size: clamp(1.3rem, 5cqi, 2.5rem); font-weight: 800; color: var(--school-fg); line-height: 1.1; }
+    span { font-size: clamp(0.75rem, 3cqi, 1rem); color: var(--school-muted); font-weight: 700; }
   }
   &__all-done { margin: 0; font-size: 1.25rem; font-weight: 700; color: var(--school-fg); }
-  .ds-touch.school-typing__go { min-width: 320px; min-height: 80px; font-size: 1.75rem; }
 }
 
 // --- print center: worksheet grid + quota + parent approvals ----------------
-.school-print {
-  display: flex; flex-direction: column; gap: 1rem;
-  &__quota {
-    display: flex; align-items: baseline; gap: 0.5rem;
-    padding: 0.85rem 1rem; border-radius: 12px;
-    background: var(--school-surface-2); border: 1px solid var(--school-border);
-  }
-  &__quota-count { font-size: 1.5rem; font-weight: 800; color: var(--school-fg); }
-  &__quota-label { color: var(--school-muted); font-size: 0.95rem; }
-  &__muted { color: var(--school-muted); }
-  &__flash {
-    padding: 0.85rem 1rem; border-radius: 12px; font-weight: 700;
-    &--ok { background: var(--school-surface-2); border-left: 4px solid var(--school-fg); color: var(--school-fg); }
-    &--wait { background: var(--school-warn); color: var(--school-warn-ink); }
-    &--error { background: var(--school-danger); color: var(--school-white); }
-  }
-  &__grid {
-    list-style: none; margin: 0; padding: 0;
-    display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 0.85rem;
-  }
-  &__card {
-    width: 100%; display: flex; align-items: center; gap: 0.75rem;
-    padding: 1rem; border: 1px solid var(--school-border); border-radius: 14px;
-    background: var(--school-surface); color: var(--school-fg); text-align: left; cursor: pointer;
-    &:disabled { opacity: 0.6; cursor: default; }
-  }
-  &__card-icon { font-size: 1.8rem; flex: 0 0 auto; }
-  &__card-body { flex: 1; display: flex; flex-direction: column; gap: 0.2rem; }
-  &__card-label { font-size: 1.1rem; font-weight: 800; }
-  &__card-meta { color: var(--school-muted); font-size: 0.9rem; }
-  &__card-action {
-    flex: 0 0 auto; padding: 0.4rem 0.9rem; border-radius: 10px;
-    border: 1px solid var(--school-fg); font-weight: 700; font-size: 0.95rem;
-  }
-  &__approvals { display: flex; flex-direction: column; gap: 0.6rem; margin-top: 0.5rem; }
-  &__approvals-heading { margin: 0; font-size: 1.15rem; font-weight: 800; }
-  &__approvals-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.6rem; }
-  &__approval {
-    display: flex; align-items: center; gap: 0.75rem;
-    padding: 0.85rem 1rem; border-radius: 12px;
-    background: var(--school-surface-2); border: 1px solid var(--school-border);
-  }
-  &__approval-text { flex: 1; }
-  &__approval-actions { flex: 0 0 auto; display: flex; align-items: center; gap: 0.5rem; }
-  // A plain link, not a button — opening the sheet in a new tab is a read,
-  // never a decision, so it must never look like Allow/No's weight.
-  &__preview { color: var(--school-muted); font-weight: 700; font-size: 0.9rem; text-decoration: underline; }
-  &__approve, &__deny {
-    min-height: 48px; padding: 0 1.1rem; border-radius: 10px; font-weight: 700; cursor: pointer;
-    border: 1px solid var(--school-border); background: var(--school-surface); color: var(--school-fg);
-    &:disabled { opacity: 0.5; cursor: default; }
-  }
-  &__approve { border-color: var(--school-fg); }
-  &__deny { color: var(--school-muted); }
-}
-
 // --- the student panel: identity + up-next + facts --------------------------
 .school-rail {
   &__student {
@@ -1286,12 +1336,13 @@
   // The unclaimed panel's face row: every roster face, tap-to-claim. 2-up
   // fits four kids on the 1280x800 panel without scrolling the rail.
   &__faces {
-    display: grid; grid-template-columns: repeat(2, 1fr); gap: 0.75rem;
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem;
     width: 100%;
   }
   &__face {
     display: flex; flex-direction: column; align-items: center; gap: 0.4rem;
-    padding: 0.85rem 0.5rem;
+    min-width: 0; padding: 0.85rem 0.5rem;
+    overflow-wrap: anywhere;
     border: 1px solid var(--school-border); border-radius: 12px;
     background: var(--school-surface-2); color: var(--school-fg);
     font-size: 1rem; font-weight: 700; cursor: pointer;
@@ -1311,19 +1362,16 @@
     color: var(--school-fg); cursor: pointer; text-align: left;
   }
   &__name { font-size: 1.15rem; font-weight: 800; flex: 1; }
-  &__more { color: var(--school-muted); font-size: 0.9rem; }
+  &__more { color: var(--school-fg); font-size: 0.9rem; text-decoration: underline; text-underline-offset: 0.15em; }
 
-  // Neutral, not green: the home rail carries no accent chrome; the button's
-  // size and position already say "this is the action".
   &__next {
-    display: flex; flex-direction: column; align-items: flex-start; gap: 0.35rem;
-    padding: 1rem; text-align: left;
+    display: flex; flex-direction: column; align-items: flex-start; gap: 0.45rem;
+    padding: 0.85rem; text-align: start;
     border: 1px solid var(--school-border); border-radius: 12px;
-    background: var(--school-surface-2); color: var(--school-fg); cursor: pointer;
+    background: var(--school-surface-2); color: var(--school-fg);
 
-    // Blocked shows its remedy AS the action — a detour, not a failure.
-    &.is-blocked { background: var(--school-warn); color: var(--school-warn-ink); }
-    &:disabled { opacity: 0.6; cursor: default; }
+    &.is-blocked { border-color: var(--school-warn); }
+    > .ds-touch { margin-top: 0.25rem; }
   }
   &__next-tag { font-size: 0.8rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; opacity: 0.75; }
   &__next-course { font-size: 0.95rem; opacity: 0.85; }
@@ -1369,6 +1417,21 @@
     display: flex; flex-direction: column; gap: 0.4rem;
     padding: 0.75rem; border-radius: 12px; background: var(--school-surface-2);
   }
+  &__feedback-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0.35rem 0.6rem;
+    > .ds-touch[data-density='compact'] { min-height: 44px; }
+  }
+
+  &__feedback-title:focus-visible {
+    outline: var(--ds-focus-width) solid var(--ds-accent);
+    outline-offset: 3px;
+    border-radius: 0.2rem;
+  }
+
   &__standing-title, &__feedback-title {
     margin: 0; font-size: 0.8rem; font-weight: 700; text-transform: uppercase;
     letter-spacing: 0.06em; color: var(--school-muted);
@@ -1389,20 +1452,39 @@
     &.is-incorrect .school-rail__feedback-verdict { color: var(--school-warn); }
   }
   &__feedback-verdict { flex: 0 0 auto; font-weight: 800; }
-  &__feedback-note { color: var(--school-muted); }
+  &__feedback-note { min-width: 0; color: var(--school-muted); overflow-wrap: anywhere; }
 }
 
 // --- subject / library pages -------------------------------------------------
+.school-shelf-workspace { min-width: 0; }
+
+.school-loading-status, .school-material-detail__work-count { margin: 0 0 0.75rem; color: var(--school-muted); overflow-wrap: anywhere; }
+.school-shelf-loading {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 7rem), 1fr));
+  width: min(100%, 42rem);
+  gap: 0.75rem;
+}
+
+@container school-material (max-width: 42rem) {
+  .school-material-detail__layout { grid-template-columns: minmax(0, 1fr); gap: 0.75rem; }
+  .school-material-detail__info { position: static; }
+  .school-material-detail__poster { max-width: 8rem; }
+}
+
+@container school-material (max-width: 34rem) {
+  .school-material-detail__chapters { grid-template-columns: minmax(0, 1fr); }
+}
+
 .school-subject {
   display: flex; flex-direction: column; gap: 1rem;
-  height: 100%; min-height: 0;
+  min-height: 0;
 
   &--empty { align-items: center; justify-content: center; min-height: 60%; color: var(--school-muted); }
 
   &__group { display: flex; flex-direction: column; gap: 0.5rem; }
   &__heading {
-    margin: 0; font-size: 0.85rem; color: var(--school-muted);
-    text-transform: uppercase; letter-spacing: 0.06em;
+    margin: 0; font-size: 1.125rem; color: var(--school-fg);
   }
   &__notice { padding: 0.85rem 1rem; border-radius: 12px; background: var(--school-warn); color: var(--school-warn-ink); font-weight: 700; }
 }
@@ -1413,7 +1495,7 @@
 // ratios are the tiles' own (video 2:3, audio 1:1). Scroll is allowed but a
 // wide "large collection" shelf caps to one row (+ See more), so nothing floods.
 .school-shelves {
-  flex: 1 1 auto; min-height: 0; overflow: auto;
+  container: school-shelves / inline-size; min-width: 0;
   display: flex; flex-direction: column; gap: 1.5rem;
   // Centre the bands in the fold so a sparse subject sits in the middle rather
   // than pinned top-left; `safe` falls back to top-align when content overflows
@@ -1474,6 +1556,18 @@
   &--decks.is-fill &__grid { padding: 0 6px 8px 0; }
 }
 
+
+@container school-shelves (max-width: 70rem) {
+  .school-shelf-band { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .school-shelf.is-narrow { width: auto; }
+  .school-shelf--video .school-shelf__grid,
+  .school-shelf--audio .school-shelf__grid,
+  .school-shelf--video.is-wide:not(.is-expanded) .school-shelf__grid,
+  .school-shelf--audio.is-wide:not(.is-expanded) .school-shelf__grid {
+    grid-auto-flow: row; grid-auto-columns: auto;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 8rem), 1fr));
+  }
+}
 
 // --- kind section (sticky headers over grid) --------------------------------
 .school-kind-section {
@@ -1615,13 +1709,18 @@
 .school-choice__flag { width: 96px; height: 72px; object-fit: contain; border: 1px solid var(--school-border); border-radius: 6px; }
 .school-item__choices--asset { display: grid; grid-template-columns: repeat(2, 1fr); gap: 0.6rem; }
 
-.school-geo-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 1rem; padding: 1rem; }
-.school-geo-tile { display: flex; flex-direction: column; align-items: center; gap: 0.5rem; padding: 1.25rem 1rem; border: 1px solid var(--school-border); border-radius: 14px; background: var(--school-surface); color: var(--school-text); cursor: pointer;
-  &__icon { font-size: 2.5rem; }
-  &__label { font-weight: 700; text-align: center; }
-  &--soon { opacity: 0.5; cursor: default; }
-  &__soon { font-size: 0.7rem; color: var(--school-muted); }
+.school-geo-workspace .school-activity__content { display: grid; align-content: start; gap: 1rem; }
+.school-geo-grid {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: 0.75rem;
 }
+.school-geo-tile.ds-touch {
+  min-width: 0; min-height: 4.5rem; justify-content: flex-start;
+  text-align: start; overflow-wrap: anywhere;
+}
+.school-geo-tile__icon { flex: none; font-size: 1.6rem; }
+.school-geo-upcoming { color: var(--school-muted); }
+.school-geo-upcoming h2 { margin: 0; font-size: 1rem; }
+.school-geo-upcoming ul { margin-block: 0.4rem 0; padding-inline-start: 1.25rem; }
 
 .school-app__leave-confirm {
   position: absolute; top: 100%; left: 0; right: 0; z-index: 5;
@@ -1678,6 +1777,7 @@
     content: ''; position: absolute; inset: 0;
     background: linear-gradient(100deg, transparent 30%, color-mix(in srgb, var(--school-white) 6%, transparent) 50%, transparent 70%);
     animation: school-shimmer 1.4s infinite;
+    @media (prefers-reduced-motion: reduce) { content: none; animation: none; }
   }
 }
 @keyframes school-shimmer { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
@@ -1704,8 +1804,58 @@
 
 .school-selfservice {
   position: relative;
-  display: flex; flex-direction: column; align-items: center; gap: clamp(0.45rem, 1.1vh, 0.7rem);
-  width: min(32rem, 100%);
+  width: min(33rem, 100%);
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  container: school-keypad / inline-size;
+}
+.school-selfservice .school-keypad {
+  background: transparent;
+  gap: 0.5rem;
+  padding: clamp(0.65rem, 7vh, 4rem) clamp(0.75rem, 4cqi, 1.75rem) 0.75rem;
+}
+.school-keypad > .school-activity__content {
+  flex: 0 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.2rem;
+  scroll-padding: 0.45rem;
+}
+.school-keypad > .school-activity__content > * { flex-shrink: 0; }
+.school-keypad > .school-activity__actions { justify-content: center; }
+.school-keypad .school-selfservice__title {
+  text-align: center;
+  font-size: clamp(1.3rem, 8cqi, 1.9rem);
+}
+.school-keypad__entry-shell { overflow: hidden; overflow: clip; }
+.school-keypad .school-selfservice__entry { gap: clamp(0.2rem, 1.5cqi, 0.5rem); }
+.school-keypad .school-selfservice__slot {
+  box-sizing: border-box;
+  min-width: 0;
+  font-size: clamp(0.55rem, calc(100cqi / var(--keypad-slots) * 0.48), 2rem);
+}
+.school-keypad .school-selfservice__key {
+  min-width: 0;
+  min-height: clamp(44px, 8.8vh, 70px);
+  padding: 0.35rem 0.2rem;
+  font-size: clamp(1.05rem, 7cqi, 1.6rem);
+}
+.school-keypad .school-selfservice__key--clear, .school-keypad .school-selfservice__key--back {
+  font-size: clamp(0.8rem, 3.5cqi, 1.1rem);
+}
+.school-keypad .school-selfservice__status:has(> :only-child:empty) { display: none; }
+.school-keypad .school-selfservice__screen-off { width: min(100%, 16rem); margin: 0; min-width: 0; font-size: 0.9rem; }
+.school-keypad .school-selfservice__screen-off-status:empty { display: none; }
+.school-keypad__scan { width: 100%; }
+.school-keypad__power { display: grid; justify-items: center; width: 100%; }
+.school-keypad__checking { margin: 0; color: var(--ds-text-mid); text-align: center; }
+@container school-keypad (max-width: 24rem) {
+  .school-selfservice .school-keypad { padding-block-start: clamp(0.75rem, 5vh, 2rem); }
+}
+@media (max-height: 32rem) {
+  .school-selfservice .school-keypad { padding-block-start: 0.75rem; }
 }
 .school-selfservice__title {
   margin: 0; font-size: 1.9rem; font-weight: 800; letter-spacing: 0.01em;
@@ -1754,7 +1904,7 @@
   font-family: 'Kongtext', ui-monospace, monospace;
   font-size: clamp(1.3rem, 3.6vw, 2rem);
   transition: border-color var(--ds-motion-fast) ease, background-color var(--ds-motion-fast) ease, color var(--ds-motion-fast) ease;
-  &.is-filled { border-color: var(--school-accent); }
+  &.is-filled { border-color: var(--ds-text-mid); }
   // A turned-over slot: red, STAMPED rather than faded in (so six of them in
   // sequence read as one deliberate answer instead of a slow dissolve), then
   // left pulsing. The pulse is what carries the hold — six static red letters
@@ -1773,13 +1923,6 @@
 // turns — the colour is the news, the letters are the sentence.
 .school-selfservice__entry.is-rejected .school-selfservice__slot { border-color: var(--school-danger); }
 
-// Visually hidden, but announced: the refusal is a picture, and this is the
-// same news for anyone who cannot see it.
-.school-selfservice__sr {
-  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
-  overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap;
-}
-
 // This band sits UNDER the keys, so an outage sentence and its retry button can
 // grow it without moving the code boxes or the keys above — provided the column
 // is top-anchored, which the lock split does (see `.school-lock-split`).
@@ -1788,18 +1931,19 @@
   gap: 0.45rem; width: 100%; min-height: 0;
 }
 .school-selfservice__message {
-  max-width: calc(100% - 1rem); margin: 0; font-size: clamp(1rem, 2.5vw, 1.25rem); font-weight: 700;
+  max-width: 100%; margin: 0; font-size: clamp(0.95rem, 4.5cqi, 1.15rem); font-weight: 650;
   color: var(--school-warn); text-align: center;
-  line-height: 1.2; white-space: nowrap;
+  line-height: 1.25; white-space: normal; overflow-wrap: anywhere;
   &.is-degraded { color: var(--school-danger); }
   // An old sheet or a spent code is a whole sentence with an instruction in
   // it, and never shares the band with a retry button — two lines fit.
   &.is-refusal { white-space: normal; }
 }
 .school-selfservice__retry {
-  flex: 0 0 52px; min-height: 52px; padding: 0 1.6rem; border: 1px solid var(--school-border);
+  min-height: 44px; padding: 0.35rem 0.8rem; border: 1px solid var(--school-border);
   border-radius: 12px; background: var(--school-surface-2); color: var(--school-fg);
   font-size: 1.1rem; font-weight: 700; cursor: pointer;
+  &[aria-disabled='true'] { color: var(--ds-text-mid); cursor: progress; }
 }
 .school-selfservice__pad {
   display: grid; grid-template-columns: repeat(3, 1fr); gap: clamp(0.45rem, 1.4vh, 0.7rem); width: 100%;
@@ -1884,8 +2028,6 @@
   display: flex; flex-direction: column; gap: clamp(0.5rem, 1.4vh, 0.9rem);
 }
 .school-books-days__summary {
-  // `Today · Wed 2` is words, so the app's face; only the day number inside
-  // a cell is a code (Kongtext, via __day).
   margin: 0; font-size: clamp(1.1rem, 3vw, 1.6rem); font-weight: 700;
   text-align: center; color: var(--school-fg);
 }
@@ -1913,13 +2055,11 @@
 .school-books-days__cell {
   @extend .school-selfservice__key;
   position: relative; padding: 0;
-  // The button itself speaks the app's face so the month caption (a word)
-  // inherits it; only the day number (a code) is Kongtext, via __day.
   font-family: inherit;
   &.is-today { border-width: 2px; border-color: var(--school-fg); }
   &.is-selected { background: var(--school-accent); color: var(--school-accent-ink); border-color: var(--school-accent); }
 }
-.school-books-days__day { font-family: 'Kongtext', ui-monospace, monospace; font-size: 1.3rem; }
+.school-books-days__day { font-size: 1.15rem; font-weight: 700; font-variant-numeric: tabular-nums; }
 .school-books-days__month {
   position: absolute; top: 2px; left: 6px;
   font-size: 0.7rem; font-weight: 700; opacity: 0.8;
@@ -1941,16 +2081,13 @@
 // the same inset as scroll padding, so a row starts on the column's left edge
 // and runs off the panel's right one.
 .school-books {
-  --shelf-pad: clamp(0.6rem, 2vh, 1.2rem);
-  // The distance from the panel edge to the text column. `50%` resolves
-  // against this element's own width, so on a narrow panel the column is the
-  // panel and the max() collapses to the plain gutter.
-  --shelf-inset: max(var(--shelf-pad), calc(50% - 32rem + var(--shelf-pad)));
-  width: 100%; margin: 0; height: 100%;
-  display: flex; flex-direction: column; gap: clamp(0.5rem, 1.4vh, 0.9rem);
-  padding: var(--shelf-pad) 0; box-sizing: border-box;
-  color: var(--school-fg);
+  --shelf-inset: max(0px, calc(50% - 32rem));
+  width: 100%; height: 100%; min-height: 0;
+  display: flex;
+  container: school-reading / inline-size;
 }
+.school-books__body { display: grid; gap: 0.75rem; min-width: 0; }
+.school-books__workspace > .school-activity__content { overscroll-behavior: contain; }
 // Everything that belongs to the text column rather than to the panel.
 .school-books__header,
 .school-books__fault,
@@ -1978,6 +2115,7 @@
   flex: 0 0 auto; display: flex; align-items: center; gap: 1rem; min-width: 0;
   .school-books__shelf-title { padding-inline: 0; }
 }
+.school-books__goal { margin: 0; color: var(--ds-text-mid); font-weight: 600; }
 .school-books__pips {
   --pip-size: 1.5rem;
   --pip-gap: 0.5rem;
@@ -2139,94 +2277,32 @@
 }
 .school-books-tile__plus { font-size: 2.6rem; line-height: 1; color: var(--school-accent); }
 
-// BOOK HISTORY: one wrapping shelf, newest day first, each day opened by a
-// BOOKEND tile carrying its date. The scroll box is THE vertical scroll
-// container for a child's whole reading year (`min-height: 0` is what lets a
-// flex child shrink below its content and actually scroll).
-.school-books-history {
-  flex: none; display: flex; flex-direction: column; gap: 0.2rem;
-  margin-top: clamp(0.4rem, 1.2vh, 0.8rem);
-}
+.school-books-history { margin-top: 0.5rem; }
 .school-books-history__scroll { padding: 0.35rem var(--shelf-inset) 1rem; }
-.school-books-history__flow {
-  // `flex-start`, NOT `stretch`: a stretched row makes every cell as tall as
-  // its tallest, and the Add tile carries two lines of words no book card
-  // does — which dragged each spine on that row a full text-block below the
-  // covers it opens, so the day's colour ran on past the end of the day.
-  display: flex; flex-wrap: wrap; align-items: flex-start;
-  // NO COLUMN GAP — THAT IS WHAT MAKES THE RAIL A RAIL.
-  //
-  // The day's colour used to be a border along the top of each card, which a
-  // 0.7rem gap chopped into one stripe per book: a dashed line, not a rail.
-  // With the columns closed up, the borders of a day's cards meet and run as
-  // ONE unbroken rail the width of the day — and it breaks exactly where the
-  // day wraps, because a new row starts a new run. The breathing room moved
-  // inside the cards, where it costs the rail nothing.
-  row-gap: 0.9rem; column-gap: 0;
-  // Cards are cover-first on this shelf; the tile's own history modifier
-  // does the layout, this only fixes the width the flow wraps by.
-  .school-books-tile {
-    flex: 0 0 9.5rem; min-height: 0;
-    .school-books-tile__art { width: 6.5rem; }
-  }
-  // The Add tile is not part of any day and wears no rail: it is the empty
-  // place on the shelf, not a book someone finished.
-  .school-books-tile:not(.school-books-tile--add) {
-    border-top: 5px solid var(--day-colour, var(--school-border));
-    border-top-left-radius: 0; border-top-right-radius: 0;
-  }
-  // The ends of a run are the only rounded corners, so a day reads as one
-  // bar with two finished ends rather than a row of separate caps.
-  .school-books-history__opening > .school-books-tile { border-top-left-radius: 0; }
-  .school-books-history__day > .school-books-tile:last-child { border-top-right-radius: 8px; }
+.school-books-history__flow { display: grid; gap: 1rem; }
+.school-books-history__day {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(8rem, 1fr));
+  align-items: start;
+  gap: 0.5rem;
 }
-// The spine and the day's first book, as ONE flow item — see `Opening` in
-// BookHistory.jsx. The gap before it is what separates two days; inside it
-// there is none, so the spine's rail runs straight into the first cover's.
-.school-books-history__opening {
-  // `stretch` HERE is what makes the spine exactly as tall as the cover it
-  // opens — the pair sizes itself, rather than the row sizing it.
-  display: flex; align-items: stretch; gap: 0;
-  margin-left: 0.6rem;
-  &:first-child { margin-left: 0; }
+.school-books-history__flow .school-books-tile {
+  width: 100%; min-width: 0; min-height: 0;
+  .school-books-tile__art { width: min(100%, 6.5rem); }
 }
-// A day keeps its spine and its books together in the DOM; the flow lays
-// them out as siblings. `--day-colour` is set here and inherits through.
-.school-books-history__day { display: contents; }
-// THE SPINE: a slim partition in the day's colour — the day-of-month large
-// and upright at its top, the weekday running down it. Prominent by colour
-// and size, not by width; the gap before it keeps two days from reading as
-// one shelf.
+.school-books-history__flow > .school-books-tile { width: min(100%, 9rem); }
+.school-books-tile__art:has(.school-books-cover--drawn) + .school-books-tile__text { display: none; }
+
 .school-books-history__bookend {
-  flex: 0 0 2.75rem; box-sizing: border-box;
-  margin: 0;
-  display: flex; flex-direction: column; align-items: center; gap: 0.35rem;
-  padding: 0.45rem 0.2rem 0.6rem;
-  border-top: 5px solid var(--day-colour, var(--school-border));
-  // Square on the right: the rail carries on into the first cover from here.
-  border-radius: 0 0 0 12px;
-  background: color-mix(in srgb, var(--day-colour, var(--school-border)) 14%, var(--school-surface));
-  color: var(--school-fg);
+  grid-column: 1 / -1;
+  display: flex; align-items: baseline; gap: 0.4rem;
+  margin: 0; padding: 0.4rem 0.6rem;
+  border-inline-start: 3px solid var(--day-colour, var(--ds-border));
+  border-radius: 0 8px 8px 0;
+  background: color-mix(in srgb, var(--day-colour, var(--ds-border)) 14%, var(--ds-surface));
+  font-size: 1rem; font-weight: 700;
 }
-.school-books-history__bookend-top {
-  font-size: 1.35rem; font-weight: 900; line-height: 1; letter-spacing: -0.02em;
-  color: var(--day-colour, var(--school-fg)); white-space: nowrap; text-align: center;
-  font-variant-numeric: tabular-nums;
-}
-// The month, only when the month is not this one. Its own line, small and
-// muted: it qualifies the numeral above it rather than competing with it,
-// and it cannot push that numeral off its baseline the way "19 Aug" did.
-.school-books-history__bookend-month {
-  font-size: 0.7rem; font-weight: 800; line-height: 1; letter-spacing: 0.04em;
-  text-transform: uppercase; color: var(--school-muted); white-space: nowrap;
-  margin-top: -0.2rem;
-}
-.school-books-history__bookend-bottom {
-  writing-mode: vertical-rl; text-orientation: mixed;
-  font-size: 1rem; font-weight: 800; letter-spacing: 0.06em; line-height: 1;
-  color: var(--school-fg); white-space: nowrap;
-  flex: 1 1 auto; display: flex; align-items: center;
-}
+.school-books-history__bookend-month { color: var(--ds-text-mid); font-size: 0.85rem; }
 // The sentinel the history watches to reveal another week of days.
 .school-books-history__more { height: 1px; }
 
@@ -2417,9 +2493,7 @@
 // THE PAGE SCROLLS, not a box inside it: Today's row and the whole history
 // are one column that scrolls under the fixed header.
 .school-books__collections {
-  @include school-scrollbar;
-  flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column;
-  overflow-y: auto; overscroll-behavior: contain;
+  min-width: 0; display: flex; flex-direction: column;
 }
 .school-books__shelf-title {
   margin: 0.4rem 0 0; font-size: 1.05rem; font-weight: 650; color: var(--school-muted);
@@ -2505,7 +2579,7 @@
   100% { transform: translateX(0); }
 }
 @keyframes school-selfservice-stamp {
-  from { transform: scale(1.35); opacity: 0.2; }
+  from { transform: scale(1.1); }
   to { transform: scale(1); opacity: 1; }
 }
 // The glow is --school-danger at alpha via color-mix(), so it follows the
@@ -2532,10 +2606,59 @@
   .school-selfservice__key:active { transform: none; }
 }
 
+.school-launch-workspace {
+  container: school-launch / inline-size;
+  gap: 0.65rem;
+
+  > .school-activity__content {
+    flex: 0 1 auto;
+    min-height: 0;
+  }
+  > .school-activity__actions { justify-content: center; }
+  > .school-activity__content > .school-selfservice-card__decision { margin-block-start: 0.65rem; }
+  &:has(> .school-selfservice-card__preview) .school-selfservice-card__decision .ds-touch:disabled {
+    min-height: 44px;
+    padding-inline: 0.65rem;
+    border-color: var(--ds-border);
+    background: var(--ds-surface);
+    color: var(--ds-text-mid);
+    font-size: 0.95rem;
+    opacity: 1;
+    box-shadow: none;
+  }
+}
+.school-selfservice-card__decision {
+  display: grid;
+  gap: 0.55rem;
+  width: min(68rem, 100%);
+  box-sizing: border-box;
+  padding: 0.65rem 1rem;
+  border: 1px solid var(--ds-border);
+  border-radius: 12px;
+  background: var(--ds-surface);
+
+  &[data-layout='message'],
+  &[data-layout='print-confirm'] { width: min(39rem, 100%); }
+
+  &[data-layout='print-confirm'] > .school-selfservice-card__actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: stretch;
+
+    > button { justify-content: center; }
+    > button[aria-disabled='true'] { color: var(--ds-text-mid); cursor: progress; }
+  }
+  .ds-touch {
+    min-height: max(var(--ds-control-touch-target), 3rem);
+    padding: 0.45rem 0.85rem;
+    font-size: clamp(1rem, 2.25cqi, 1.2rem);
+    border-radius: var(--ds-control-compact-radius);
+  }
+}
 .school-selfservice-card {
   display: flex; flex-direction: column; gap: clamp(0.8rem, 1.8vh, 1.25rem);
-  width: min(68rem, 100%); min-height: 100%; margin: 0 auto;
-  padding: clamp(0.25rem, 1vh, 0.75rem); box-sizing: border-box;
+  container-type: inline-size; width: min(68rem, 100%); margin: 0 auto;
+  box-sizing: border-box;
 }
 // The card's header (see CardHeader): subject icon, subject, chevron, course,
 // spanning BOTH columns above the poster and the copy. It is one fact about the
@@ -2570,67 +2693,55 @@
 // above the card and outside it: it is chrome around the card, never part of
 // what a child would have seen.
 //
-// The dimmed card underneath is deliberate. Disabled buttons alone are a detail
-// you have to walk up to; a card that is visibly held back reads as inert at a
-// glance, and the band explains why.
 .school-selfservice-card__preview {
-  flex: 0 0 auto;
-  display: flex; align-items: center; justify-content: space-between;
-  gap: 1rem; flex-wrap: wrap;
-  padding: 0.75rem clamp(1rem, 2.5vw, 1.5rem);
-  border: 2px solid var(--school-warn); border-radius: 16px;
-  background: repeating-linear-gradient(
-    135deg,
-    color-mix(in srgb, var(--school-warn) 22%, transparent) 0 14px,
-    color-mix(in srgb, var(--school-warn) 10%, transparent) 14px 28px
-  );
-  color: var(--school-fg);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+  width: min(68rem, 100%);
+  margin-inline: auto;
+  box-sizing: border-box;
+  padding: 0.6rem 0.85rem;
+  border: 1px solid var(--ds-border);
+  border-inline-start: 4px solid var(--ds-warning);
+  border-radius: 12px;
+  background: var(--ds-surface);
+  color: var(--ds-text-high);
 }
 .school-selfservice-card__preview-copy {
   display: flex; align-items: baseline; gap: 0.6rem 1rem; flex-wrap: wrap; min-width: 0;
   strong {
-    font-size: 1.35rem; font-weight: 900; letter-spacing: 0.14em; text-transform: uppercase;
+    font-size: 1.1rem; font-weight: 750;
   }
-  span { font-size: 1.05rem; font-weight: 650; }
-}
-.school-selfservice-card__preview-scope {
-  padding: 0.15rem 0.6rem; border-radius: 999px;
-  background: var(--school-surface-2); color: var(--school-muted);
+  span { font-size: 0.95rem; color: var(--ds-text-mid); }
 }
 .school-selfservice-card__preview-leave {
-  flex: 0 0 auto; min-height: 56px; padding: 0 1.4rem;
+  flex: 0 0 auto; min-height: 44px; padding: 0.4rem 0.75rem;
   border: 1px solid var(--school-border); border-radius: 12px;
   background: var(--school-surface); color: var(--school-fg);
   font-size: 1.05rem; font-weight: 700; cursor: pointer; touch-action: manipulation;
   &:focus-visible { outline: 3px solid var(--school-fg); outline-offset: 3px; }
 }
-// Every control inside a preview card is dead, so the card reads dead: held
-// back from the band above it, which is the one thing on screen at full
-// strength.
-.school-selfservice-card[data-preview='true'] .school-selfservice-card__shell {
-  opacity: 0.82;
+.school-selfservice-card[data-preview='true']:not([data-layout='message']) .school-selfservice-card__shell {
   box-shadow: none;
   border-style: dashed;
 }
 
-// THREE AREAS, NOT TWO COLUMNS. The header spans the full width above both,
-// which is why this is an explicit template: auto-placing a `grid-column: 1/-1`
-// child works, but leaves the row sizing to chance, and the copy column has to
-// be the one that takes the slack (`minmax(0, 1fr)`) so the actions land on the
-// bottom edge of the card rather than wherever the poster ends.
+// Context spans the artwork and the lesson controls.
 .school-selfservice-card__shell {
   flex: 1 1 auto; min-height: 0;
   display: grid;
-  grid-template-columns: minmax(12rem, 15.5rem) minmax(0, 1fr);
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-columns: clamp(6.5rem, 20vh, 12rem) minmax(0, 1fr);
+  grid-template-rows: auto auto;
   grid-template-areas:
     'head head'
     'art  copy';
-  column-gap: clamp(1.25rem, 3vw, 2.25rem);
-  row-gap: clamp(0.9rem, 2vh, 1.4rem);
+  column-gap: clamp(1rem, 2.6cqi, 1.75rem);
+  row-gap: clamp(0.6rem, 1.5cqi, 1rem);
   align-items: stretch;
-  padding: clamp(1.2rem, 3vw, 2rem);
-  border: 1px solid var(--school-border); border-radius: 22px;
+  padding: clamp(0.65rem, 2.25cqi, 1.5rem);
+  border: 1px solid var(--school-border); border-radius: 12px;
   background: var(--school-surface);
   box-shadow: 0 18px 55px color-mix(in srgb, var(--school-black) 24%, transparent);
 }
@@ -2667,16 +2778,9 @@
     radial-gradient(circle at 30% 22%, color-mix(in srgb, var(--school-accent) 24%, transparent), transparent 42%),
     var(--school-surface-2);
 }
-// DISTRIBUTED, NOT BOTTOM-PINNED. The actions used to be the only thing that
-// grew: `__interaction` took `flex: 1` and pushed itself to the end, so on a
-// 1280x800 panel roughly 150px of nothing opened up between the progress rails
-// and the buttons — a hole exactly where the eye travels from "how far along am
-// I" to "what do I press". Nothing now grows; the slack is shared out between
-// the three blocks, so the column reads as three deliberate bands whatever the
-// lesson's description happens to be worth.
 .school-selfservice-card__content {
   grid-area: copy; min-width: 0;
-  display: flex; flex-direction: column; justify-content: space-between;
+  display: flex; flex-direction: column;
   gap: clamp(0.9rem, 2vh, 1.3rem);
 }
 // THE CARD IS READ AT ARM'S LENGTH, standing, on a 1280x800 wall panel — not
@@ -2703,9 +2807,9 @@
 // this size the default spacing reads loose and the title starts to come apart
 // into separate words across the room.
 .school-selfservice-card__title {
-  margin: 0.35rem 0 0; font-size: clamp(2.2rem, 4.2vw, 3.1rem);
+  margin: 0.25rem 0 0; font-size: clamp(1.5rem, 4.2cqi, 2.65rem);
   line-height: 1.03; font-weight: 800; letter-spacing: -0.015em;
-  text-wrap: balance;
+  text-wrap: balance; overflow-wrap: anywhere;
 }
 // The lesson's own blurb, under the title. Two or three short lines: what this
 // lesson introduces, in the words the course itself uses. Capped upstream at
@@ -2732,7 +2836,7 @@
   color: var(--school-muted); font-size: var(--school-launch-fine); font-weight: 700;
   // "Unit 2 of 18" is the answer to the question the row asks, so it is the
   // half that gets the foreground.
-  span:last-child { color: var(--school-fg); font-weight: 800; }
+  span:last-child { color: var(--school-fg); font-weight: 800; flex-shrink: 0; white-space: nowrap; }
 }
 .school-selfservice-card__progress-track {
   position: relative; height: 12px; overflow: hidden;
@@ -2745,23 +2849,14 @@
   // "this one, not yet done" at arm's length.
   .is-underway { background: var(--school-launch-underway); }
 }
-// Not `flex: 1` — see `__content`. The buttons sit at the end of the column
-// because they are last, not because they were pushed there.
-.school-selfservice-card__interaction {
-  display: flex; flex-direction: column; justify-content: flex-end; gap: 1rem;
-  flex: 0 0 auto;
-}
 .school-selfservice-card__sentence {
-  margin: 0; padding: 1rem 1.25rem; border-radius: 12px;
-  background: var(--school-surface-2); font-size: 1.5rem; line-height: 1.35;
-  text-align: center; text-wrap: pretty;
+  margin: 0; padding: 0.65rem 0.75rem; border-radius: 8px;
+  background: var(--ds-surface-alt); font-size: clamp(1.025rem, 2.4cqi, 1.3rem);
+  line-height: 1.35; text-align: start; text-wrap: pretty;
 }
-.school-selfservice-card__confirm,
-.school-selfservice-card__outcome { display: grid; gap: 1rem; }
 .school-selfservice-card__actions {
-  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.9rem; width: 100%;
-  > :only-child { grid-column: 1 / -1; }
+  display: flex; flex-wrap: wrap; align-items: center; gap: 0.625rem;
+  > button { max-width: 100%; min-width: 0; overflow-wrap: anywhere; }
 }
 // The lock-mode exit for a mounted SECTION (a program). Runners carry their
 // own onExit; a section does not, and lock mode has no header to fall back on.
@@ -2771,129 +2866,144 @@
 }
 .school-app--locked .school-app__body { position: relative; }
 
-// ONE OBVIOUS ACTION. Primary and secondary used to differ only in fill: same
-// size, same weight, same width, both at full foreground — so "Start the
-// lesson" and "Close" arrived as a pair of equals and a child had to read both
-// to find out which one was the point. The green one is now bigger, heavier and
-// brighter than anything beside it; the way out is legible, reachable at the
-// same 72px+ target, and quiet.
-//
-// EVERY BUTTON CARRIES A MARK. The icon is read before the words are, which is
-// what lets a child find the green one without reading both. Inline SVG, never
-// a unicode glyph: this WebView renders tofu for those.
-.school-selfservice-card__action {
-  min-width: 0; min-height: 84px; padding: 0.75rem 1.5rem;
-  display: flex; align-items: center; justify-content: center; gap: 0.7rem;
-  border: 1px solid var(--school-border); border-radius: 14px;
-  font-size: 1.2rem; line-height: 1.15; font-weight: 700; cursor: pointer;
-  touch-action: manipulation;
-  .school-selfservice-card__action-icon {
-    flex: 0 0 auto; font-size: var(--school-launch-action-icon); line-height: 0;
-    svg { display: block; }
-  }
-  &.is-primary {
-    border-color: transparent; background: var(--school-accent); color: var(--school-accent-ink);
-    font-size: 1.5rem; font-weight: 800; letter-spacing: -0.005em;
-  }
-  &.is-secondary { background: transparent; color: var(--school-muted); }
-  &:active { transform: scale(0.99); }
-  &:disabled { opacity: 0.5; cursor: default; transform: none; }
-  // The panel is touch-first, but a bonded BK-3001 keyboard can reach these.
-  // Nothing else in this card draws a focus ring, so it has to be unmissable.
-  &:focus-visible {
-    outline: 3px solid var(--school-fg); outline-offset: 3px;
+.school-selfservice-card__action[data-entry] .school-selfservice-card__action-icon { display: none; }
+.school-selfservice-card__action-icon {
+  flex: none; font-size: var(--school-launch-action-icon); line-height: 0;
+  svg { display: block; }
+}
+.school-selfservice-card__action-label { min-width: 0; }
+.school-selfservice-card__countdown { display: grid; gap: 0.5rem; }
+.school-selfservice-card__countdown-track {
+  height: 4px; overflow: hidden; border-radius: 4px; background: var(--school-border);
+  > span {
+    display: block; height: 100%; background: var(--school-muted);
+    transform-origin: left; transition: transform 250ms linear;
   }
 }
-
-// "Did it print?" — the ~15s clock, drawn INSIDE the Yes button so the thing
-// filling up is the thing that will happen. The fill is a scaled pseudo-layer
-// rather than an animated `width`: width would lay the button out again on
-// every tick (and this panel is a low-end tablet WebView), while `transform`
-// stays on the compositor. Never animate `filter` here or anywhere in this
-// codebase — it repaints the whole subtree.
-//
-// Decorative only: `useSelfService` owns the countdown and the resolution, so
-// a WebView that drops the transform changes nothing about when the panel
-// moves on. The label sits above it in its own stacking context so the fill
-// can never wash the word out.
-.school-selfservice-card__action[data-countdown='running'] {
-  position: relative; overflow: hidden; isolation: isolate;
-}
-.school-selfservice-card__action-fill {
-  position: absolute; inset: 0; z-index: 0;
-  transform-origin: left center; transform: scaleX(0);
-  // Matches the hook's tick so the fill reads as continuous rather than
-  // stepped; `linear` because a child is reading it as a clock, not an
-  // animation.
-  transition: transform 250ms linear;
-  background: color-mix(in srgb, var(--school-white) 28%, transparent);
-  pointer-events: none;
-}
-.school-selfservice-card__action-label { position: relative; z-index: 1; }
 // Says out loud what the fill implies. Without it, a screen that moves on by
 // itself reads as the panel losing the child's work.
 .school-selfservice-card__confirm-hint {
-  margin: 0; text-align: center; font-size: 1.1rem; color: var(--school-muted);
+  margin: 0; text-align: start; font-size: 0.95rem; color: var(--school-muted);
 }
 
-@media (max-width: 720px) {
-  .school-selfservice-card { min-height: auto; }
+@container (max-width: 44rem) {
   .school-selfservice-card__shell {
-    grid-template-columns: 6rem minmax(0, 1fr); gap: 1rem; padding: 1rem;
+    grid-template-columns: clamp(4.25rem, 20cqi, 6rem) minmax(0, 1fr); gap: 0.65rem; padding: 0.75rem;
   }
   .school-selfservice-card__content { display: contents; }
   .school-selfservice-card__head { grid-column: 2; }
   .school-selfservice-card__progress,
-  .school-selfservice-card__interaction { grid-column: 1 / -1; }
-  .school-selfservice-card__title { font-size: 1.75rem; }
-  .school-selfservice-card__actions { grid-template-columns: 1fr; }
-  .school-selfservice-card__actions > * { grid-column: 1; }
+  .school-selfservice-card__items,
+  .school-selfservice-card__sentence { grid-column: 1 / -1; }
+  .school-selfservice-card__title { font-size: clamp(1.15rem, 5.9cqi, 1.7rem); }
 }
 
-// Scan ceremony (Slice D2, omr-grading-integrity design). A tone-coloured
-// role="status" banner over whatever the panel is currently showing — the
-// keypad, the launch card, or (unlocked mode) the browsable wall. `.school-app
-// __body` is `position: relative` unconditionally (both locked and unlocked),
-// so this banner works pinned to either. Sized to read across the room on the
-// Portal's 1280x800 screen — this is the ONLY feedback channel a child
-// scanning alone has, so it is deliberately the loudest thing on the panel
-// short of the sound itself.
+.school-selfservice-card[data-layout='message'] {
+  width: min(39rem, 100%);
+  min-height: 0;
+  .school-selfservice-card__shell { display: block; }
+  .school-selfservice-card__content { display: flex; }
+  .school-selfservice-card__title { font-size: clamp(1.25rem, 4cqi, 1.75rem); }
+  .school-selfservice-card__title[tabindex] {
+    width: fit-content;
+    &:focus-visible {
+      outline: var(--ds-focus-width) solid var(--ds-accent);
+      outline-offset: 3px;
+      border-radius: 2px;
+    }
+  }
+  .school-selfservice-card__sentence {
+    padding: 0; background: transparent; text-align: start;
+  }
+  .school-selfservice-card__context { color: var(--school-muted); margin: 0.25rem 0 0; }
+
+}
+
+// Keep the acknowledgement above the player and its controls while a scan is reported.
 .school-scan-ceremony {
-  // z-index MUST stay above `.school-material-player` (z-index: 40) AND its
-  // own `__overlay` (z-index: 50) — both live in this same stacking context
-  // (`.school-app__body`, z-index: auto) and a code-launched video renders
-  // outside the lock branch, so a scan landing mid-playback must still be
-  // visible over it. Do not let this regress back under 50.
-  position: absolute; top: 0; left: 0; right: 0; z-index: 60;
-  display: flex; flex-direction: column; align-items: center; gap: 0.5rem;
-  padding: 1.6rem 2rem; text-align: center;
-  border-bottom: 5px solid var(--school-accent);
-  background: color-mix(in srgb, var(--school-accent) 22%, var(--school-bg) 88%);
-  color: var(--school-fg);
-  cursor: pointer;
-  touch-action: manipulation;
+  --scan-tone: var(--ds-accent);
+  --scan-height: min(55dvh, 20rem);
+  --scan-pad: clamp(0.65rem, 2vw, 1.1rem);
+  position: absolute;
+  inset: 0.65rem 0 auto;
+  z-index: 60;
+  width: min(calc(100% - 1.3rem), 45rem);
+  max-height: var(--scan-height);
+  overflow: hidden;
+  margin-inline: auto;
+  box-sizing: border-box;
+  padding: var(--scan-pad);
+  border: 1px solid var(--ds-border);
+  border-inline-start: 0.3rem solid var(--scan-tone);
+  border-radius: 0.85rem;
+  background: var(--ds-surface);
+  color: var(--ds-text-high);
+  box-shadow: 0 0.6rem 1.75rem color-mix(in srgb, var(--ds-background) 60%, transparent);
 
-  &--warn {
-    border-bottom-color: var(--school-warn);
-    background: color-mix(in srgb, var(--school-warn) 22%, var(--school-bg) 88%);
+  &--warn { --scan-tone: var(--ds-warning); }
+  &--error { --scan-tone: var(--ds-danger); }
+  &__body {
+    max-height: calc(var(--scan-height) - 2 * var(--scan-pad) - 2px);
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+    overflow-wrap: anywhere;
   }
-  &--error {
-    border-bottom-color: var(--school-danger);
-    background: color-mix(in srgb, var(--school-danger) 24%, var(--school-bg) 88%);
+  &__instructions { min-height: 0; overflow: auto; scrollbar-width: thin; }
+  &__next { margin: 0; font-size: 0.9rem; font-weight: 700; }
+  &__title { margin: 0; font-size: clamp(1.15rem, 3vw, 2rem); line-height: 1.15; font-weight: 800; }
+  &__detail { margin: 0; font-size: clamp(0.95rem, 1.8vw, 1.2rem); line-height: 1.35; }
+  &__code { margin: 0; color: var(--ds-text-mid); font: 0.82rem ui-monospace, monospace; }
+  &:has(> .school-scan-ceremony__dismiss) &__title {
+    min-height: 44px;
+    padding-inline-end: 5.6rem;
+  }
+  & > &__dismiss.ds-touch {
+    position: absolute;
+    inset-block-start: var(--scan-pad);
+    inset-inline-end: var(--scan-pad);
+    min-height: 44px;
   }
 }
-.school-scan-ceremony__title {
-  margin: 0; font-size: clamp(1.8rem, 4.5vw, 2.6rem); font-weight: 800; letter-spacing: 0.01em;
+
+.school-keypad__scan > .school-scan-ceremony {
+  position: relative;
+  inset: auto;
+  width: 100%;
+  --scan-height: min(29dvh, 10rem);
+  --scan-pad: 0.55rem;
+  box-shadow: none;
+
+  .school-scan-ceremony__title { font-size: clamp(1.05rem, 5cqi, 1.45rem); }
+  .school-scan-ceremony__detail { font-size: clamp(0.88rem, 3.5cqi, 1rem); }
 }
-.school-scan-ceremony__detail {
-  margin: 0; font-size: clamp(1.1rem, 2.6vw, 1.5rem); font-weight: 600; line-height: 1.35;
-  max-width: 42rem;
+@container school-keypad (max-width: 24rem) {
+  .school-keypad__scan .school-scan-ceremony__detail { line-height: 1.22; }
 }
-// Secondary detail only — see the Slice D brief: a code is a footnote a
-// grown-up can read off, never the headline a child has to parse.
-.school-scan-ceremony__code {
-  margin: 0; font-size: 0.9rem; font-weight: 600; letter-spacing: 0.04em;
-  color: var(--school-muted); font-family: monospace;
+.school-startup .ds-state { inline-size: min(100%, 22rem); }
+
+.school-direct-launch {
+  &__message {
+    display: grid;
+    justify-items: center;
+    gap: 0.7rem;
+    width: min(100%, 34rem);
+    padding: clamp(1rem, 3vw, 2rem);
+    box-sizing: border-box;
+    border: 1px solid var(--ds-border);
+    border-radius: 1rem;
+    background: var(--ds-surface);
+    overflow-wrap: anywhere;
+  }
+  &__message h1 { margin: 0; font-size: clamp(1.35rem, 4vw, 2rem); line-height: 1.15; }
+  &__message p { margin: 0; color: var(--ds-text-mid); }
+  &__actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.5rem;
+  }
+  & &__actions > .ds-touch { min-height: 44px; }
 }
 
 /* ---------------------------------------------------------------------------
@@ -2910,6 +3020,7 @@
   // flip is `direction: rtl`, which mirrors placement, not the template), so
   // the 1fr always lands on the pad and the 2fr on the board.
   grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  grid-template-rows: minmax(0, 1fr);
   width: 100%; height: 100%;
 
   &[data-side='keypad-right'] { direction: rtl; > * { direction: ltr; } }
@@ -2924,26 +3035,21 @@
   // at 1280×800 it lands the pad about where centring put it.
   > .school-selfservice {
     justify-self: center; align-self: start;
-    padding: clamp(1.25rem, 15vh, 8rem) clamp(1.25rem, 3vw, 3rem) clamp(1.25rem, 3vw, 3rem);
     box-sizing: border-box;
   }
 }
-// A COLUMN, not a canvas. The door was absolutely positioned here first and
-// landed on the last learner's card AND on the fixed "Turn off screen" button
-// underneath — neither of which jsdom can see. In flow, the board takes the
-// space that is left and the door keeps its own.
-// A gem ceremony is drawn over this pane only (never the keypad): the pane
-// positions it while one is showing.
-.school-lock-split__board:has(> .gem-ceremony) { position: relative; }
-.school-lock-split__board {
-  pointer-events: none;
-  user-select: none;
-  display: flex; flex-direction: column; gap: .75rem;
-  min-width: 0; min-height: 0;
-  padding: clamp(1.25rem, 2.5vw, 2.25rem); box-sizing: border-box;
+// The wall board uses the School frame header and a scrollable roster.
+.school-lock-split__board.school-activity {
+  position: relative;
+  background: var(--school-bg);
+  padding: clamp(0.75rem, 2vw, 1.75rem);
   border-left: 1px solid var(--school-border);
+  user-select: none;
 }
-.school-lock-split__board > .school-status-board { flex: 1 1 auto; min-height: 0; overflow: hidden; }
+.school-lock-split__board > .school-activity__content {
+  display: block;
+  @include school-scrollbar;
+}
 // The date and time the board is headed with, and the door that rides right.
 .school-board-header {
   flex: 0 0 auto;
@@ -2980,68 +3086,49 @@
 // the available height between them, whatever each card has to say. A card
 // with no plan keeps the same footprint — four matching cards are the point.
 .school-status-board {
-  &--personal-rewards &__coins { justify-content: center; }
+  &--personal-rewards &__coins { flex-direction: column; justify-content: center; gap: 0.1rem; }
   // The coin ceremony is absolutely placed over the board pane (never the keypad).
   position: relative;
   color: var(--school-board-ink);
   display: flex; flex-direction: column;
-  width: 100%; height: 100%; min-height: 0;
-
-  &__title { margin: 0 0 clamp(0.5rem, 1.5vh, 1rem); font: 700 clamp(1.3rem, 2.6vh, 1.7rem)/1.1 Georgia, serif; opacity: 0.8; flex: 0 0 auto; }
+  width: 100%; min-height: 100%;
+  container-type: inline-size;
   &__rows {
     list-style: none; margin: 0; padding: 0;
-    flex: 1 1 0; min-height: 0;
-    display: flex; flex-direction: column; gap: clamp(0.5rem, 1.4vh, 0.9rem);
+    flex: 1 1 auto;
+    display: grid;
+    grid-auto-rows: minmax(5.5rem, 1fr);
+    gap: clamp(0.4rem, 1.25vh, 0.75rem);
   }
   &__row {
-    flex: 1 1 0; min-height: 0;
-    // FOUR PARTITIONS, a hairline between each: who · today · coins · the
-    // last two weeks, cut the same on every card so the eye finds the same
-    // column on every row. The day partition alone may grow past its share:
-    // a nine-pin day needs a four-pin base, and the pins are the one thing
-    // here that cannot shrink into illegibility.
     display: grid;
-    // Not even: the face needs less than a fourth, the pins and their count
-    // need more, the coins are a fixed column, and the two weeks are seven
-    // squares a row with the rings beneath.
-    grid-template-columns: 0.8fr minmax(max-content, 1.25fr) clamp(6.5rem, 13vw, 10rem) minmax(max-content, 0.9fr);
-    align-items: stretch; column-gap: 0;
-    padding: clamp(0.5rem, 1.4vh, 0.9rem) clamp(0.7rem, 1.3vw, 1rem);
+    grid-template-columns: minmax(6.5rem, 0.85fr) minmax(0, 1.35fr) clamp(6.5rem, 13vw, 10rem) max-content;
+    padding: clamp(0.4rem, 1vh, 0.75rem);
     --disc-cap: clamp(1.75rem, 5.2vh, 2.8rem);
     --disc-gap: clamp(0.15rem, 0.5vh, 0.3rem);
-    border: 1px solid var(--school-border); border-radius: 16px;
+    border: 1px solid var(--school-border);
+    border-radius: 0.85rem;
     background: var(--school-surface);
     transition: border-color 400ms ease, background-color 400ms ease;
   }
-  // WHO, as one block: the name sits over the face and the pair is the card's
-  // left rail. The name used to run along the top of the whole card, which
-  // both split the identity in two and capped how large the avatar could be —
-  // the face had to fit under a line of type it was not attached to.
-  // THE NAME IS A NAMEPLATE, straddling the foot of the portrait.
-  //
-  // It used to sit above the avatar as a plain line of type, which cost the
-  // portrait vertical room and read as two stacked things rather than one
-  // labelled thing. Riding the bottom edge — half on the face, half off —
-  // makes the pair a single object, the way a plaque belongs to the portrait
-  // it is screwed to.
-  //
-  // The rail keeps the nameplate's lower half in its own box (the padding
-  // below), so the chip never collides with the card's edge or the row below.
+  &--personal-rewards &__row {
+    grid-template-columns: minmax(6.5rem, 0.9fr) minmax(0, 1.35fr) clamp(4.25rem, 12cqi, 6.5rem) max-content;
+  }
   &__rail {
-    position: relative;
-    flex: 0 0 auto; min-width: 0;
-    // Centred, not stretched: the nameplate hangs from the rail's foot, so a
-    // rail taller than the face would pull the name away from it on a big screen.
-    align-self: center;
-    display: flex; flex-direction: column; align-items: center;
-    padding-bottom: clamp(0.7rem, 1.6vh, 1.05rem);
+    display: flex; align-items: center; gap: clamp(0.35rem, 1cqi, 0.75rem);
+    padding-inline-end: 0.5rem;
+    min-width: 0;
 
-    // Bigger than it was (13vh → 15vh, 7rem → 8rem): the face is WHO, and on
-    // a board of four it is the one thing a child finds their own row by.
     .piano-avatar {
-      width: clamp(4rem, 14vh, 9.5rem); height: clamp(4rem, 14vh, 9.5rem);
-      font-size: clamp(1.3rem, 4.3vh, 2.2rem);
+      width: clamp(2rem, 7cqi, 4.5rem); height: clamp(2rem, 7cqi, 4.5rem);
+      flex: none;
+      font-size: clamp(0.95rem, 2.4cqi, 1.65rem);
     }
+  }
+  &__name {
+    font-size: clamp(0.82rem, 2.05cqi, 1.45rem);
+    font-weight: 750; line-height: 1.15;
+    overflow-wrap: anywhere;
   }
   // FOUR PARTITIONS, time widening left to right: who · today · coins ·
   // the days. Each is a column with its own number INSIDE it. The old card
@@ -3063,31 +3150,6 @@
     justify-content: center;
   }
   &__days { justify-content: center; }
-  // Anchored to the rail's padded box, then pulled down by half its own height
-  // so it sits exactly astride the avatar's bottom edge. `translate(-50%, 50%)`
-  // does both the centring and the straddle, so the overlap stays half however
-  // the clamped type resolves.
-  &__name {
-    position: absolute;
-    left: 50%;
-    bottom: clamp(0.7rem, 1.6vh, 1.05rem);
-    transform: translate(-50%, 50%);
-    z-index: 1;
-    max-width: calc(clamp(4rem, 14vh, 9.5rem) + 0.8rem);
-    padding: 0.18em 0.6em;
-    border-radius: 999px;
-    background: var(--school-surface);
-    border: 1px solid var(--school-border);
-    box-shadow: 0 1px 4px color-mix(in srgb, var(--school-black) 35%, transparent);
-    font-weight: 800; font-size: clamp(0.8rem, 1.9vh, 1.1rem); line-height: 1.2;
-    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  }
-  // On a cleared card the plate picks up the done colour, so the nameplate
-  // belongs to the green card rather than looking punched out of it.
-  &__row[data-complete='true'] &__name {
-    border-color: var(--school-board-done);
-    background: color-mix(in srgb, var(--school-board-done) 22%, var(--school-surface));
-  }
   // Discs, one per ASSIGNMENT, each wearing its subject's icon off the wall,
   // packed as BOWLING PINS: rows from `triangleRows`, the base at the bottom.
   //
@@ -3163,9 +3225,8 @@
       background: var(--school-board-done);
       color: var(--school-board-done-ink);
     }
-    // Needs-retry and partly-complete program work are both amber rather than
-    // red. The accessible label distinguishes "try again" from "in progress";
-    // the shared colour says only that the assignment is not complete yet.
+    // Both unfinished states use amber. The retry mark identifies which
+    // assignment needs another attempt.
     &[data-state='needs-retry'], &[data-state='in-progress'] {
       background: var(--school-board-retry, #e2a33c);
       color: var(--school-board-retry-ink, #2a1a05);
@@ -3204,6 +3265,33 @@
       animation: school-board-shimmer 1.4s ease-in-out infinite;
     }
   }
+  &__pill[data-state='needs-retry'] {
+    background: var(--school-surface-2);
+    color: var(--school-board-retry);
+    box-shadow: inset 0 0 0 2px var(--school-board-retry);
+
+    &[data-elective='true'] { box-shadow: none; }
+    > .school-icon, .school-status-board__pill-door > .school-icon {
+      width: 51%;
+      height: 51%;
+      transform: translate(-17%, 17%);
+    }
+  }
+  &__retry-mark {
+    position: absolute;
+    inset-inline-end: 0;
+    inset-block-start: -5%;
+    display: grid;
+    place-items: center;
+    inline-size: calc(var(--disc) * 0.55);
+    aspect-ratio: 1;
+    border-radius: 50%;
+    background: var(--school-surface-2);
+    color: var(--school-board-retry);
+    pointer-events: none;
+
+    .school-icon { width: 90%; height: 90%; }
+  }
   // The disc as a button, in a grown-up's browser only: the same disc, the
   // whole disc, no chrome of its own — the cursor is the only tell.
   &__pill-door {
@@ -3236,6 +3324,10 @@
     white-space: nowrap;
     pointer-events: none;
   }
+  &__pill[data-state='needs-retry'] > &__extra {
+    right: auto;
+    left: -0.25em;
+  }
   // The name is real from the first paint (the roster is known synchronously);
   // only the day's own facts shimmer.
   &__row.is-loading .school-status-board__status { opacity: 0.3; }
@@ -3250,7 +3342,7 @@
   // intrinsic width of its own to lend the row).
   &__today {
     align-self: stretch;
-    display: flex; align-items: center; justify-content: center; gap: clamp(0.6rem, 1.6vw, 1.2rem);
+    display: flex; align-items: center; justify-content: center; gap: clamp(0.35rem, 1cqi, 1rem);
   }
   // What is left beside the count. An INLINE-size container: the pins' `cqw`
   // measures this room, so a two-digit count or a 9–10 pin day cannot push
@@ -3263,9 +3355,23 @@
     // are one fact, and on a wide card a centred room stranded the count.
     display: flex; justify-content: flex-start;
   }
-  &__left { font-size: clamp(2rem, 7vh, 3.4rem); font-weight: 900; line-height: 1; font-variant-numeric: tabular-nums; }
+  &__day-tally {
+    flex: 0 0 auto;
+    min-width: 2.1rem;
+    display: grid; justify-items: center; gap: 0.18rem;
+    & > span:last-child { color: var(--ds-text-mid); font-size: 0.75rem; line-height: 1; }
+  }
+  &__more-due {
+    flex: 0 0 auto;
+    max-inline-size: 9ch;
+    color: var(--school-warn);
+    font-size: clamp(0.82rem, 2.1vh, 1.45rem);
+    font-weight: 750;
+    line-height: 1.15;
+  }
+  &__left { font-size: clamp(1.55rem, 5vh, 2.6rem); font-weight: 900; line-height: 1; font-variant-numeric: tabular-nums; }
   &__check {
-    width: clamp(2.2rem, 7vh, 3.4rem); aspect-ratio: 1; border-radius: 50%;
+    width: clamp(1.55rem, 5vh, 2.6rem); aspect-ratio: 1; border-radius: 50%;
     display: grid; place-items: center; background: var(--school-board-done); color: var(--school-board-done-ink);
     svg { width: 62%; height: 62%; }
   }
@@ -3291,13 +3397,22 @@
 
   // The days cell as a door to the term popup: no button chrome, the squares
   // ARE the control.
+  &__door-label { color: var(--ds-text-mid); font-size: clamp(0.75rem, 1.4cqi, 1rem); line-height: 1; }
   &__days-door {
-    padding: 0; border: 0; background: none; color: inherit; font: inherit;
+    display: grid; justify-items: center; gap: 0.2rem; min-height: 44px;
+    padding: 0.2rem; border: 0; background: none; color: inherit; font: inherit;
     cursor: pointer; border-radius: 6px;
     // The panel's board pane is `pointer-events: none`; like the book door,
     // this button alone takes taps back.
     pointer-events: auto;
   }
+
+  &__coins .school-rewards-door, &__days &__days-door {
+    border: 1px solid var(--ds-border);
+    border-radius: 0.55rem;
+    background: var(--ds-background);
+  }
+  &__coins .school-rewards-door { width: auto; padding: 0.15rem; }
 
   // The coin cell as a door to the kid's bank screen: no button chrome, the coins
   // ARE the control. The board pane is `pointer-events: none`; this takes taps back.
@@ -3320,7 +3435,7 @@
   &__week-letters {
     list-style: none; margin: 0; padding: 0;
     display: grid; grid-template-columns: repeat(7, var(--grid-cell)); gap: var(--grid-gap);
-    font-size: clamp(0.5rem, 1.1vh, 0.62rem); font-weight: 700; line-height: 1;
+    font-size: clamp(0.5rem, 1.05cqi, 0.78rem); font-weight: 700; line-height: 1;
     color: var(--school-muted); text-align: center;
   }
   // RINGS THIS WEEK, under the two weeks in the card's right partition: a
@@ -3416,6 +3531,16 @@
     .school-status-board__status { color: var(--school-board-done); opacity: 1; }
   }
 }
+@media (max-height: 30rem) {
+  .school-status-board__rows { grid-auto-rows: minmax(4.8rem, 1fr); }
+  .school-status-board__pins { --room-h: calc(100cqh - 0.55rem); }
+}
+@container (max-width: 36rem) {
+  .school-status-board--personal-rewards .school-status-board__row {
+    grid-template-columns: minmax(7rem, 0.95fr) minmax(0, 1.25fr) 4.25rem max-content;
+  }
+  .school-status-board__rail .piano-avatar { width: 2rem; height: 2rem; }
+}
 // THE COIN CEREMONY: a short pop-up over the BOARD PANE only (CoinCeremony.jsx).
 // The backdrop passes taps through; only the card takes them.
 .school-coin-ceremony {
@@ -3470,15 +3595,18 @@
  * viewports so the keypad always fits. */
 @media (max-width: 820px) {
   .school-lock-split { grid-template-columns: 1fr; }
-  .school-lock-split__board { display: none; }
+  .school-lock-split__board.school-activity { display: none; }
   // The ceremony belongs to the board pane: no pane, no pop.
   .school-coin-ceremony { display: none; }
 }
 
 // Bulk variant — one code covers every subject with a print left today, so
 // the card lists them instead of naming a single subject/title.
-.school-selfservice-card--bulk {
-  text-align: left;
+.school-selfservice-card--bulk { text-align: left; }
+.school-selfservice-card[data-layout='list'] {
+  .school-selfservice-card__shell { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'head' 'copy'; }
+  .school-selfservice-card__content { display: flex; }
+  .school-selfservice-card__head { grid-area: copy; }
 }
 .school-selfservice-card__items {
   list-style: none; margin: 0.6rem 0 0; padding: 0;
@@ -3486,10 +3614,10 @@
   width: 100%; text-align: left;
 }
 .school-selfservice-card__item {
-  display: flex; justify-content: space-between; align-items: baseline;
-  padding: 0.5rem 0.8rem;
+  display: grid; grid-template-columns: 9.5rem minmax(0, 1fr); gap: 0.5rem; align-items: baseline;
+  padding: 0.45rem 0.7rem;
   border-bottom: 1px solid var(--school-border);
-  font-size: 1.15rem;
+  font-size: 1.05rem;
 }
 .school-selfservice-card__item-subject {
   font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em;
@@ -3498,52 +3626,42 @@
 .school-selfservice-card__item-title {
   font-weight: 600;
 }
-// Grouped answer-sheet identity review (separate from item grading).
-.answer-sheet-pairing {
+.school-selfservice-card__print-results {
   display: grid;
-  gap: 1rem;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
 
-  &__case,
-  &__candidate {
-    border: 1px solid var(--teacher-border, #c8c3b8);
-    border-radius: 0.65rem;
-    padding: 0.85rem;
-  }
-
-  &__candidates {
+  > li {
     display: grid;
-    gap: 0.75rem;
-    margin: 0.75rem 0;
-  }
-
-  &__candidate {
-    display: grid;
-    grid-template-columns: auto 1fr;
-    gap: 0.75rem;
-  }
-
-  &__actions {
-    display: flex;
-    flex-wrap: wrap;
-    grid-column: 1 / -1;
-    gap: 0.5rem;
+    gap: 0.25rem;
+    padding-block: 0.4rem;
+    border-block-start: 1px solid var(--ds-border);
+    line-height: 1.35;
+    overflow-wrap: anywhere;
   }
 }
-
-.answer-sheet-identicon {
-  display: grid;
-  grid-template-columns: repeat(5, 0.34rem);
-  grid-template-rows: repeat(5, 0.34rem);
-  gap: 1px;
-  padding: 0.2rem;
-  border: 1px solid currentColor;
-  width: max-content;
-  height: max-content;
-
-  &__cell { background: transparent; }
-  &__cell--on { background: currentColor; }
+.school-selfservice-card[data-print-results='true'] .school-selfservice-card__content { gap: 0.55rem; }
+.school-selfservice-card__results-hint {
+  align-self: center;
+  margin: 0;
+  color: var(--ds-text-mid);
+  font-size: 0.8rem;
+  line-height: 1.25;
 }
-
+.school-selfservice-card__print-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 0.75rem;
+  color: var(--ds-text-mid);
+  font-size: 0.9rem;
+}
+.school-selfservice-card__print-status {
+  margin-inline-start: auto;
+  font-weight: 650;
+  &[data-failed='true'] { color: var(--ds-warning); }
+}
 // Reading tasks keep identity/Done in the shelf header and give context and
 // controls their own columns on the landscape Portal. Narrow mounts stack.
 .school-books-task { display: flex; flex-direction: column; gap: 1rem; width: 100%; }
@@ -3552,31 +3670,15 @@
 .school-books-add__card.school-books-task { display: flex; }
 .school-books-add__card > .school-books-task__context { display: flex; align-items: center; gap: 1rem; }
 
-// THE FOUND BOOK: the cover as the stage. On the landscape Portal the
-// task-view grid puts the stage in column 1 and the words in column 2; here
-// the stage is the cover as tall as the pane allows with the three doors
-// straddling its foot, and the words are a quiet column — title, author,
-// then the blurb left-aligned in a box that scrolls rather than a clamp
-// that cuts.
 .school-books-found {
-  .school-books-found__stage { position: relative; display: flex; flex-direction: column; align-items: center; }
-  // Three selectors deep on purpose: the task-view's landscape rule sizes
-  // every context cover at 10rem, and this one has to outrank it.
-  .school-books-task__context .school-books-found__cover,
-  .school-books-found__cover {
-    width: auto; max-width: 100%;
-    height: clamp(14rem, 58vh, 30rem); max-height: none;
-    aspect-ratio: 2 / 3; object-fit: contain;
-    border-radius: 10px; box-shadow: 0 10px 28px color-mix(in srgb, var(--school-black) 55%, transparent);
+  .school-books-found__stage { display: flex; flex-direction: column; align-items: center; }
+  .school-books-task__context .school-books-found__cover {
+    width: min(12rem, 100%); height: auto; max-height: 18rem; aspect-ratio: 2 / 3; object-fit: contain;
   }
-  // Straddling: the doors sit half over the cover's bottom edge, on their own
-  // plinth so the cover's art never shows through the gaps between them.
-  .school-books-found__doors {
-    width: min(100%, 21rem); margin-top: -2.4rem; padding: 0.35rem; box-sizing: border-box;
-    border-radius: 16px; background: var(--school-bg);
-    position: relative; z-index: 1;
-  }
+  .school-books-found__identity { min-width: 0; }
+  .school-books-found__doors { width: min(100%, 28rem); }
   .school-books-found__doors .school-books-add__door { max-height: 6.5rem; }
+  .school-books-found__doors [data-where="starting"] { border-color: var(--ds-accent); background: color-mix(in srgb, var(--ds-accent) 14%, var(--ds-surface)); }
   .school-books-found__about {
     text-align: left; align-items: stretch; min-height: 0;
     .school-books-add__title { text-align: left; -webkit-line-clamp: 3; font-size: 1.5rem; }
@@ -3593,118 +3695,89 @@
   }
 }
 
-// Anonymous scan overlay never replaces an active School workspace.
-// `pointer-events` INHERITS, and the panel door mounts this dialog from inside
-// `.school-lock-split__board`, which is `pointer-events: none`. Fixed
-// positioning and z-index 150 are not enough on their own: without this the
-// faces draw on top of the keypad and every tap falls straight through to the
-// keys behind them.
-.school-book-scan { pointer-events: auto; position: fixed; inset: 0; z-index: 150; display: grid; place-items: center; background: var(--school-bg); overflow: auto; padding: 1.5rem; box-sizing: border-box; }
-.school-book-scan__preview { display: flex; flex-direction: column; gap: 1rem; width: 100%; text-align: center; }
-.school-book-scan__preview h2, .school-book-scan__preview h3, .school-book-scan__preview p { margin: 0; }
-.school-book-scan__layout { display: flex; flex-direction: column; gap: 1.5rem; }
-.school-book-scan__book, .school-book-scan__actions { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1rem; min-width: 0; }
-.school-book-scan__book h3 { font-size: 1.5rem; line-height: 1.25; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-.school-book-scan__book > p { color: var(--school-muted); }
-.school-book-scan__preview .school-books-add__cover { max-height: none; width: min(18rem, 100%); flex-shrink: 0; }
-
-// "WHO'S READING?" AS A SCREEN. The shelf's header (Back is the way out), a
-// title that can be read from the doorway with the English shelf's mark
-// beside it, and the faces in ONE ROW — tall tiles, the face most of the
-// tile, the name under it — because a child picks their own face, and four
-// faces in a row is a line-up they already know how to read.
-.school-book-scan--who {
-  display: block; padding: var(--shelf-pad, 1rem) 0;
-  .school-book-scan__screen {
-    display: flex; flex-direction: column; gap: clamp(0.8rem, 2.4vh, 1.6rem);
-    width: 100%; height: 100%; box-sizing: border-box;
-    padding-inline: max(1rem, calc(50% - 32rem + 1rem));
-  }
-  .school-book-scan__ask {
-    display: flex; align-items: center; justify-content: center; gap: 0.75rem;
-    margin-top: clamp(0.25rem, 2vh, 1.25rem);
-  }
-  .school-book-scan__ask-icon { display: flex; font-size: clamp(2rem, 5vh, 2.8rem); color: var(--school-accent); svg { width: 1em; height: 1em; } }
-  .school-book-scan__ask-title { margin: 0; font-size: clamp(1.8rem, 4.6vh, 2.6rem); font-weight: 800; letter-spacing: -0.01em; }
-  .school-book-scan__learners {
-    flex: 1 1 auto; min-height: 0;
-    grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); grid-auto-flow: column;
-    gap: clamp(0.6rem, 1.6vw, 1.2rem); align-content: center;
-  }
-  .school-book-scan__learners button {
-    flex-direction: column; justify-content: center; gap: clamp(0.5rem, 1.6vh, 1rem);
-    min-height: clamp(12rem, 52vh, 26rem); padding: clamp(0.75rem, 2vh, 1.4rem) 0.5rem;
-    font-size: clamp(1.2rem, 2.6vh, 1.6rem);
-  }
-  .school-book-scan__learners .piano-avatar {
-    width: clamp(7rem, 30vh, 14rem); height: clamp(7rem, 30vh, 14rem); flex: 0 0 auto;
-  }
-  .school-book-scan__error { margin: 0; text-align: center; color: var(--school-danger); font-weight: 700; }
-}
-// The Portal pile: a scanned stack as cards over one row of faces. One tap on
-// a face files them all, so the faces are the big target and the cards are
-// small; a card's Change button is deliberately quiet (splitting is rare).
+// The queue owns its cover-sized cards and keeps filing controls in the frame footer.
 .school-book-pile {
-  display: block; padding: var(--shelf-pad, 1rem) 0;
-  .school-book-scan__screen {
-    display: flex; flex-direction: column; gap: clamp(0.5rem, 1.6vh, 1rem);
-    width: 100%; height: 100%; box-sizing: border-box;
-    padding-inline: max(1rem, calc(50% - 36rem + 1rem));
+  position: fixed;
+  inset: 0;
+  z-index: 150;
+  container-type: inline-size;
+  background: var(--ds-background);
+  &[data-scoped='true'] { position: absolute; }
+  &__frame { width: min(100%, 72rem); margin-inline: auto; }
+  &__frame .school-activity__header { flex-wrap: nowrap; align-items: flex-start; }
+  &__frame .school-activity__header button, &__change { min-height: 44px; }
+  &__heading { flex: 1 1 auto; min-width: 0; }
+  &__hint { margin: 0.2rem 0 0; color: var(--ds-text-mid); }
+  &__frame .school-activity__content { padding: 0.25rem; }
+  &__frame .school-activity__actions {
+    max-height: 45%;
+    overflow: auto;
+    padding: 0.25rem;
   }
-  .school-book-pile__hint { margin: 0; color: var(--school-muted); font-size: clamp(1rem, 2.2vh, 1.25rem); }
-  .school-book-pile__cards {
-    flex: 1 1 auto; min-height: 0; overflow-y: auto; margin: 0; padding: 0; list-style: none;
-    display: grid; grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr)); gap: 0.75rem; align-content: start;
+  &__cards {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr));
+    gap: 0.5rem;
   }
-  .school-book-pile__card {
-    display: flex; flex-direction: column; gap: 0.35rem; min-width: 0;
-    padding: 0.5rem; border: 1px solid var(--school-border); border-radius: 10px; background: var(--school-surface);
+  &__card {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.5rem;
+    padding: 0.55rem;
+    border: 1px solid var(--ds-border);
+    border-radius: 0.65rem;
+    background: var(--ds-surface);
   }
-  .school-book-pile__card--filed { border-color: var(--school-accent); }
-  .school-book-pile__cover { width: 100%; aspect-ratio: 2 / 3; max-height: 22vh; object-fit: cover; border-radius: 6px; }
-  .school-book-pile__title {
-    font-weight: 700; font-size: 0.95rem; line-height: 1.25; overflow-wrap: anywhere;
-    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  & &__cover { width: 2.5rem; height: 3.75rem; flex: none; }
+  &__cover.school-books-cover--drawn { display: none; }
+  &__card-info { flex: 1 1 auto; min-width: 0; display: grid; gap: 0.2rem; }
+  &__title { font-weight: 700; overflow-wrap: anywhere; }
+  &__chip { color: var(--ds-text-mid); font-size: 0.85rem; overflow-wrap: anywhere; }
+  &__chip--done { color: var(--ds-accent); }
+  &__chip--note { color: var(--ds-warning); }
+  &__chip--danger { color: var(--ds-danger); }
+  &__filed {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    padding: 0.65rem;
+    border: 1px solid var(--ds-border);
+    border-radius: 0.65rem;
+    background: var(--ds-surface);
+    color: var(--ds-text-high);
+    font-weight: 700;
+    line-height: 1.25;
   }
-  .school-book-pile__chip { align-self: flex-start; border-radius: 999px; padding: 0.1rem 0.55rem; font-size: 0.8rem; font-weight: 700; background: var(--school-surface-2); color: var(--school-muted); }
-  .school-book-pile__chip--done { background: var(--school-accent); color: var(--school-accent-ink); }
-  .school-book-pile__chip--note { color: var(--school-warn); }
-  .school-book-pile__chip--danger { color: var(--school-danger); }
-  .school-book-pile__change {
-    align-self: flex-start; margin-top: auto; padding: 0.2rem 0.5rem; border: 0; background: none;
-    color: var(--school-muted); font: inherit; font-size: 0.85rem; text-decoration: underline; cursor: pointer;
-  }
-  // The filing confirmation stands where the faces were: as big as a promise
-  // to a child that the tap worked, not a footnote under the cards.
-  .school-book-pile__filed {
-    display: flex; align-items: center; justify-content: center; gap: 0.75rem; margin: 0;
-    min-height: clamp(7rem, 22vh, 11rem); padding: 1rem; box-sizing: border-box;
-    border-radius: 14px; background: var(--school-accent); color: var(--school-accent-ink);
-    font-size: clamp(1.5rem, 4.5vh, 2.4rem); font-weight: 800; text-align: center;
-  }
-  .school-book-pile__filed-mark { width: clamp(2.5rem, 7vh, 3.5rem); height: clamp(2.5rem, 7vh, 3.5rem); flex: 0 0 auto; }
-  .school-book-pile__faces .school-book-scan__learners {
-    grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); grid-auto-flow: column; gap: clamp(0.5rem, 1.4vw, 1rem);
-  }
-  .school-book-pile__faces .school-book-scan__learners button { flex-direction: column; justify-content: center; min-height: clamp(7rem, 22vh, 11rem); }
-  .school-book-pile__faces .school-book-scan__learners .piano-avatar { width: clamp(4rem, 13vh, 7rem); height: clamp(4rem, 13vh, 7rem); flex: 0 0 auto; }
-  .school-book-pile__sheet {
-    position: fixed; inset: 0; z-index: 160; display: grid; place-items: center;
-    background: color-mix(in srgb, var(--school-black) 55%, transparent); padding: 1rem; box-sizing: border-box;
-  }
-  .school-book-pile__sheet-body {
-    display: flex; flex-direction: column; gap: 0.9rem; width: min(40rem, 100%);
-    padding: 1.25rem; border-radius: 14px; background: var(--school-bg); border: 1px solid var(--school-border);
-    h3, p { margin: 0; }
-  }
-  .school-book-pile__sheet-actions { display: flex; gap: 0.75rem; flex-wrap: wrap; }
+  &__filed-mark { width: 1.5rem; height: 1.5rem; flex: none; color: var(--ds-accent); }
+  &__faces { width: 100%; }
+  &__label { margin: 0 0 0.3rem; color: var(--ds-text-mid); font-size: 0.85rem; }
+  &__sheet-actions { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-bottom: 0.65rem; }
+  &__sheet-actions button { min-height: 44px; }
 }
-.school-book-scan__actions > p { font-size: 1.2rem; }
-.school-book-scan__actions > .school-books__back { align-self: center; }
-.school-book-scan__learners { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; gap: .75rem; }
-.school-book-scan__learners button { display: flex; align-items: center; gap: .75rem; background: var(--school-surface); color: inherit; border: 1px solid var(--school-border); border-radius: 12px; padding: .75rem; min-height: 96px; min-width: 0; cursor: pointer; font: inherit; font-weight: 700; font-size: 1.15rem; }
-.school-book-scan__learners button span { overflow-wrap: anywhere; }
-.school-book-scan__learners .piano-avatar { width: 72px; height: 72px; flex: 0 0 72px; }
+// Avatar choices shared by filing and learner dialogs.
+.school-book-scan__learners {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+  align-content: start;
+  gap: 0.5rem;
+  width: 100%;
+  button {
+    display: flex; align-items: center; gap: 0.4rem;
+    min-height: 3.5rem; min-width: 0;
+    padding: 0.45rem;
+    border: 1px solid var(--ds-border);
+    border-radius: 0.75rem;
+    background: var(--ds-surface);
+    color: var(--ds-text-high);
+    font-size: 0.95rem;
+    font-weight: 700;
+    overflow-wrap: anywhere;
+  }
+  .piano-avatar { width: 2rem; height: 2rem; flex: 0 0 2rem; }
+}
 // The deferred-scan corner card. Nothing else is pinned to this corner any
 // more — "Turn off screen" moved into the keypad column — so it sits at the
 // bottom inset rather than lifted clear of it.
@@ -3721,15 +3794,18 @@
   pointer-events: auto;
 }
 .school-book-scan__notice .school-book-scan__notice-cover { width: 3rem; flex: 0 0 3rem; max-height: 4.5rem; }
+.school-book-scan__notice .school-books-cover--drawn { display: none; }
 .school-book-scan__notice-body { display: flex; flex-direction: column; gap: .4rem; min-width: 0; }
 .school-book-scan__notice-title { margin: 0; font-weight: 700; overflow-wrap: anywhere; }
 .school-book-scan__notice-warn { margin: 0; color: var(--school-muted); font-size: .9rem; }
 .school-book-scan__notice-actions { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
-.school-book-scan__open {
-  min-height: 44px; padding: .4rem 1rem; border-radius: 10px; cursor: pointer;
-  border: 1px solid var(--school-border); background: var(--school-accent, var(--school-surface));
-  color: inherit; font: inherit; font-weight: 700; touch-action: manipulation;
+.school-book-scan__notice[data-minimized='true'] { width: auto; padding: 0; border: 0; }
+.school-book-scan__notice[data-minimized='true'] button { min-height: 44px; background: var(--ds-surface); }
+.school-book-scan__notice[data-minimized='true'][data-quiz='true'] {
+  top: max(0.5rem, env(safe-area-inset-top)); bottom: auto;
 }
+.school-book-scan__notice-actions > button { min-height: 44px; }
+
 
 @media (min-width: 820px) and (orientation: landscape) {
   .school-books-task-view {
@@ -3766,7 +3842,7 @@
   .school-books-task__controls .school-books-add__prompt { margin: 0; font-size: 1.3rem; line-height: 1.25; }
   .school-books-task__controls .school-books-pad__slot { aspect-ratio: auto; height: 56px; }
   .school-books-task__controls .school-books-pad__keys { gap: .5rem; }
-  .school-books-task__controls .school-books-pad__key { min-height: 56px; height: 56px; }
+  .school-books-task__controls .school-books-pad__key { aspect-ratio: auto; width: 100%; min-height: 56px; height: 56px; }
   .school-books-task__controls .school-books-pad__submit { min-height: 56px; }
   .school-books-task__controls .school-books-update__finish { gap: .5rem; }
   .school-books-task__controls .school-books-days { gap: .5rem; }
@@ -3778,79 +3854,235 @@
   .school-books-task__controls .school-books-days__confirm { min-height: 56px; }
   .school-books-task__controls .school-books-update__quiet { min-height: 44px; }
   .school-books-task__controls .school-books-add__doors { width: 100%; }
-  .school-book-scan__layout { display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); gap: 2rem; align-items: center; }
-  // Keep the full cover visible while reserving room for its title and author.
-  .school-book-scan__preview .school-books-add__cover { width: min(100%, 44vh); }
-  .school-book-scan__actions { align-self: stretch; }
-  .school-book-scan__actions > p { font-size: clamp(1.4rem, 2.4vw, 2rem); }
-  .school-book-scan__learners { flex: 1; align-content: center; gap: 1rem; }
-  .school-book-scan__learners button { min-height: clamp(96px, 18vh, 160px); font-size: clamp(1.15rem, 1.8vw, 1.6rem); }
-  // THE FACES GROW INTO THE TILE. "Who's reading?" is a page of four tiles a
-  // child picks their own face from; a 72px portrait inside a 160px tile was
-  // a thumbnail with a caption. The face fills the tile's height instead.
-  .school-book-scan__learners .piano-avatar {
-    width: clamp(6rem, 22vh, 10rem); height: clamp(6rem, 22vh, 10rem); flex: 0 0 clamp(6rem, 22vh, 10rem);
-  }
+
 }
 
+// Learner choices in the book scan, book log and bank dialogs.
+.school-learner-door {
+  container-type: inline-size;
+
+  &__scan { display: grid; align-items: start; gap: 0.85rem; }
+  &__book {
+    display: flex; align-items: center; gap: 0.65rem;
+    min-width: 0; padding: 0.65rem;
+    border: 1px solid var(--ds-border);
+    border-radius: 0.75rem;
+    background: var(--ds-surface);
+    h3, p { margin: 0; overflow-wrap: anywhere; }
+    p { color: var(--ds-text-mid); }
+  }
+  &__cover { width: 3rem; height: 4.5rem; flex: none; }
+  &__cover.school-books-cover--drawn { display: none; }
+  &__prompt { margin: 0 0 0.45rem; font-size: 1.1rem; }
+  &__error { color: var(--ds-danger); margin: 0 0 0.65rem; overflow-wrap: anywhere; }
+
+}
+@container (max-width: 27rem) {
+  .school-book-scan__learners {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .school-book-scan__learners button {
+    flex-direction: column;
+    justify-content: start;
+    font-size: 0.85rem;
+    line-height: 1.2;
+  }
+}
+@container (min-width: 44rem) {
+  .school-learner-door__scan { grid-template-columns: minmax(12rem, 0.75fr) minmax(0, 1.25fr); }
+  .school-book-scan__learners .piano-avatar { width: 2.5rem; height: 2.5rem; flex-basis: 2.5rem; }
+}
 // THE TERM POPUP — one learner's whole term over the board. Read-only; a tap
-// anywhere closes it (TermModal.jsx). Cells are sized for a full screen, not
+// on the scrim closes it (TermModal.jsx). Cells are sized for a full screen, not
 // the card's 11px.
 .school-term-modal {
   // Mounted from inside the inert board pane, so it must take taps back, and
   // it sits above the keypad like the book-scan overlay.
   pointer-events: auto;
-  position: fixed; inset: 0; z-index: 150;
-  display: grid; place-items: center;
+  z-index: 150;
   background: color-mix(in srgb, var(--school-black) 72%, transparent);
-  &__sheet {
-    display: flex; flex-direction: column; align-items: center; gap: clamp(0.8rem, 2.5vh, 1.6rem);
-    padding: clamp(1rem, 3vh, 2rem) clamp(1.2rem, 3vw, 2.4rem);
-    border: 1px solid var(--school-border); border-radius: 20px;
-    background: var(--school-surface);
-    max-width: 94vw; max-height: 92vh;
+  &__sheet.school-dialog-frame__panel {
+    width: min(100%, 64rem);
+    padding: clamp(0.75rem, 2vw, 1.25rem);
+    border: 1px solid var(--ds-border);
+    border-radius: 1rem;
+    background: var(--ds-background);
   }
   &__header {
-    position: relative; display: flex; align-items: center; gap: 1rem; align-self: stretch;
-    .piano-avatar { width: clamp(3rem, 8vh, 4.5rem); height: clamp(3rem, 8vh, 4.5rem); }
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0.65rem;
+    .piano-avatar { width: 2.75rem; height: 2.75rem; }
   }
-  &__title { margin: 0; font-size: clamp(1.4rem, 4vh, 2.2rem); font-weight: 800; }
-  &__close {
-    margin-left: auto; width: 48px; height: 48px; border-radius: 50%;
-    display: grid; place-items: center; border: 1px solid var(--school-border);
-    background: transparent; color: inherit; cursor: pointer;
-    svg { width: 22px; height: 22px; }
+  &__title { margin: 0; font-size: clamp(1.05rem, 3vw, 1.85rem); line-height: 1.2; overflow-wrap: anywhere; }
+  &__label { margin: 0.15rem 0 0; color: var(--ds-text-mid); font-size: 0.9rem; }
+  &__close { min-height: 44px; }
+  &__calendar-title { margin: 0; font-size: 1.1rem; }
+  &__calendar-tools {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    > p { flex: 1 1 auto; }
+    .ds-touch[data-density='compact'] { min-height: 44px; }
+  }
+  &__details { display: grid; gap: 0.8rem; align-items: start; }
+  &__calendar { min-width: 0; }
+  @container (min-width: 54rem) {
+    &__details[data-makeup='true'] { grid-template-columns: 15rem minmax(0, 1fr); }
+  }
+  @container (max-width: 24rem) {
+    &__header { gap: 0.5rem; }
+    &__header .piano-avatar { width: 1.75rem; height: 1.75rem; font-size: 0.75rem; }
+    &__details { gap: 0.6rem; }
+  }
+  &__legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 0.8rem;
+    list-style: none;
+    padding: 0;
+    margin: 0.55rem 0 0;
+    color: var(--ds-text-mid);
+    font-size: 0.85rem;
+    li { display: inline-flex; gap: 0.35rem; align-items: center; }
+    li::before {
+      content: '';
+      width: 0.7rem; height: 0.7rem;
+      border-radius: 2px;
+      background: var(--term-swatch);
+    }
+    [data-state='met'] { --term-swatch: var(--school-board-done); }
+    [data-state='partial'] { --term-swatch: var(--school-board-retry); }
+    [data-state='exempt'] { --term-swatch: var(--school-board-exempt); }
+    [data-state='dayoff'] { --term-swatch: var(--school-board-dayoff); }
+  }
+  &__chart {
+    overflow: auto;
+    padding-block: 0.5rem;
+    &:focus-visible { outline: 2px solid var(--ds-accent); outline-offset: -2px; }
   }
   &__plot {
-    --grid-cell: clamp(14px, min(4.4vh, 3vw), 34px);
+    --grid-cell: clamp(18px, min(4vh, 2.6vw), 30px);
     --grid-gap: 3px;
-    display: flex; flex-direction: column; align-items: center; gap: 4px;
+    display: grid;
+    grid-template-columns: auto auto;
+    row-gap: 4px;
+    width: max-content;
+    &::before, &::after {
+      content: '';
+      grid-column: 1;
+      position: sticky;
+      left: 0;
+      z-index: 2;
+      background: var(--ds-background);
+      margin-block: -4px;
+    }
+    &::before { grid-row: 1; }
+    &::after { grid-row: 3; }
   }
   &__axis {
+    grid-column: 2; grid-row: 1;
     list-style: none; margin: 0; padding: 0;
     display: grid; grid-template-columns: repeat(var(--grid-cols, 1), var(--grid-cell)); gap: var(--grid-gap);
     font-size: clamp(0.7rem, 1.8vh, 0.95rem); font-weight: 700; line-height: 1.2;
     color: var(--school-muted); font-variant-numeric: tabular-nums;
     li { overflow: visible; white-space: nowrap; }
+    &--months { grid-row: 3; }
   }
-  &__grid { --grid-cell: inherit; --grid-gap: inherit; --grid-radius: 4px; }
-  // STILL TO DO this week (makeup), above the grid: the answer to a tap on an
-  // amber day, so it reads first and large.
+  &__weekdays {
+    grid-column: 1; grid-row: 2;
+    position: sticky; left: 0; z-index: 2;
+    display: grid;
+    grid-auto-rows: var(--grid-cell);
+    gap: var(--grid-gap);
+    list-style: none; margin: 0; padding: 0 0.5rem 0 0;
+    background: var(--ds-background);
+    color: var(--ds-text-mid);
+    font-size: 0.75rem;
+    li { display: flex; align-items: center; }
+  }
+  &__grid { grid-column: 2; grid-row: 2; --grid-cell: inherit; --grid-gap: inherit; --grid-radius: 4px; }
   &__todo {
-    align-self: stretch; text-align: center;
-    padding: clamp(0.6rem, 1.8vh, 1rem) clamp(0.8rem, 2vw, 1.4rem);
-    border-radius: 14px; border: 1px solid var(--school-border);
-    color: var(--school-board-ink);
+    padding: 0.65rem 0.8rem;
+    border-radius: 0.75rem;
+    border: 1px solid var(--ds-border);
+    background: var(--ds-surface);
   }
-  &__todo-title { margin: 0 0 0.4rem; font-size: clamp(1.1rem, 3vh, 1.6rem); font-weight: 800; }
-  &__todo-days {
-    list-style: none; margin: 0; padding: 0;
-    font-size: clamp(1rem, 2.6vh, 1.4rem); line-height: 1.4;
-  }
-  &__todo-day { font-weight: 800; }
-  &__todo-hint {
-    margin: 0.5rem 0 0; font-size: clamp(0.95rem, 2.4vh, 1.25rem); font-weight: 600;
-    color: color-mix(in srgb, var(--school-board-ink) 72%, var(--school-black));
-  }
+  &__todo-title { margin: 0 0 0.3rem; font-size: 1.1rem; }
+  &__todo-days { list-style: none; margin: 0; padding: 0; }
+  &__todo-day { font-weight: 700; }
+  &__todo-hint { margin: 0.4rem 0 0; color: var(--ds-text-mid); }
 }
 
+
+@container school-reading (max-width: 40rem) {
+  .school-books__header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0.5rem;
+  }
+  .school-books__header .school-screen-header__lead { flex-wrap: wrap; gap: 0.5rem; }
+  .school-books__header .school-screen-header__done { grid-column: 2; grid-row: 1; align-self: start; }
+  .school-books__header :is(.school-screen-header__back, .school-screen-header__done) {
+    min-height: 44px; padding-inline: 0.65rem; font-size: 1rem;
+  }
+  .school-books__header .school-scan-status { grid-column: 1 / -1; justify-self: start; }
+  .school-books__header .school-selfservice-card__learner { overflow-wrap: anywhere; gap: 0.4rem; padding: 0.25rem 0.5rem; }
+  .school-books__header .school-selfservice-card__learner .piano-avatar { width: 1.75rem; height: 1.75rem; }
+  .school-books-history__day { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .school-books__shelf-heading { flex-wrap: wrap; gap: 0.4rem 0.75rem; }
+  .school-books__workspace .school-books-found__stage { flex-direction: row; align-items: center; gap: 0.8rem; }
+  .school-books__workspace .school-books-found .school-books-task__context .school-books-found__cover {
+    width: 5rem; flex: 0 0 5rem;
+  }
+  .school-books__workspace .school-books-found__blurb { max-height: none; overflow: visible; }
+  .school-books__workspace .school-books-task-view[data-task="date"] .school-books-update__cover { width: 3.25rem; }
+  .school-books__workspace .school-books-update__prompt { font-size: 1.3rem; line-height: 1.25; }
+  .school-books__workspace .school-books-days { gap: 0.45rem; }
+  .school-books__workspace .school-books-days__row { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+  .school-books__workspace .school-books-days__cell { box-sizing: border-box; min-height: 44px; min-width: 0; padding: 0; }
+  .school-books__workspace .school-books-days__day { font-size: 1rem; }
+  .school-books__workspace .school-books-days__month { left: 50%; transform: translateX(-50%); font-size: 0.62rem; }
+  .school-books__workspace .school-books-days__confirm { min-height: 44px; font-size: 1rem; }
+  .school-books__workspace .school-books-pad__label { white-space: normal; }
+  .school-books__workspace .school-books-pad__key { aspect-ratio: auto; height: 3.25rem; font-size: 1.65rem; }
+  .school-books__workspace .school-books-pad__slot { min-width: 0; }
+  .school-books__workspace .school-books-add__door { min-width: 0; overflow-wrap: anywhere; }
+}
+
+@container school-launch (max-width: 36rem) {
+  @media (max-height: 660px) {
+    .school-selfservice-card:has(.school-selfservice-card__progress) .school-selfservice-card__art { display: none; }
+  }
+  .school-selfservice-card__crumbs { gap: 0.35rem; padding-bottom: 0.45rem; }
+  .school-selfservice-card__crumbs ol { font-size: 0.88rem; gap: 0.2rem 0.3rem; overflow-wrap: anywhere; }
+  .school-selfservice-card__crumbs-icon { font-size: 1rem; }
+  .school-selfservice-card__preview-copy { gap: 0.3rem 0.65rem; }
+  .school-selfservice-card:not([data-layout]) {
+    .school-selfservice-card__shell { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'head' 'copy' 'art'; }
+    .school-selfservice-card__head { grid-area: copy; }
+    .school-selfservice-card__art { flex-direction: row; align-items: center; }
+    .school-selfservice-card__poster, .school-selfservice-card__poster-placeholder { width: 3.25rem; }
+    .school-selfservice-card__still { width: min(6rem, 45%); }
+  }
+  .school-selfservice-card__decision .school-selfservice-card__action[data-kind='program']:not(.ds-touch--primary) {
+    flex: 0 1 auto;
+    font-size: 0.92rem;
+    .school-selfservice-card__action-icon { display: none; }
+  }
+  .school-selfservice-card__decision { padding: 0.55rem; }
+  .school-selfservice-card__decision .ds-touch { min-height: 44px; }
+  .school-selfservice-card__decision .school-selfservice-card__action-icon { font-size: 1.15rem; }
+  .school-selfservice-card__decision .school-selfservice-card__actions { gap: 0.4rem; }
+  .school-selfservice-card .school-selfservice-card__learner {
+    max-width: 100%; box-sizing: border-box; margin-bottom: 0.55rem; gap: 0.35rem;
+    padding: 0.25rem 0.45rem; font-size: 0.95rem; overflow-wrap: anywhere;
+    .piano-avatar { width: 1.5rem; height: 1.5rem; flex-shrink: 0; }
+  }
+  .school-selfservice-card .school-selfservice-card__unit,
+  .school-selfservice-card .school-selfservice-card__description { font-size: 0.95rem; }
+  .school-selfservice-card .school-selfservice-card__description { margin-top: 0.4rem; }
+  .school-selfservice-card .school-selfservice-card__item { grid-template-columns: minmax(0, 1fr); gap: 0.25rem; font-size: 0.95rem; }
+  .school-selfservice-card .school-selfservice-card__poster-placeholder { padding: 0.25rem; }
+}

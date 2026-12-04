@@ -1,63 +1,96 @@
 .school-rewards-modal {
-  --rewards-icon-size: min(var(--rewards-fit-size), clamp(48px, 10vh, 96px));
-  box-sizing: border-box; width: 95vw; height: 95vh; height: 95dvh; max-width: 1600px;
-  max-height: 95dvh; margin: auto; padding: clamp(10px, 2vh, 24px) clamp(12px, 2vw, 30px);
-  border: 1px solid var(--ds-border); border-radius: 1em; background: var(--ds-surface); color: var(--ds-text-high);
-  font: clamp(12px, min(1.5vw, 2.2vh), 22px)/1.2 "Roboto Condensed", sans-serif;
-  overflow: hidden; box-shadow: 0 12px 40px color-mix(in srgb, var(--ds-surface-alt) 55%, transparent);
-  &, * { box-sizing: border-box; }
-  &[open] { display: flex; flex-direction: column; gap: clamp(4px, 1vh, 12px); }
+  box-sizing: border-box;
+  width: min(calc(100% - 1rem), 68rem);
+  height: fit-content;
+  max-width: 100%;
+  max-height: min(calc(100% - 1rem), 52rem);
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--ds-border);
+  border-radius: 1rem;
+  color: var(--ds-text-high);
+  background: var(--ds-background);
+  overflow: hidden;
+  flex-direction: column;
+
+  &[open] { display: flex; }
   &::backdrop { background: color-mix(in srgb, var(--ds-background) 72%, transparent); }
-  button { font: inherit; color: inherit; cursor: pointer; touch-action: manipulation; }
-  button:focus-visible { outline: 3px solid var(--ds-accent); outline-offset: 2px; }
-  &__header { display: flex; align-items: center; gap: .8em; flex: 0 0 auto; min-width: 0; }
-  &__header .piano-avatar { width: clamp(40px, 8vh, 72px); height: clamp(40px, 8vh, 72px); flex: 0 0 auto; border-radius: 50%; object-fit: cover; }
-  h2 { margin: 0; font-size: 1.5em; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-  &__week { color: var(--ds-text-mid); margin-left: auto; white-space: nowrap; font-size: .85em; }
-  &__close { display: grid; place-items: center; flex: 0 0 56px; width: 56px; height: 56px; margin-left: auto; border: 0; border-radius: 50%; background: var(--ds-surface-alt); }
-  &__close svg { width: 32px; height: 32px; }
-  &__totals { display: flex; flex-wrap: wrap; justify-content: center; gap: clamp(16px, 5vw, 90px); flex: 0 0 auto; padding: .35em 0; }
-  &__totals > div { display: grid; grid-template-columns: auto auto; align-items: center; column-gap: .5em; }
-  &__totals .coin-icon, &__totals .ring-icon { width: var(--rewards-icon-size); height: var(--rewards-icon-size); grid-row: 1 / 3; }
-  &__totals strong { font-size: clamp(20px, 4vh, 44px); line-height: 1; font-variant-numeric: tabular-nums; }
-  &__totals span { color: var(--ds-text-mid); font-size: .8em; }
-  &__legend { flex: 0 0 auto; display: flex; gap: 1.6em; justify-content: center; color: var(--ds-text-mid); font-size: .8em; }
-  &__legend > span { display: inline-flex; align-items: center; gap: .35em; }
-  .area-icon { width: 1em; height: 1em; }
-  &__grid-box { min-height: 0; min-width: 0; flex: 1 1 0; display: flex; align-items: center; justify-content: center; overflow: hidden; }
-  &__grid { font-size: calc(var(--rewards-icon-size) / 3.8); flex: 0 0 auto; display: grid; gap: .4em; align-content: center; justify-content: center; }
-  &__gem { height: 5.8em; width: 5em; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: .2em; }
-  &__gem > [role=img] { height: 3.8em; flex: 0 0 3.8em; }
-  &__gem-label { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; text-align: center; font-size: .75em; line-height: 1.15; max-width: 100%; }
-  &__empty { color: var(--ds-text-mid); }
-  &__footer { flex: 0 0 auto; display: flex; justify-content: flex-end; min-height: 36px; }
-  &__bank { padding: .5em .9em; border: 1px solid var(--ds-border); border-radius: .5em; background: var(--ds-surface-alt); }
-  &__bank span { margin-left: .5em; }
-  @media (max-width: 500px) {
-    &__header .piano-avatar { width: 40px; height: 40px; }
-    h2 { font-size: 1.1em; }
-    &__week { font-size: .7em; }
-    &__header { gap: .3em; }
-    &__totals { gap: 14px; }
-    &__totals > div { column-gap: .25em; }
+  &__frame.school-activity { height: auto; gap: 0.75rem; padding: clamp(0.65rem, 2vw, 1.25rem); }
+  &__frame > .school-activity__actions { border-top: 1px solid var(--ds-border); padding-top: 0.65rem; }
+  &__frame > .school-activity__actions button { min-height: 44px; }
+  &__header {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0.65rem;
   }
-  @media (max-height: 400px) {
-    &__header .piano-avatar { width: 36px; height: 36px; }
-    padding-block: 8px; gap: 3px !important;
-    &__totals strong { font-size: 20px; }
-    &__legend { font-size: 10px; }
-    &__footer { min-height: 30px; }
+  &__header .piano-avatar { width: 2.75rem; height: 2.75rem; object-fit: cover; }
+  h2 { margin: 0; font-size: clamp(1.15rem, 3vw, 1.85rem); overflow-wrap: anywhere; }
+  &__week { margin: 0.2rem 0 0; color: var(--ds-text-mid); font-size: 0.9rem; }
+  &__close { display: grid; place-items: center; width: 2.75rem; min-height: 2.75rem; }
+  &__close svg { width: 1.25rem; height: 1.25rem; }
+  &__totals {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.4rem;
+  }
+  &__totals > div {
+    display: grid;
+    grid-template-columns: auto minmax(0, auto);
+    justify-content: center;
+    align-items: center;
+    gap: 0.15rem 0.35rem;
+    padding: 0.5rem 0.25rem;
+    border: 1px solid var(--ds-border);
+    border-radius: 0.75rem;
+    background: var(--ds-surface);
+    text-align: center;
+  }
+  &__totals .coin-icon, &__totals .ring-icon { width: 1.5rem; height: 1.5rem; }
+  &__totals strong {
+    max-width: 100%;
+    font-size: clamp(1rem, 3vw, 1.8rem);
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+  }
+  &__totals strong[data-unavailable='true'] { color: var(--ds-text-mid); font-size: 0.8rem; font-weight: 600; }
+  &__totals span { grid-column: 1 / -1; }
+  &__totals span, &__empty { color: var(--ds-text-mid); }
+  &__section-title { margin: 0.7rem 0 0.3rem; font-size: 1.1rem; }
+  &__section-title span { margin-inline-start: 0.5rem; color: var(--ds-text-mid); font-size: 0.85em; }
+  &__legend { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; margin: 0 0 0.65rem; color: var(--ds-text-mid); }
+  &__legend:empty { display: none; }
+  &__legend > span { display: inline-flex; align-items: center; gap: 0.35rem; }
+  .area-icon { width: 1em; height: 1em; }
+  &__grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, clamp(7rem, 13vw, 11rem)), 1fr));
+    gap: 0.5rem;
+  }
+  &__gem {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.5rem;
+    border-radius: 0.65rem;
+    background: var(--ds-surface);
+    text-align: center;
+    overflow-wrap: anywhere;
+  }
+  &__gem-label { font-size: 0.875rem; }
+
+  @media (max-width: 26rem) {
+    &__header .piano-avatar { width: 2.25rem; height: 2.25rem; }
+    h2 { font-size: 1.05rem; line-height: 1.15; }
+    &__totals > div { grid-template-columns: minmax(0, 1fr); justify-items: center; line-height: 1.2; }
+    &__totals .coin-icon, &__totals .ring-icon { width: 1.25rem; height: 1.25rem; }
+    &__legend { margin-bottom: 0.4rem; }
   }
 }
 
-// A hosted rewards dialog stays in its surface rather than the browser top layer.
-.school-rewards-modal[data-scoped='true'] {
-  position: absolute; inset: 0; width: 100%; height: 100%; max-width: 100%; max-height: 100%;
-  margin: 0; padding: 1rem; font-size: clamp(12px, 2cqi, 22px);
-  background: var(--ds-surface); color: var(--ds-text-high); border-color: var(--ds-border);
-  --rewards-icon-size: min(var(--rewards-fit-size), 15cqi, 96px);
-  .school-rewards-modal__header .piano-avatar { width: clamp(40px, 12cqi, 72px); height: clamp(40px, 12cqi, 72px); }
-  .school-rewards-modal__totals { gap: 1rem; }
-  .school-rewards-modal__totals strong { font-size: clamp(20px, 6cqi, 44px); }
-  button:focus-visible { outline-color: var(--ds-accent); }
+.school-rewards-scrim > .school-rewards-modal {
+  display: flex;
+  width: min(100%, 68rem);
+  max-height: min(100%, 52rem);
 }

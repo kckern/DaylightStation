@@ -27,18 +27,30 @@ import PropTypes from 'prop-types';
  * rather than hiding it in CSS: in listen mode the model must not be in the
  * DOM, or the drill is a reading exercise for anyone who can reach it.
  */
-export default function GlyphStrip({ columns, caret = true }) {
+export default function GlyphStrip({ columns, caret = true, groupWords = false }) {
+  const renderColumn = (col, index) => (
+    <div key={index} className={`lang-strip__col is-${col.state}`}>
+      <span className="lang-strip__want" aria-hidden={col.state === 'blind'}>
+        {col.state === 'blind' ? '' : col.want}
+      </span>
+      <span className="lang-strip__got">{col.got ?? ''}</span>
+      {caret && col.state === 'current' && <span className="lang-strip__caret" aria-hidden="true" />}
+    </div>
+  );
+  const groups = [];
+  if (groupWords) {
+    let word = [];
+    columns.forEach((col, index) => {
+      word.push(renderColumn(col, index));
+      if (/\s/u.test(col.want) || index === columns.length - 1) {
+        groups.push(<div key={index} className="lang-strip__word">{word}</div>);
+        word = [];
+      }
+    });
+  }
   return (
     <div className="lang-strip" role="presentation">
-      {columns.map((col, i) => (
-        <div key={i} className={`lang-strip__col is-${col.state}`}>
-          <span className="lang-strip__want" aria-hidden={col.state === 'blind'}>
-            {col.state === 'blind' ? '' : col.want}
-          </span>
-          <span className="lang-strip__got">{col.got ?? ''}</span>
-          {caret && col.state === 'current' && <span className="lang-strip__caret" aria-hidden="true" />}
-        </div>
-      ))}
+      {groupWords ? groups : columns.map(renderColumn)}
     </div>
   );
 }
@@ -54,4 +66,5 @@ GlyphStrip.propTypes = {
   })).isRequired,
   /** False on a strip that is not the learner's live focus. */
   caret: PropTypes.bool,
+  groupWords: PropTypes.bool,
 };

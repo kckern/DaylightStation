@@ -4,7 +4,7 @@ import CardLadderProgram from "./CardLadderProgram.jsx";
 import { stopAudio } from "./cardLadderAudio.js";
 import { cardLadderLog } from "./cardLadderLog.js";
 
-vi.mock("./CardLadderStage.jsx", () => ({ default: ({ children }) => <div data-testid="stage">{children}</div> }));
+vi.mock("./CardLadderStage.jsx", () => ({ default: ({ children, actions }) => <div data-testid="stage">{children}{actions}</div> }));
 vi.mock("./cardLadderAudio.js", () => ({
   playClip: vi.fn(async () => true),
   playSequence: vi.fn(async () => {}),
@@ -45,6 +45,30 @@ function fakeApi(test = false) {
     close: vi.fn(async () => ({ ok: true })),
   };
 }
+
+it('retains a choice when its save fails and sends the exact response again', async () => {
+  const api = fakeApi();
+  api.open.mockResolvedValue(openWith(choice));
+  let finishRetry;
+  api.respond.mockResolvedValueOnce({ ok: false, status: 503, data: null })
+    .mockImplementationOnce(() => new Promise(resolve => { finishRetry = resolve; }));
+  renderStarted(<CardLadderProgram descriptor={{ deckId: 'd', userId: 'test-learner' }} api={api} />);
+  fireEvent.click(await screen.findByRole('button', { name: /Scissors/ }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Couldn’t save this answer');
+  expect(screen.getByRole('button', { name: /Scissors/ })).toHaveAttribute('aria-pressed', 'true');
+  const retry = screen.getByRole('button', { name: 'Try saving again' });
+  await waitFor(() => expect(retry).toHaveFocus());
+  fireEvent.click(retry);
+  expect(retry).toHaveFocus();
+  expect(retry).toHaveAttribute('aria-disabled', 'true');
+  fireEvent.click(retry);
+  expect(api.respond).toHaveBeenCalledTimes(2);
+  expect(api.respond.mock.calls[1]).toEqual(api.respond.mock.calls[0]);
+  await act(async () => finishRetry({ ok: false, status: 503, data: null }));
+  expect(retry).toHaveFocus();
+  expect(retry).not.toHaveAttribute('aria-disabled');
+  expect(screen.getByRole('alert')).toHaveTextContent('Couldn’t save this answer');
+});
 
 describe('CardLadderProgram — Start screen', () => {
   it('does not open the sitting until Start is tapped', async () => {
@@ -100,6 +124,27 @@ const INTRO = {
 };
 const introApi = (data = INTRO, ok = true) => ({ ...fakeApi(), intro: vi.fn(async () => ({ ok, status: ok ? 200 : 500, data: ok ? data : null })) });
 
+describe('CardLadderProgram launch recovery', () => {
+  it('focuses retry after a failed launch and preserves that control during reconnection', async () => {
+    const api = fakeApi();
+    let release;
+    api.open.mockResolvedValueOnce({ ok: false, status: 503 })
+      .mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    renderStarted(<CardLadderProgram descriptor={{ deckId: 'd', userId: 'test-learner' }} api={api} />);
+    const retry = await screen.findByRole('button', { name: 'Try again' });
+    expect(retry).toHaveFocus();
+    fireEvent.click(retry);
+    expect(screen.getByRole('status')).toHaveTextContent('Reconnecting to school…');
+    expect(retry).toHaveFocus();
+    expect(retry).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(retry);
+    await waitFor(() => expect(api.open).toHaveBeenCalledTimes(2));
+    release({ ok: false, status: 503 });
+    await waitFor(() => expect(retry).not.toHaveAttribute('aria-disabled'));
+    expect(retry).toHaveFocus();
+  });
+});
+
 describe('CardLadderProgram — the start screen is a launch card', () => {
   it('draws poster, class, unit, today and words learned — and opens nothing before Start', async () => {
     const api = introApi();
@@ -111,11 +156,11 @@ describe('CardLadderProgram — the start screen is a launch card', () => {
     expect(screen.getByText('Week 1: Classroom')).toBeInTheDocument();
     expect(screen.getByText('up to 4 new words · 3 to review · about 10 minutes')).toBeInTheDocument();
     // Both rungs, not "0 learned" for weeks: recognised words show from the first quiz.
-    const bar = screen.getByRole('progressbar', { name: '3 recognised · 1 mastered of 19' });
+    const bar = screen.getByRole('progressbar', { name: '1 mastered · 3 recognised · 19 total' });
     expect(bar).toHaveAttribute('aria-valuenow', '1');
     expect(bar.querySelector('.wl-start__progress-mastered')).toHaveStyle({ width: `${(1 / 19) * 100}%` });
     expect(bar.querySelector('.wl-start__progress-recognised')).toHaveStyle({ width: `${(3 / 19) * 100}%` });
-    expect(screen.getByText('3 recognised · 1 mastered of 19')).toBeInTheDocument();
+    expect(screen.getByText('1 mastered · 3 recognised · 19 total')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /start/i })).toBeInTheDocument();
     expect(api.open).not.toHaveBeenCalled();
     expect(shown).toHaveBeenCalledWith({ hasPoster: true, newCount: 4, reviewCount: 3, learned: 1, recognised: 3, total: 19 });
@@ -132,7 +177,7 @@ describe('CardLadderProgram — the start screen is a launch card', () => {
     const done = { ...INTRO, today: { ...INTRO.today, doneToday: true, line: 'Done for today — practice anytime' }, progress: { learned: 7, recognised: 0, total: 19 } };
     render(<CardLadderProgram descriptor={{ deckId: 'd', userId: 'test-learner' }} api={introApi(done)} />);
     expect(await screen.findByText('Done for today — practice anytime')).toBeInTheDocument();
-    expect(screen.getByRole('progressbar', { name: '0 recognised · 7 mastered of 19' })).toBeInTheDocument();
+    expect(screen.getByRole('progressbar', { name: '7 mastered · 0 recognised · 19 total' })).toBeInTheDocument();
   });
 
   it('when the card facts are unavailable it falls back to the title and Start still opens the day', async () => {
@@ -502,12 +547,24 @@ describe('CardLadderProgram — dispatches every item type', () => {
     // The summary stays (with its buttons) only while a real choice is offered: the week's dictation.
     api.intro = vi.fn(async () => ({ ok: true, status: 200, data: { ...INTRO, dictation: { remaining: 2 } } }));
     api.open.mockResolvedValue(openWith({ id: 'summary', type: 'summary', quizzed: 2, doneToday: true, learnMore: 3 }));
-    api.respond.mockResolvedValueOnce({ ok: false, status: 0, data: null });
+    let finishPractice;
+    api.respond.mockImplementationOnce(() => new Promise(resolve => { finishPractice = resolve; }));
     // A restart behind the proxy answers 502, not 0 — the real 2026-09-25 shape.
     api.learnMore = vi.fn(async () => ({ ok: false, status: 502, data: null }));
     renderStarted(<CardLadderProgram descriptor={{ deckId: 'd', userId: 'test-learner' }} api={api} />);
-    fireEvent.click(await screen.findByRole('button', { name: /practise more/i }));
+    const practice = await screen.findByRole('button', { name: /practise more/i });
+    await waitFor(() => expect(practice).toBeEnabled());
+    practice.focus();
+    fireEvent.click(practice);
+    expect(await screen.findByRole('button', { name: 'Opening…' })).toBe(practice);
+    expect(practice).toHaveFocus();
+    expect(practice).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByRole('button', { name: 'Back to my day' })).toBeEnabled();
+    fireEvent.click(practice);
+    expect(api.respond).toHaveBeenCalledTimes(1);
+    await act(async () => finishPractice({ ok: false, status: 0, data: null }));
     expect(await screen.findByText(/Could not reach school/)).toBeInTheDocument();
+    expect(practice).toHaveFocus();
     expect(api.get).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: /learn more words/i }));
     await waitFor(() => expect(api.learnMore).toHaveBeenCalledTimes(1));

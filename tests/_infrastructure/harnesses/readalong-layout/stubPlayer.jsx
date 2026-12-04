@@ -4,7 +4,7 @@
 import { forwardRef, useImperativeHandle, useRef } from 'react';
 import ReadalongScroller from '../../../../__capabilities/playback/browser/player/renderers/ReadalongScroller.jsx';
 import '../../../../__capabilities/playback/browser/player/styles/Player.scss';
-import fixture from './fixtureData.js';
+import fixtureFor from './fixtureData.js';
 
 const StubPlayer = forwardRef(function StubPlayer({ play, clear, onProgress }, ref) {
   const rootRef = useRef(null);
@@ -22,7 +22,7 @@ const StubPlayer = forwardRef(function StubPlayer({ play, clear, onProgress }, r
     <div className="player default" ref={rootRef}>
       <ReadalongScroller
         contentId={play?.contentId}
-        initialData={fixture}
+        initialData={fixtureFor(play.contentId)}
         advance={clear}
         clear={clear}
         onProgress={onProgress}

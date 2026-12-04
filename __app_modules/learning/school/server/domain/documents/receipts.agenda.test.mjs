@@ -70,6 +70,24 @@ describe('agendaDocument lesson cards', () => {
     expect(lessonCard(doc).meta).not.toMatch(/34\/366|next:/);
   });
 
+  it('explains QR and keypad entry before the cards and keeps earnings below completed work', () => {
+    const options = {
+      learnerId: 'test-learner',
+      economyLine: '24 silver earned this week',
+      tokensBySubject: { scripture: 'sch:TESTTESTTEST0001' },
+      accessCodesByToken: { 'sch:TESTTESTTEST0001': '325204' },
+    };
+    const open = agendaDocument({ ...options, sections: [section({
+      next: { unitId: 'u1', title: 'Practice', actionLabel: 'on the Portal' },
+    })] });
+    expect(open.blocks[0].md).toBe('Scan a QR code or type its number on the school screen.');
+    expect(lessonCard(open).meta).toBe('SCAN TO OPEN ON THE PORTAL');
+    expect(open.blocks.at(-1).md).toBe(options.economyLine);
+    const complete = agendaDocument({ ...options, sections: [section({ servedToday: true })] });
+    expect(complete.blocks[0]).toMatchObject({ type: 'done_summary', label: 'All done today' });
+    expect(complete.blocks.at(-1).md).toBe(options.economyLine);
+  });
+
   it('rails a catch-up offer', () => {
     expect(lessonCard(build([section({ catchUp: true })])).rail).toBe('Catch-up');
   });

@@ -247,6 +247,13 @@ export function useBookShelf({ learnerId, grant, idleTimeoutSeconds = 90, onExit
     // double (the real API never rejects) cannot become an unhandled promise
     // while a failed shelf takes the early return below.
     const rosterRequest = Promise.resolve(schoolApi.roster()).catch(() => null);
+    // Resolve the learner name independently, including when the shelf fails.
+    void rosterRequest.then((rosterRes) => {
+      if (genRef.current !== gen) return;
+      const members = Array.isArray(rosterRes?.data) ? rosterRes.data : (rosterRes?.data?.learners ?? []);
+      const me = rosterRes?.ok ? members.find((m) => m?.id === learnerId) : null;
+      setLearner({ id: learnerId, name: me?.name || learnerId });
+    });
     const shelfRes = await shelfRequest;
     if (genRef.current !== gen) return; // rule 1
 
@@ -268,13 +275,6 @@ export function useBookShelf({ learnerId, grant, idleTimeoutSeconds = 90, onExit
     setView(viewRef.current);
     setStep(firstEmpty ? 'number' : null);
 
-    // A roster outage cannot hold a valid shelf behind the loading screen.
-    void rosterRequest.then((rosterRes) => {
-      if (genRef.current !== gen) return;
-      const members = Array.isArray(rosterRes?.data) ? rosterRes.data : (rosterRes?.data?.learners ?? []);
-      const me = rosterRes?.ok ? members.find((m) => m?.id === learnerId) : null;
-      setLearner({ id: learnerId, name: me?.name || learnerId });
-    });
   }, [learnerId, setNeedsRefresh, schoolApi]);
 
   /** Show persisted success immediately, then refresh the shelf beneath it. */

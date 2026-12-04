@@ -26,8 +26,10 @@ it('drops correct items and ends with a mastery summary', async () => {
   submit.mockResolvedValue({ correct: true, expected: 'x' });
   render(<GeoQuizRunner bank={bank} onExit={() => {}} />);
   await confirmChoice('Carson City');
-  await screen.findByRole('button', { name: 'Next' });
-  fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+  const next = await screen.findByRole('button', { name: 'Next' });
+  expect(next.closest('[data-layout=focus]')).toBeInTheDocument();
+  expect(next).toHaveClass('ds-touch--secondary');
+  fireEvent.click(next);
   await confirmChoice('Salem');
   fireEvent.click(await screen.findByRole('button', { name: 'Next' }));
   expect(await screen.findByTestId('geo-summary')).toHaveTextContent('Mastered 2 / 2');

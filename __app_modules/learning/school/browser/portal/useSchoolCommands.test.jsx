@@ -71,16 +71,16 @@ describe('scoped School command dispatcher', () => {
     expect(action).toHaveBeenCalledTimes(1);
   });
 
-  it.each([useProgramKeys, useCardLadderKeys])('retains Tab-to-hear in fields while guarding IME through existing key adapters', hook => {
+  it.each([[useProgramKeys, 'Tab'], [useCardLadderKeys, 'F2']])('lets each key adapter replay in fields while guarding IME', (hook, replayKey) => {
     const hear = vi.fn(), answer = vi.fn();
-    function Item() { hook({ tab: hear, a: answer }); return <input aria-label="answer" />; }
+    function Item() { hook({ [replayKey.toLowerCase()]: hear, a: answer }); return <input aria-label="answer" />; }
     render(<SchoolSurfaceProvider><Item /></SchoolSurfaceProvider>);
     const field = screen.getByRole('textbox');
     fireEvent.keyDown(field, { key: 'a', code: 'KeyA' });
-    fireEvent.keyDown(field, { key: 'Tab', code: 'Tab', isComposing: true });
+    fireEvent.keyDown(field, { key: replayKey, code: replayKey, isComposing: true });
     expect(answer).not.toHaveBeenCalled();
     expect(hear).not.toHaveBeenCalled();
-    fireEvent.keyDown(field, { key: 'Tab', code: 'Tab' });
+    fireEvent.keyDown(field, { key: replayKey, code: replayKey });
     expect(hear).toHaveBeenCalledTimes(1);
   });
 });

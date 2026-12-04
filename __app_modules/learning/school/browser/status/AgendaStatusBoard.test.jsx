@@ -600,7 +600,10 @@ describe('AgendaStatusBoard render', () => {
 
     const board = screen.getByTestId('agenda-status-board');
     expect(board.querySelectorAll('[data-state="passed"]').length).toBe(1);
-    expect(board.querySelectorAll('[data-state="needs-retry"]').length).toBe(1);
+    const retry = board.querySelector('[data-state="needs-retry"]');
+    expect(retry).toBeTruthy();
+    expect(retry.querySelector('.school-status-board__retry-mark svg')).toBeInTheDocument();
+    expect(within(retry).getByRole('img', { name: /try again/i })).toBeInTheDocument();
     const row = board.querySelector('.school-status-board__row');
     expect(row.dataset.complete).toBe('false');
     // No score anywhere on the panel — that number lives on the printout.
@@ -1186,7 +1189,8 @@ describe('the four partitions', () => {
     expect(count.parentElement.firstElementChild).toBe(count);
     // The pins sit in their own room beside the count, so their width is
     // measured against what is LEFT after the count, not the whole cell.
-    const room = count.nextElementSibling;
+    const room = count.parentElement.nextElementSibling;
+    expect(count.parentElement).toHaveTextContent('Left');
     expect(room).toHaveClass('school-status-board__pins-room');
     expect(room.firstElementChild).toBe(day.querySelector('.school-status-board__pins'));
     expect(count.textContent).toBe('7');
@@ -1211,6 +1215,22 @@ describe('the four partitions', () => {
     expect(screen.queryByTestId('board-day-count')).toBeNull();
     expect(screen.queryByText(/^Done$/i)).toBeNull();
     expect(done.closest('.school-status-board__row')).toHaveAttribute('data-complete', 'true');
+  });
+
+  it('does not invent a remaining count if the server says more work is due', async () => {
+    schoolApi.agendaPreview.mockResolvedValue(plan(2));
+    schoolApi.teacherDay.mockResolvedValue({ ok: true, status: 200, data: { learners: [
+      { learnerId: 'learner1', dayCompletion: { state: 'incomplete' }, sessions: [
+        { unitId: 'm.0', subject: 'math', outcome: { result: 'passed' } },
+        { unitId: 'm.1', subject: 'math', outcome: { result: 'passed' } },
+      ] },
+    ] } });
+    render(<AgendaStatusBoard kids={kids} day="2026-09-09" />);
+    const status = await screen.findByText('More work due');
+    const row = status.closest('.school-status-board__row');
+    expect(row).toHaveAttribute('data-status', 'More work due');
+    expect(row).toHaveAttribute('data-complete', 'false');
+    expect(within(row).queryByRole('progressbar')).toBeNull();
   });
 
   it('a rest day shows no copy, no count and no check mark', async () => {
@@ -1324,11 +1344,16 @@ describe('the four partitions', () => {
     expect(within(screen.getByRole('dialog')).getByTestId('term-modal-grid').querySelectorAll('.school-daygrid__cell--week')).toHaveLength(2);
   });
 
-  it('the popup closes on a tap anywhere, on its close button, and by itself after 30 seconds', async () => {
+  it('the popup keeps the calendar open during interaction and closes via the backdrop, Close, Escape, or timeout', async () => {
     schoolApi.agendaPreview.mockResolvedValue(plan(1));
     schoolApi.learnerTerm = vi.fn().mockResolvedValue(term);
     render(<AgendaStatusBoard kids={kids} day="2026-09-09" />);
     const open = async () => fireEvent.click(await screen.findByRole('button', { name: "Show Learner One's term" }));
+    await open();
+    fireEvent.click(screen.getByTestId('term-modal-grid'));
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Close' }), { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
     await open();
     fireEvent.click(screen.getByRole('dialog'));
     expect(screen.queryByRole('dialog')).toBeNull();
@@ -1363,6 +1388,7 @@ describe('the four partitions', () => {
     await waitFor(() => expect(screen.getByLabelText('0 of 2 done')).toBeTruthy());
     const doors = screen.getAllByRole('button', { name: /^Open / });
     expect(doors).toHaveLength(2);
+    expect(doors[0]).toHaveAccessibleName(/Open .*not done/);
     fireEvent.click(doors[0]);
     expect(onOpenSegment).toHaveBeenCalledWith('learner1', expect.objectContaining({ subject: 'math' }));
   });

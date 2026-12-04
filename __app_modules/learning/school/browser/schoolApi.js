@@ -356,7 +356,9 @@ function buildSchoolApi(transport, legacy = false) {
   // so a non-2xx here means the backend itself is unwell. `link` is opaque and
   // passed through untouched — decoding it is the backend's job, and a link
   // this client "repaired" would preview a different card than the one shared.
-  selfServicePreview: (link) => req(`/self-service/preview/${encodeURIComponent(link)}`),
+  selfServicePreview: (link, { signal } = {}) => compatible(transport.request(`/self-service/preview/${encodeURIComponent(link)}`, {
+    headers: legacy ? schoolDeviceHeaders() : {}, signal,
+  })),
   // `action` is the Action's `kind` (`print` | `play` | `launch` | `screen` |
   // `program` | `retry`); `exit` never reaches the wire.
   selfServiceAct: ({ code, action }) => req('/self-service/act', { code, action, mountProtocol: 1 }),

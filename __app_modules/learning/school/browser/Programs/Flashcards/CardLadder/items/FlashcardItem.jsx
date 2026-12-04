@@ -1,11 +1,12 @@
 import { SchoolButton } from '../../../../portal/SchoolButton.jsx';
-import { useEffect, useRef, useState } from 'react';
-import { TouchButton } from "../../../../../../../../frontend/src/lib/ui/index.js";
+import { useEffect, useId, useRef, useState } from 'react';
 import Icon from "../../../../home/icons/Icon.jsx";
 import { FitText } from "../FitText.jsx";
 import { playClip } from "../cardLadderAudio.js";
 import { useCardLadderKeys } from "../useCardLadderKeys.js";
 import { cardLadderLog } from "../cardLadderLog.js";
+
+export const SORT_LABELS = { notYet: 'Not yet', familiar: 'Familiar', claimed: 'Got it' };
 
 /**
  * 2.1 flashcard. Front: the Korean only (text + sound) — never the picture or
@@ -25,9 +26,10 @@ import { cardLadderLog } from "../cardLadderLog.js";
  * seen nor read before the flip. Reduced motion: `wl-card--still`, an
  * instant swap with no transition and no will-change.
  */
-export default function FlashcardItem({ item, langs, resolveAssetUrl, onRespond, busy = false, onLayout }) {
+export default function FlashcardItem({ item, langs, resolveAssetUrl, onRespond, busy = false, saveFailed = false, onLayout }) {
   const { word } = item;
   const [flipped, setFlipped] = useState(false);
+  const faceId = useId();
   const audio = word.media?.audio ? resolveAssetUrl(word.media.audio) : null;
   const image = word.media?.image ? resolveAssetUrl(word.media.image) : null;
   const [imageOk, setImageOk] = useState(true);
@@ -46,6 +48,7 @@ export default function FlashcardItem({ item, langs, resolveAssetUrl, onRespond,
     if (audio && !glossFront) playClip(audio, 'term', { trigger: 'auto' });
   }, [item.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const flip = () => {
+    if (busy || saveFailed) return;
     // Turning a meaning-first card over reveals the Korean: its sound comes with it.
     if (!flipped && glossFront && audio) playClip(audio, 'term');
     cardLadderLog.cardFlipped({ itemId: item.id, ms: Date.now() - shownAt.current });
@@ -64,18 +67,18 @@ export default function FlashcardItem({ item, langs, resolveAssetUrl, onRespond,
     return () => clearTimeout(timer);
   }, [flipping, flipped]);
   const act = (response) => {
-    if (busy) return;
+    if (busy || saveFailed) return;
     if (response.sort) cardLadderLog.cardSorted({ itemId: item.id, pile: response.sort });
     if (response.undo) cardLadderLog.cardUndone({ itemId: item.id });
     onRespond(response);
   };
   const advance = practice ? () => act({ next: true }) : () => act({ seen: true });
-  // Tab = hear it again; H stays a silent alias (not a typing item).
+  // F2 = hear it again; H stays a silent alias (not a typing item).
   const hear = () => soundOk && playClip(audio, 'term');
   useCardLadderKeys({
     ' ': flipped && !stream ? advance : flip,
     enter: flipped && !stream ? advance : flip,
-    tab: hear,
+    f2: hear,
     h: hear,
     ...(stream ? { u: () => act({ undo: true }), q: () => act({ quizNow: true }) } : {}),
     ...(sorts && flipped ? { 1: () => act({ sort: 'notYet' }), 2: () => act({ sort: 'familiar' }), 3: () => act({ sort: 'claimed' }) } : {}),
@@ -92,31 +95,46 @@ export default function FlashcardItem({ item, langs, resolveAssetUrl, onRespond,
   const upFace = glossFront ? meaningFace : termFace;
   const downFace = glossFront ? termFace : meaningFace;
   const cardClass = ['wl-card', flipped && 'is-flipped', flipping && 'is-flipping', still && 'wl-card--still'].filter(Boolean).join(' ');
+  const instruction = flipped
+    ? (sorts ? (saveFailed ? 'Review your rating' : 'How well do you know this word?') : 'Review the meaning')
+    : (sorts ? (glossFront ? 'Recall the word' : 'Recall the meaning') : 'Meet the word');
+  const hearButton = soundOk && (
+    <SchoolButton variant="secondary" density="compact" keyHint="F2" onClick={hear}><Icon name="volume" /> Hear it</SchoolButton>
+  );
   return (
     <section className="wl-item wl-flashcard" aria-label={sorts ? 'Flashcard' : 'New word'}>
-      <SchoolButton variant="plain" type="button" className={cardClass} onClick={flip} aria-label={flipped ? 'Flip back' : 'Flip the card'} data-term-showing={termShowing}>
+      <h2 className="wl-instruction">{instruction}</h2>
+      <SchoolButton variant="plain" className={cardClass} onClick={flip} disabled={busy && !saveFailed}
+        aria-disabled={saveFailed || undefined} aria-describedby={flipped ? `${faceId}-down` : `${faceId}-up`}
+        aria-label={flipped ? 'Flip back' : 'Flip the card'} data-term-showing={termShowing}>
         <span className="wl-card__inner" onTransitionEnd={flipEnded} onTransitionCancel={flipEnded}>
-          <span className="wl-card__side wl-card__side--up" aria-hidden={flipped}>{upFace}</span>
-          <span className="wl-card__side wl-card__side--down" aria-hidden={!flipped}>{downFace}</span>
+          <span id={`${faceId}-up`} className="wl-card__side wl-card__side--up" aria-hidden={flipped}>{upFace}</span>
+          <span id={`${faceId}-down`} className="wl-card__side wl-card__side--down" aria-hidden={!flipped}>{downFace}</span>
         </span>
       </SchoolButton>
-      <div className="wl-controls">
-        {soundOk && <TouchButton variant="secondary" keyHint="Tab" onClick={hear}><Icon name="volume" /> Hear it</TouchButton>}
-        {!flipped && <TouchButton variant="primary" keyHint="Space" onClick={flip}>Flip</TouchButton>}
-        {flipped && !stream && <TouchButton variant={practice ? 'secondary' : 'primary'} keyHint="Space" disabled={busy} onClick={advance}>Next</TouchButton>}
-        {flipped && sorts && (
-          <>
-            <TouchButton variant="sort-notyet" keyHint="1" disabled={busy} onClick={() => act({ sort: 'notYet' })}>Not yet</TouchButton>
-            <TouchButton variant="sort-familiar" keyHint="2" disabled={busy} onClick={() => act({ sort: 'familiar' })}>Familiar</TouchButton>
-            <TouchButton variant="sort-gotit" keyHint="3" disabled={busy} onClick={() => act({ sort: 'claimed' })}>Got it</TouchButton>
-          </>
-        )}
-      </div>
-      {stream && (
-        <div className="wl-controls wl-controls--minor">
-          <TouchButton variant="secondary" keyHint="U" disabled={busy} onClick={() => act({ undo: true })}>Undo</TouchButton>
-          <TouchButton variant="secondary" keyHint="Q" disabled={busy} onClick={() => act({ quizNow: true })}>Quiz me</TouchButton>
-        </div>
+      {!saveFailed && (
+        <>
+          {flipped && sorts && (
+            <div className="wl-flashcard__sort" role="group" aria-label="Sort the word">
+              <SchoolButton variant="sort-notyet" density="compact" keyHint="1" disabled={busy} onClick={() => act({ sort: 'notYet' })}>{SORT_LABELS.notYet}</SchoolButton>
+              <SchoolButton variant="sort-familiar" density="compact" keyHint="2" disabled={busy} onClick={() => act({ sort: 'familiar' })}>{SORT_LABELS.familiar}</SchoolButton>
+              <SchoolButton variant="sort-gotit" density="compact" keyHint="3" disabled={busy} onClick={() => act({ sort: 'claimed' })}>{SORT_LABELS.claimed}</SchoolButton>
+            </div>
+          )}
+          <div className="wl-controls">
+            {(!stream || !flipped) && hearButton}
+            {!flipped && <SchoolButton className="wl-drill__forward" density="compact" keyHint="Space" disabled={busy} onClick={flip}>Flip</SchoolButton>}
+            {flipped && !stream && <SchoolButton variant={practice ? 'secondary' : 'primary'}
+              className={practice ? undefined : 'wl-drill__forward'} density="compact" keyHint="Space" disabled={busy} onClick={advance}>Next</SchoolButton>}
+          </div>
+          {stream && (
+            <div className="wl-controls wl-flashcard__utilities">
+              {flipped && hearButton}
+              <SchoolButton variant="plain" density="compact" keyHint="U" disabled={busy} onClick={() => act({ undo: true })}>Undo</SchoolButton>
+              <SchoolButton variant="plain" density="compact" keyHint="Q" disabled={busy} onClick={() => act({ quizNow: true })}>Quiz me</SchoolButton>
+            </div>
+          )}
+        </>
       )}
     </section>
   );

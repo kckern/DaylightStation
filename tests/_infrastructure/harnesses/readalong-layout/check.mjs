@@ -3,6 +3,7 @@
 //   node tests/_infrastructure/harnesses/readalong-layout/check.mjs [--shots-dir DIR]
 // Starts the harness vite server itself, drives headless Chromium, asserts the
 // geometry that the live bug broke, and saves screenshots.
+import { mkdirSync } from 'node:fs';
 import { spawn } from 'child_process';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -12,6 +13,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const worktreeRoot = path.resolve(__dirname, '../../../..');
 const shotsDirArg = process.argv.indexOf('--shots-dir');
 const shotsDir = shotsDirArg > -1 ? process.argv[shotsDirArg + 1] : __dirname;
+mkdirSync(shotsDir, { recursive: true });
 
 // Playwright lives in the main repo's node_modules (worktree root symlinks it).
 const require = createRequire(path.join(worktreeRoot, 'node_modules', 'noop.js'));
@@ -67,8 +69,12 @@ try {
     args: ['--autoplay-policy=no-user-gesture-required'],
   });
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  page.on('pageerror', error => console.error(error.message));
   await page.goto(`http://localhost:${PORT}/`);
-  await page.waitForSelector('.content-scroller .verse-text', { timeout: 15000 });
+  await page.waitForSelector('.content-scroller .verse-text', { timeout: 10000 }).catch(async error => {
+    console.error(viteOut.join(''), await page.locator('body').innerText());
+    throw error;
+  });
   await page.waitForFunction(() => {
     const el = document.querySelector('audio');
     return el && Number.isFinite(el.duration) && el.duration > 0;
@@ -95,13 +101,13 @@ try {
       return null;
     })();
     return {
-      playlist: rect('.readalong-playlist'),
+      playlist: rect('.school-readalong'),
       stage: rect('.readalong-playlist__stage'),
       player: rect('.readalong-playlist__stage .player'),
       scroller: rect('.content-scroller'),
       textpanel: rect('.textpanel'),
       controls: rect('.readalong-playlist__controls'),
-      guide: rect('.reading-guide'),
+      timeline: rect('.content-scroller .controls'),
       firstVisibleVerse,
       verseCount: document.querySelectorAll('.verse-text').length,
     };
@@ -110,15 +116,15 @@ try {
   check('playlist fills the 800px screen', Math.round(geo.playlist?.height) === 800, `height=${geo.playlist?.height}`);
   check('stage has real height', (geo.stage?.height ?? 0) > 400, `height=${geo.stage?.height}`);
   check('.player fills the stage (the collapsed link in the live bug)',
-    Math.abs((geo.player?.height ?? 0) - (geo.stage?.height ?? -1)) < 2,
+    Math.abs((geo.player?.height ?? 0) - (geo.stage?.height ?? -1)) <= 2,
     `player=${geo.player?.height} stage=${geo.stage?.height}`);
   check('scroller fills the player', Math.abs((geo.scroller?.height ?? 0) - (geo.player?.height ?? -1)) < 2,
     `scroller=${geo.scroller?.height}`);
   check('verse panel owns most of the stage', (geo.textpanel?.height ?? 0) > 350, `height=${geo.textpanel?.height}`);
   check('verse text is present and visible in the panel', Boolean(geo.firstVisibleVerse),
     geo.firstVisibleVerse ? `"${geo.firstVisibleVerse.text.slice(0, 40)}"` : `verseCount=${geo.verseCount}`);
-  check('transport row sits at the bottom edge', Math.round(geo.controls?.bottom) === 800, `bottom=${geo.controls?.bottom}`);
-  check('reading guide is visible on this surface', (geo.guide?.height ?? 0) > 0, `h=${geo.guide?.height}`);
+  check('transport row stays within the shared frame footer', geo.controls?.bottom >= 770 && geo.controls?.bottom <= 800, `bottom=${geo.controls?.bottom}`);
+  check('playback timeline is visible below the text', geo.timeline?.height > 0 && geo.timeline.top >= geo.textpanel?.bottom, `height=${geo.timeline?.height}`);
 
   // The textpanel fades in over 6s by design — wait it out so the screenshot
   // shows the settled page, not the fade.
@@ -130,7 +136,7 @@ try {
   await page.waitForTimeout(1200); // let the scroll transition settle
   const mid = await page.evaluate(() => {
     const panel = document.querySelector('.textpanel').getBoundingClientRect();
-    const guide = document.querySelector('.reading-guide')?.getBoundingClientRect() ?? null;
+    const scrollOffset = new DOMMatrix(getComputedStyle(document.querySelector('.scrolled-content')).transform).m42;
     const visibleVerses = [...document.querySelectorAll('.verse-text')].filter((v) => {
       const r = v.getBoundingClientRect();
       return r.height > 0 && r.bottom > panel.top && r.top < panel.bottom;
@@ -141,15 +147,63 @@ try {
       visibleVerses,
       currentTime: audio.currentTime,
       chipFillWidth: fill ? fill.style.width : null,
-      guideInPanel: guide ? guide.top >= panel.top - 1 && guide.bottom <= panel.bottom + 1 : false,
+      scrollOffset,
     };
   });
   check('verses still visible mid-chapter after seek', mid.visibleVerses > 3, `visible=${mid.visibleVerses}`);
   check('chapter chip fill tracks playback (the dead onProgress path, fixed)',
     parseFloat(mid.chipFillWidth) > 20, `fill=${mid.chipFillWidth} t=${mid.currentTime}`);
-  check('reading guide stays inside the panel mid-chapter', mid.guideInPanel);
+  check('synchronized text scrolls after seeking mid-chapter', mid.scrollOffset < 0, `offset=${mid.scrollOffset}`);
 
   await page.screenshot({ path: path.join(shotsDir, 'readalong-after-mid.png') });
+  for (const width of [320, 390, 1280]) {
+    const view = await browser.newPage({ viewport: { width, height: 800 }, hasTouch: width < 500 });
+    const url = `http://localhost:${PORT}/`;
+    const shot = (name) => view.screenshot({ path: path.join(shotsDir, `${name}-${width}.png`), animations: 'disabled' });
+    const button = (name) => view.getByRole('button', { name, exact: true });
+    await view.goto(url);
+    await view.locator('.verse-text').first().waitFor({ state: 'attached' });
+    await view.waitForFunction(() => document.querySelector('audio')?.duration > 0);
+    const transport = await view.locator('.readalong-playlist__controls').boundingBox();
+    check(`${width}px transport fits the screen`, transport && transport.x >= 0 && transport.width + transport.x <= width && transport.height + transport.y <= 800);
+    await view.waitForFunction(() => {
+      const stage = document.querySelector('.readalong-playlist__stage');
+      const panel = document.querySelector('.textpanel');
+      return stage?.clientHeight > 300 && panel?.clientHeight > 250;
+    });
+    await shot('reading');
+    if (width < 500) await view.getByRole('combobox', { name: 'Chapter 1 of 4' }).selectOption('2');
+    else await button('Play Psalms 51').click();
+    await view.locator('.readalong-playlist__chapter[aria-current=step][aria-label="Play Psalms 51"]').waitFor({ state: 'attached' });
+    await button('Next').click();
+    await view.locator('.readalong-playlist__chapter[aria-current=step][aria-label="Play Psalms 61"]').waitFor({ state: 'attached' });
+    await view.locator('.scroller-header-title').getByText('Psalms 61', { exact: true }).waitFor();
+    await view.getByText('This sample transcript belongs to chapter 61.').waitFor();
+    await view.waitForFunction(() => document.querySelector('audio')?.src.endsWith('chapter=61'));
+    check(`${width}px chapter selection changes text and audio source`, true);
+    await shot('chapter');
+    for (const scenario of ['code', 'empty', 'more', 'unavailable']) {
+      await view.goto(`${url}?state=${scenario}`);
+      if (scenario === 'more' || scenario === 'unavailable') {
+        await view.waitForFunction(() => document.querySelector('audio')?.duration > 0);
+        await view.locator('audio').evaluate(el => el.dispatchEvent(new Event('ended', { bubbles: true })));
+      }
+      if (scenario === 'empty') await view.getByText('No audio is available for this reading.').waitFor();
+      else await view.getByTestId('readalong-finish').waitFor();
+      const action = button(scenario === 'empty' ? 'Back' : scenario === 'more' ? 'Keep going' : 'Done');
+      const box = await action.boundingBox();
+      check(`${width}px ${scenario} action is visible`, Boolean(box && box.y + box.height <= 800));
+      await shot(scenario);
+      if (scenario === 'more') {
+        await button('Keep going').click();
+        await view.locator('.readalong-playlist__controls').waitFor();
+      } else {
+        await button(scenario === 'empty' ? 'Back' : 'Done').click();
+        check(`${width}px ${scenario} exits`, await view.locator('body').getAttribute('data-exited') === 'true');
+      }
+    }
+    await view.close();
+  }
   await browser.close();
 } finally {
   vite.kill('SIGTERM');

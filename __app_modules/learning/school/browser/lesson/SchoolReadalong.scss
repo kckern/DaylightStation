@@ -1,0 +1,189 @@
+.school-readalong {
+  container: school-readalong / inline-size;
+  --readalong-column: 64rem;
+  gap: 0.55rem;
+
+  > :is(.school-activity__header, .school-activity__progress, .school-activity__content, .school-activity__actions) {
+    width: min(100%, var(--readalong-column));
+    margin-inline: auto;
+  }
+
+  > .school-activity__header { flex-wrap: nowrap; }
+  .school-activity__header .ds-touch {
+    min-height: var(--ds-control-touch-target);
+    padding: 0.45rem 0.65rem;
+    font-size: 1rem;
+  }
+
+  &.school-activity--media > .school-activity__content { display: flex; align-items: stretch; overflow: hidden; }
+  > .school-activity__actions { justify-content: center; }
+
+  .readalong-playlist__stage {
+    flex: 1 1 auto;
+    position: relative;
+    display: flex;
+    width: 100%;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+    border: 1px solid var(--ds-border);
+    border-radius: 12px;
+    background: var(--ds-surface);
+  }
+  .readalong-playlist__media {
+    flex: 1;
+    display: flex;
+    min-width: 0;
+    min-height: 0;
+
+    > .player { flex: 1; width: 100%; min-width: 0; height: 100%; }
+  }
+  .readalong-playlist__empty {
+    align-self: center;
+    margin: 0 auto;
+    padding: 1rem;
+    text-align: center;
+    color: var(--ds-text-mid);
+  }
+  .readalong-playlist__chapters {
+    display: flex;
+    overflow: auto;
+    gap: 0.45rem;
+    padding: 0.2rem 0.2rem 0.35rem;
+    scrollbar-width: thin;
+  }
+  .readalong-playlist__chapter {
+    flex: 1 0 clamp(7.5rem, 12cqi, 11rem);
+    min-width: 0;
+    display: grid;
+    align-content: center;
+    gap: 0.25rem;
+    padding: 0.4rem 0.65rem;
+    border: 1px solid var(--ds-border);
+    border-radius: var(--ds-control-compact-radius);
+    background: var(--ds-surface);
+    color: var(--ds-text-high);
+    font: inherit;
+    font-size: 0.9rem;
+    font-weight: 650;
+    text-align: start;
+    cursor: pointer;
+
+    &.is-current { border-color: var(--ds-accent); background: var(--ds-surface-alt); }
+    &:disabled { cursor: default; }
+  }
+  .readalong-playlist__chapter-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .readalong-playlist__chapter-fill {
+    height: 4px;
+    overflow: hidden;
+    border-radius: 999px;
+    background: var(--ds-border);
+    i { display: block; height: 100%; background: var(--ds-accent); }
+  }
+  .readalong-playlist__picker-field { display: none; }
+
+  .readalong-playlist__controls {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    width: min(100%, 37rem);
+    gap: 0.45rem;
+  }
+  .readalong-playlist__control {
+    min-height: var(--ds-control-touch-target);
+    min-width: 0;
+    padding: 0.4rem 0.55rem;
+    gap: 0.35rem;
+    white-space: nowrap;
+    svg { flex: none; width: 1.15rem; height: 1.15rem; }
+  }
+
+  .readalong-playlist__finish {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    display: grid;
+    justify-items: center;
+    align-content: safe center;
+    gap: 1rem;
+    padding: clamp(1rem, 3cqi, 2rem);
+    overflow: auto;
+    background: var(--ds-surface);
+    text-align: center;
+  }
+  .readalong-playlist__finish-lead {
+    margin: 0;
+    max-width: 34ch;
+    font-size: clamp(1.1rem, 3cqi, 1.6rem);
+    font-weight: 650;
+  }
+  .readalong-playlist__code {
+    margin: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+    padding: 0.5rem 0.75rem;
+    border-radius: 12px;
+    background: var(--ds-surface-alt);
+    font-size: clamp(2.25rem, 11cqi, 8rem);
+    font-weight: 800;
+    line-height: 1.1;
+    letter-spacing: 0.12em;
+    overflow-wrap: anywhere;
+  }
+
+  .content-scroller {
+    .scroller-header {
+      gap: 0.65rem;
+      height: auto;
+      min-height: 2.65rem;
+      padding: 0.35rem 0.85rem;
+    }
+    .scroller-header-title, .scroller-header-subtitle, .scroller-header-section {
+      flex: 0 1 auto;
+      margin: 0;
+      color: var(--ds-text-high);
+      font-size: clamp(0.95rem, 3cqi, 1.5rem);
+      line-height: 1.25;
+    }
+    .scroller-header-subtitle, .scroller-header-section { color: var(--ds-text-mid); font-size: 0.95rem; }
+    .controls { height: 2.25rem; }
+    .scrolled-content { padding-inline: 0; box-sizing: border-box; }
+    &.scriptures {
+      .heading { font-size: clamp(1.55rem, 3.1cqi, 2.3rem); }
+      blockquote { margin-inline: 0; padding-inline-start: 0.9rem; letter-spacing: normal; }
+    }
+  }
+}
+
+@container school-readalong (max-width: 35rem) {
+  .school-readalong__chapters:has(.readalong-playlist__picker-field) .readalong-playlist__chapters { display: none; }
+  .school-readalong .readalong-playlist__picker-field {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    color: var(--ds-text-mid);
+    font-size: 0.85rem;
+
+    select {
+      flex: 1;
+      min-width: 0;
+      min-height: var(--ds-control-touch-target);
+      padding: 0.35rem 0.5rem;
+      border-radius: var(--ds-control-compact-radius);
+      font-size: 0.95rem;
+    }
+  }
+  .school-readalong .readalong-playlist__controls { gap: 0.2rem; }
+  .school-readalong .readalong-playlist__control {
+    flex-direction: column;
+    gap: 0.2rem;
+    padding: 0.25rem 0.1rem;
+    font-size: 0.68rem;
+    svg { width: 1rem; height: 1rem; }
+  }
+  .school-readalong .content-scroller.scriptures {
+    .scripture-text { padding-inline: 0.85rem; }
+    .scroller-header-subtitle { display: none; }
+    .verse-text { font-size: 1.35rem; }
+    blockquote { --scripture-quote-font-size: 1.35rem; line-height: 1.5; }
+  }
+}

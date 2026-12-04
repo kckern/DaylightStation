@@ -45,8 +45,12 @@ describe('FlashcardProgram', () => {
   it('renders accessible rich card media and lets a learner flip it', () => {
     render(<FlashcardProgram descriptor={{ deck, policy: { modes: ['cards'] } }} resolveAssetUrl={(id) => `/media/${id}`} />);
     expect(screen.getByText('Where is ATP made?')).toBeInTheDocument();
+    expect(screen.queryByText('Assignment target reached.')).not.toBeInTheDocument();
     expect(screen.getByRole('img', { name: 'Mitochondrion' })).toHaveAttribute('src', '/media/mito.png');
-    fireEvent.click(screen.getByRole('button', { name: 'Show answer' }));
+    const reveal = screen.getByRole('button', { name: 'Show answer' });
+    expect(reveal.closest('[data-layout=workspace]')).toBeInTheDocument();
+    expect(reveal).toHaveClass('ds-touch--primary');
+    fireEvent.click(reveal);
     expect(screen.getAllByText('Mitochondrion').length).toBeGreaterThan(0);
     expect(screen.getByText('Transcript')).toBeInTheDocument();
   });
@@ -60,9 +64,12 @@ describe('FlashcardProgram', () => {
     await screen.findByRole('button', { name: 'Show answer' });
     expect(await screen.findByLabelText('Deck progress')).toHaveTextContent('2 due · 3 new · 4 mastered');
     fireEvent.click(screen.getByRole('button', { name: 'Show answer' }));
+    expect(screen.getByText('Where is ATP made?')).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Rate your recall' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'good' }));
     expect(review).toHaveBeenCalledWith('s1', expect.objectContaining({ cardId: 'mitochondrion', rating: 'good', mode: 'review' }));
     expect(await screen.findByText('Review complete')).toBeInTheDocument();
+    expect(screen.getByText('You reviewed 1 card in this session.')).toBeInTheDocument();
   });
   it('uses typed recall in Learn and records a formative confidence result', async () => {
     const onEvent = vi.fn().mockResolvedValue({ ok: true });

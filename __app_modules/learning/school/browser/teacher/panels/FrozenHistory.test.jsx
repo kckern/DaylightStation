@@ -28,8 +28,11 @@ describe('FrozenHistory', () => {
       ],
     });
     render(<FrozenHistory learnerId="user_4" />);
-    expect(await screen.findByText('Fall 2026')).toBeInTheDocument();
+    expect(await screen.findByText('Fall 2026 · Saved report')).toBeInTheDocument();
     expect(screen.getByText(/Closed by Teacher A/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'PDF · Saved report · Fall 2026' })).toHaveAttribute(
+      'href', '/api/v1/school/report-card/frozen?learnerId=user_4&periodId=fall-2026&format=pdf',
+    );
   });
 
   // Point 3 of the System-health brief: frozen VERSIONS (what a supersede

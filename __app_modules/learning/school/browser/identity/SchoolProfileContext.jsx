@@ -20,6 +20,8 @@ const SchoolProfileContext = createContext(null);
 export function SchoolProfileProvider({ children }) {
   const schoolApi = useSchoolApi();
   const [status, setStatus] = useState('loading');
+  const [rosterAttempt, setRosterAttempt] = useState(0);
+  const retryRoster = useCallback(() => setRosterAttempt(attempt => attempt + 1), []);
   const [roster, setRoster] = useState([]);
   const [currentId, setCurrentId] = useState(null);
   const [isGuest, setIsGuest] = useState(false);
@@ -27,26 +29,32 @@ export function SchoolProfileProvider({ children }) {
 
   useEffect(() => {
     let alive = true;
-    schoolApi.roster().then(({ ok, data }) => {
-      if (!alive) return;
-      const users = ok && Array.isArray(data) ? data : [];
-      setRoster(users);
-      // Departed-member cleanup only makes sense once we actually know who's
-      // on the roster. A failed fetch (network hiccup, container redeploy)
-      // must not be mistaken for "this child left the household" -- leave
-      // any persisted claim untouched so it survives to the next load.
-      if (ok) {
+    const load = async () => {
+      if (rosterAttempt > 0) setStatus('retrying');
+      try {
+        const { ok, data } = await schoolApi.roster();
+        if (!alive) return;
+        if (!ok || !Array.isArray(data)) {
+          setStatus('error');
+          return;
+        }
+        setRoster(data);
+        // Only a valid roster can confirm whether a saved learner has left.
         const stored = localStorage.getItem(STORAGE_KEY);
-        if (stored && users.some((u) => u.id === stored)) {
+        if (stored && data.some(user => user.id === stored)) {
           setCurrentId(stored);
         } else if (stored) {
-          localStorage.removeItem(STORAGE_KEY); // departed roster member: fail to unclaimed
+          localStorage.removeItem(STORAGE_KEY);
+          setCurrentId(null);
         }
+        setStatus('ready');
+      } catch {
+        if (alive) setStatus('error');
       }
-      setStatus('ready');
-    });
+    };
+    load();
     return () => { alive = false; };
-  }, [schoolApi]);
+  }, [schoolApi, rosterAttempt]);
 
   const claim = useCallback((id) => {
     setCurrentId(id);
@@ -86,11 +94,11 @@ export function SchoolProfileProvider({ children }) {
 
   const currentUser = useMemo(() => roster.find((u) => u.id === currentId) || null, [roster, currentId]);
   const value = useMemo(() => ({
-    status, roster, currentUser, isGuest, pickerOpen,
+    status, roster, currentUser, isGuest, pickerOpen, retryRoster,
     openPicker: () => setPickerOpen(true),
     closePicker: () => setPickerOpen(false),
     claim, continueAsGuest, unclaim,
-  }), [status, roster, currentUser, isGuest, pickerOpen, claim, continueAsGuest, unclaim]);
+  }), [status, roster, currentUser, isGuest, pickerOpen, retryRoster, claim, continueAsGuest, unclaim]);
 
   return <SchoolProfileContext.Provider value={value}>{children}</SchoolProfileContext.Provider>;
 }

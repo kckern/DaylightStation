@@ -51,11 +51,11 @@ export default function AttestationPanel({ learnerId, learnerName, initialUnitId
   }), { onSuccess: () => { setOpen(false); setReason(''); log.retry(); } });
 
   return (
-    <PanelFrame title="Attestations" state={log.state} retry={log.retry} alwaysRender>
+    <PanelFrame title="Give credit for completed work" state={log.state} retry={log.retry} alwaysRender>
       {(log.state === 'ok' || log.state === 'empty') && (
         <>
           {log.state === 'empty' ? (
-            <p className="teacher-panel__empty">No overrides recorded for {learnerName ?? learnerId}.</p>
+            <p className="teacher-panel__empty">No manual credit recorded for {learnerName ?? learnerId}.</p>
           ) : (
             <ul className="teacher-enrichment">
               {[...log.data.entries].reverse().map((a) => (
@@ -77,22 +77,23 @@ export default function AttestationPanel({ learnerId, learnerName, initialUnitId
             </ul>
           )}
           {!open && catalog.state === 'ok' && (
-            <SchoolButton variant="plain" type="button" className="teacher-assignments__edit" onClick={() => setOpen(true)}>Attest a unit</SchoolButton>
+            <SchoolButton variant="plain" type="button" className="teacher-assignments__edit" onClick={() => setOpen(true)}>Give credit</SchoolButton>
           )}
           {open && (
             <div className="teacher-enrichment__form">
-              <SchoolSelect aria-label="Unit to attest" value={unitId} onChange={(e) => setUnitId(e.target.value)}>
-                <option value="">Pick a unit…</option>
+              {unitId && <p id="teacher-credit-lesson" className="teacher-credit-lesson">Selected lesson: {titles.lesson(unitId)}</p>}
+              <SchoolSelect className="teacher-credit-lesson-select" aria-label="Unit to attest" aria-describedby={unitId ? 'teacher-credit-lesson' : undefined} value={unitId} onChange={(e) => setUnitId(e.target.value)}>
+                <option value="">Choose a lesson…</option>
                 {units.map((u) => <option key={u.unitId} value={u.unitId}>{titles.lesson(u.unitId)}</option>)}
               </SchoolSelect>
               <textarea
                 aria-label="Reason"
-                placeholder="Why the override — what actually happened? (required)"
+                placeholder="What work did the student complete? (required)"
                 value={reason}
                 onChange={(e) => setReason(e.target.value)}
               />
               <div className="teacher-assignments__actions">
-                <SchoolButton variant="plain" type="button" disabled={busy === 'save' || !unitId || !reason.trim()} onClick={save}>Attest</SchoolButton>
+                <SchoolButton variant="plain" type="button" disabled={busy === 'save' || !unitId || !reason.trim()} onClick={save}>Save credit</SchoolButton>
                 <SchoolButton variant="plain" type="button" onClick={() => setOpen(false)}>Cancel</SchoolButton>
               </div>
               {errors.save && <p className="teacher-panel__error">{errors.save}</p>}

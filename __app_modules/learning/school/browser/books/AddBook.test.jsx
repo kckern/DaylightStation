@@ -90,15 +90,16 @@ describe('AddBook', () => {
   describe('cover', () => {
     const resolved = { status: 'ok', book: BOOK };
 
-    it('paints the cover as the stage with the doors at its foot; the words beside it', () => {
+    it('shows book identity before the reading actions', () => {
       const a = mount('cover', { add: add({ resolved }) });
       expect(screen.getByRole('img', { name: 'Cover of Hatchet' })).toHaveAttribute('src', '/c/h.jpg');
       expect(screen.getByText('Hatchet')).toBeInTheDocument();
       expect(screen.getByText('Gary Paulsen')).toBeInTheDocument();
       expect(screen.getByText('A boy, a plane, a hatchet.')).toBeInTheDocument();
-      // The doors live on the stage, under the cover — not in the words column.
       const stage = document.querySelector('.school-books-found__stage');
-      expect(stage.querySelector('.school-books-add__doors')).not.toBeNull();
+      expect(stage).toContainElement(screen.getByRole('heading', { name: 'Hatchet' }));
+      expect(stage.compareDocumentPosition(screen.getByRole('button', { name: 'Start reading' })))
+        .toBe(Node.DOCUMENT_POSITION_FOLLOWING);
       fireEvent.click(screen.getByRole('button', { name: 'Start reading' }));
       expect(a.choose).toHaveBeenCalledWith('starting');
       // No "wrong book" button: Back returns to the pad with the digits kept.

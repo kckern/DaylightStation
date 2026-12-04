@@ -135,7 +135,7 @@ describe('rendering the word table', () => {
     })));
     mount();
     await screen.findByText('배');
-    const chip = (term) => screen.getByText(term).closest('tr').querySelector('.teacher-card-ladder__chip');
+    const chip = (term) => screen.getByText(term).closest('.teacher-card-ladder__row').querySelector('.teacher-card-ladder__chip');
     expect(chip('사과').textContent).toBe('Learning');
     expect(chip('배').textContent).toBe('Recognized');
     expect(chip('물').textContent).toBe('Typed independently');
@@ -148,13 +148,13 @@ describe('rendering the word table', () => {
       word1({ state: 'mastered', level: 'mastered', typedSignedOff: '2026-09-20' }),
     ] })));
     mount();
-    const row = (await screen.findByText('사과')).closest('tr');
+    const row = (await screen.findByText('사과')).closest('.teacher-card-ladder__row');
     expect(row.querySelector('.teacher-card-ladder__chip').textContent).toBe('Mastered');
   });
 
   it('shows the due day as a date a person reads, not the stored ISO day', async () => {
     mount();
-    const row = (await screen.findByText('사과')).closest('tr');
+    const row = (await screen.findByText('사과')).closest('.teacher-card-ladder__row');
     expect(within(row).getByText('Sunday, Sep 20')).toBeTruthy();
     expect(within(row).queryByText('2026-09-20')).toBeNull();
   });
@@ -162,7 +162,8 @@ describe('rendering the word table', () => {
   it('an excluded word shows Include, not Exclude', async () => {
     mount();
     await screen.findByText('배');
-    const row = screen.getByText('배').closest('tr');
+    const row = screen.getByText('배').closest('.teacher-card-ladder__row');
+    fireEvent.click(within(row).getByRole('button', { name: 'Word controls' }));
     expect(within(row).getByRole('button', { name: 'Include 배' })).toBeTruthy();
     expect(within(row).queryByRole('button', { name: 'Exclude 배' })).toBeNull();
   });
@@ -170,7 +171,8 @@ describe('rendering the word table', () => {
   it('a word that is not excluded shows Exclude, not Include', async () => {
     mount();
     await screen.findByText('사과');
-    const row = screen.getByText('사과').closest('tr');
+    const row = screen.getByText('사과').closest('.teacher-card-ladder__row');
+    fireEvent.click(within(row).getByRole('button', { name: 'Word controls' }));
     expect(within(row).getByRole('button', { name: 'Exclude 사과' })).toBeTruthy();
     expect(within(row).queryByRole('button', { name: 'Include 사과' })).toBeNull();
   });
@@ -181,7 +183,8 @@ describe('Reset', () => {
   // tap offers "Confirm reset" and Cancel, and only the confirm writes.
   it('one tap arms the reset and writes nothing', async () => {
     mount();
-    const row = (await screen.findByText('사과')).closest('tr');
+    const row = (await screen.findByText('사과')).closest('.teacher-card-ladder__row');
+    fireEvent.click(within(row).getByRole('button', { name: 'Word controls' }));
     fireEvent.click(within(row).getByRole('button', { name: 'Reset 사과' }));
     expect(within(row).getByRole('button', { name: 'Confirm reset 사과' })).toBeTruthy();
     expect(within(row).getByRole('button', { name: 'Cancel reset 사과' })).toBeTruthy();
@@ -190,7 +193,8 @@ describe('Reset', () => {
 
   it('Cancel disarms without writing', async () => {
     mount();
-    const row = (await screen.findByText('사과')).closest('tr');
+    const row = (await screen.findByText('사과')).closest('.teacher-card-ladder__row');
+    fireEvent.click(within(row).getByRole('button', { name: 'Word controls' }));
     fireEvent.click(within(row).getByRole('button', { name: 'Reset 사과' }));
     fireEvent.click(within(row).getByRole('button', { name: 'Cancel reset 사과' }));
     expect(within(row).getByRole('button', { name: 'Reset 사과' })).toBeTruthy();
@@ -201,7 +205,8 @@ describe('Reset', () => {
   it('the confirm tap calls the write with learnerId, deckId and wordId', async () => {
     cardLadderAdminApi.reset.mockResolvedValue(ok({ learnerId: 'learner_a', package: 'korean-vocab', wordId: 'word_1', word: {} }));
     mount();
-    const row = (await screen.findByText('사과')).closest('tr');
+    const row = (await screen.findByText('사과')).closest('.teacher-card-ladder__row');
+    fireEvent.click(within(row).getByRole('button', { name: 'Word controls' }));
     fireEvent.click(within(row).getByRole('button', { name: 'Reset 사과' }));
     fireEvent.click(within(row).getByRole('button', { name: 'Confirm reset 사과' }));
     await waitFor(() => expect(cardLadderAdminApi.reset).toHaveBeenCalledWith(
@@ -216,7 +221,8 @@ describe('Mark mastered', () => {
   it('sends the picked stage', async () => {
     cardLadderAdminApi.markMastered.mockResolvedValue(ok({ learnerId: 'learner_a', wordId: 'word_1', word: {} }));
     mount();
-    const row = (await screen.findByText('사과')).closest('tr');
+    const row = (await screen.findByText('사과')).closest('.teacher-card-ladder__row');
+    fireEvent.click(within(row).getByRole('button', { name: 'Word controls' }));
     fireEvent.change(within(row).getByLabelText('Mastered stage for 사과'), { target: { value: '3' } });
     fireEvent.click(within(row).getByRole('button', { name: 'Mark 사과 mastered' }));
     await waitFor(() => expect(cardLadderAdminApi.markMastered).toHaveBeenCalledWith(
@@ -230,7 +236,8 @@ describe('Mark mastered', () => {
       .mockResolvedValueOnce(ok(payload({ words: [word1({ stage: 5 }), payload().words[1]] })));
     cardLadderAdminApi.reset.mockResolvedValue(ok({ learnerId: 'learner_a', wordId: 'word_1', word: {} }));
     mount();
-    const row = (await screen.findByText('사과')).closest('tr');
+    const row = (await screen.findByText('사과')).closest('.teacher-card-ladder__row');
+    fireEvent.click(within(row).getByRole('button', { name: 'Word controls' }));
     expect(within(row).getByLabelText('Mastered stage for 사과').value).toBe('2');
     // Any write re-reads the table (ReadingShelfPanel's contract); the stage
     // picker must follow the fresh server value, not the value it was
@@ -246,7 +253,8 @@ describe('Exclude / Include', () => {
   it('excluding sends excluded: true', async () => {
     cardLadderAdminApi.exclude.mockResolvedValue(ok({ learnerId: 'learner_a', wordId: 'word_1', word: {} }));
     mount();
-    const row = (await screen.findByText('사과')).closest('tr');
+    const row = (await screen.findByText('사과')).closest('.teacher-card-ladder__row');
+    fireEvent.click(within(row).getByRole('button', { name: 'Word controls' }));
     fireEvent.click(within(row).getByRole('button', { name: 'Exclude 사과' }));
     await waitFor(() => expect(cardLadderAdminApi.exclude).toHaveBeenCalledWith(
       expect.objectContaining({ learnerId: 'learner_a', deckId: 'language/korean/week-01-classroom', wordId: 'word_1', excluded: true }),
@@ -256,7 +264,8 @@ describe('Exclude / Include', () => {
   it('including sends excluded: false', async () => {
     cardLadderAdminApi.exclude.mockResolvedValue(ok({ learnerId: 'learner_a', wordId: 'word_2', word: {} }));
     mount();
-    const row = (await screen.findByText('배')).closest('tr');
+    const row = (await screen.findByText('배')).closest('.teacher-card-ladder__row');
+    fireEvent.click(within(row).getByRole('button', { name: 'Word controls' }));
     fireEvent.click(within(row).getByRole('button', { name: 'Include 배' }));
     await waitFor(() => expect(cardLadderAdminApi.exclude).toHaveBeenCalledWith(
       expect.objectContaining({ learnerId: 'learner_a', deckId: 'language/korean/week-01-classroom', wordId: 'word_2', excluded: false }),
@@ -269,7 +278,7 @@ describe('Re-grade', () => {
     const confirmSpy = stubConfirm(true);
     cardLadderAdminApi.regrade.mockResolvedValue(ok({ learnerId: 'learner_a', wordId: 'word_1', day: '2026-09-18', itemId: 'item_1', regraded: {} }));
     mount();
-    const row = (await screen.findByText('사과')).closest('tr');
+    const row = (await screen.findByText('사과')).closest('.teacher-card-ladder__row');
     fireEvent.click(within(row).getByRole('button', { name: /sagwa/ }));
     fireEvent.click(within(row).getByRole('button', { name: 'Pass 사과 answer sagwa' }));
     await waitFor(() => expect(cardLadderAdminApi.regrade).toHaveBeenCalledWith(
@@ -287,7 +296,7 @@ describe('Re-grade', () => {
     const confirmSpy = stubConfirm(true);
     cardLadderAdminApi.regrade.mockResolvedValue(ok({ learnerId: 'learner_a', wordId: 'word_1', day: '2026-09-18', itemId: 'item_1', regraded: {} }));
     mount();
-    const row = (await screen.findByText('사과')).closest('tr');
+    const row = (await screen.findByText('사과')).closest('.teacher-card-ladder__row');
     fireEvent.click(within(row).getByRole('button', { name: /sagwa/ }));
     fireEvent.click(within(row).getByRole('button', { name: 'Fail 사과 answer sagwa' }));
     expect(confirmSpy).toHaveBeenCalled();
@@ -299,7 +308,7 @@ describe('Re-grade', () => {
   it('declining the confirmation never calls the write', async () => {
     stubConfirm(false);
     mount();
-    const row = (await screen.findByText('사과')).closest('tr');
+    const row = (await screen.findByText('사과')).closest('.teacher-card-ladder__row');
     fireEvent.click(within(row).getByRole('button', { name: /sagwa/ }));
     fireEvent.click(within(row).getByRole('button', { name: 'Fail 사과 answer sagwa' }));
     expect(cardLadderAdminApi.regrade).not.toHaveBeenCalled();
@@ -314,7 +323,7 @@ describe('Re-grade', () => {
     })));
     cardLadderAdminApi.regrade.mockResolvedValue(ok({ learnerId: 'learner_a', wordId: 'word_1', day: '2026-09-18', itemId: 'item_1', regraded: {} }));
     mount();
-    const row = (await screen.findByText('사과')).closest('tr');
+    const row = (await screen.findByText('사과')).closest('.teacher-card-ladder__row');
     fireEvent.click(within(row).getByRole('button', { name: /sagwaa/ }));
     fireEvent.click(within(row).getByRole('button', { name: 'Fail 사과 answer sagwaa' }));
     expect(confirmSpy).not.toHaveBeenCalled();
@@ -328,7 +337,7 @@ describe('Re-grade', () => {
       })],
     })));
     mount();
-    const row = (await screen.findByText('사과')).closest('tr');
+    const row = (await screen.findByText('사과')).closest('.teacher-card-ladder__row');
     fireEvent.click(within(row).getByRole('button', { name: /Don.t know/ }));
     expect(within(row).queryByRole('button', { name: /^(Pass|Fail) / })).toBeNull();
   });
@@ -337,7 +346,7 @@ describe('Re-grade', () => {
     stubConfirm(true);
     cardLadderAdminApi.regrade.mockResolvedValue(fail('That answer could not be re-graded.'));
     mount();
-    const row = (await screen.findByText('사과')).closest('tr');
+    const row = (await screen.findByText('사과')).closest('.teacher-card-ladder__row');
     fireEvent.click(within(row).getByRole('button', { name: /sagwa/ }));
     fireEvent.click(within(row).getByRole('button', { name: 'Pass 사과 answer sagwa' }));
     expect(await within(row).findByText('That answer could not be re-graded.')).toBeTruthy();
@@ -382,7 +391,7 @@ describe('Tuning', () => {
     const section = (await screen.findByRole('region', { name: 'Tuning' }));
     // The region renders a commit before its fetch effect runs (failed in 39ms).
     await waitFor(() => expect(cardLadderAdminApi.tuning).toHaveBeenCalledWith('learner_a', 'language/korean/week-01-classroom', 'teacher_1'));
-    const newPerDay = (await within(section).findByText('batch.newPerDay', { selector: 'td' })).closest('tr');
+    const newPerDay = (await within(section).findByRole('heading', { name: 'New words per day' })).closest('li');
     expect(within(newPerDay).getByText('3')).toBeTruthy();
     expect(within(newPerDay).getByText('4')).toBeTruthy();
     expect(within(section).getAllByText(/stuck/i).length).toBeGreaterThan(0);

@@ -4,15 +4,12 @@ import SchoolApp from "./SchoolApp.jsx";
 import { parseSchoolPath } from "./schoolPathModel.js";
 import { schoolApi } from "./schoolApi.js";
 
-// Spy on the schoolLog facade so the launch-refused path (F12) is directly
-// observable, not just inferred from the rendered panel.
-const surfaceLogMock = vi.fn();
 vi.mock("./schoolLog.js", () => ({
   schoolLog: {
     profile: vi.fn(), session: vi.fn(), answer: vi.fn(), answerError: vi.fn(),
     bank: vi.fn(), nav: vi.fn(), home: vi.fn(), materials: vi.fn(), materialsError: vi.fn(),
     print: vi.fn(), typing: vi.fn(), player: vi.fn(),
-    surface: (...a) => surfaceLogMock(...a),
+    surface: vi.fn(),
     feedback: vi.fn(), feedbackError: vi.fn(), standing: vi.fn(), standingError: vi.fn(),
   },
 }));
@@ -287,12 +284,11 @@ beforeEach(() => {
   // (below) overrides both with a resolved surface + a 'render' verdict.
   surfaceProfileMock.mockReset().mockResolvedValue({ ok: false, status: 404, data: { error: 'surface-profile-unresolved' } });
   certificationMock.mockReset().mockResolvedValue({ ok: true, status: 200, data: [] });
-  surfaceLogMock.mockReset();
 });
 
 describe('authored learning Catalog', () => {
   it('opens a generic Catalog hierarchy and asks who is studying before tracked work', async () => {
-    learningCatalogsMock.mockResolvedValueOnce({ ok: true, status: 200, data: {
+    learningCatalogsMock.mockResolvedValue({ ok: true, status: 200, data: {
       schema: 'school.catalog-index/v1', catalogs: [{
         schema: 'school.catalog/v1', catalogId: 'core', title: 'Core', subjects: [{
           subjectId: 'quant', title: 'Quantitative', courses: [{ courseId: 'rates', title: 'Rates', units: [{
@@ -301,7 +297,7 @@ describe('authored learning Catalog', () => {
         }],
       }],
     } });
-    learningLessonMock.mockResolvedValueOnce({ ok: true, status: 200, data: {
+    learningLessonMock.mockResolvedValue({ ok: true, status: 200, data: {
       schema: 'school.learning-lesson/v1',
       context: { catalog: { catalogId: 'core' }, subject: { subjectId: 'quant' }, course: { courseId: 'rates' }, unit: { unitId: 'intro' } },
       lesson: { lessonId: 'unit-rate', title: 'Unit rates', modules: [{
@@ -324,15 +320,22 @@ describe('authored learning Catalog', () => {
     for (const label of ['Core', 'Quantitative', 'Rates', 'Introduction', 'Unit rates']) {
       fireEvent.click(await screen.findByRole('button', { name: new RegExp(label, 'i') }));
     }
-    // The lesson header carries the row-level full/partial badge for this surface.
-    expect(await screen.findByText('Full')).toBeInTheDocument();
-    fireEvent.click(await screen.findByRole('button', { name: /Check it/ }));
+    const check = await screen.findByRole('button', { name: /Check it/ });
+    await waitFor(() => expect(check).toBeEnabled());
+    fireEvent.click(check);
     expect(await screen.findByRole('dialog')).toBeInTheDocument();
     fireEvent.click(screen.getByText('Alpha'));
     expect(await screen.findByText('A unit rate?')).toBeInTheDocument();
+    const answer = screen.getByRole('button', { name: 'Yes' });
+    fireEvent.click(answer);
+    fireEvent.click(answer);
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue', exact: true }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue lesson' }));
+    expect(await screen.findByRole('heading', { name: 'Unit rates' })).toBeInTheDocument();
+    expect(learningLessonMock).toHaveBeenLastCalledWith(expect.objectContaining({ lessonId: 'unit-rate' }), 'kid1');
   });
 
-  it('a catalog module launch is refused (fail closed) when this surface never certified it', async () => {
+  it('keeps catalogue activities unavailable when the screen profile does not resolve', async () => {
     // Default beforeEach mocks: surfaceProfile ok:false -> no surfaceId ->
     // LearningCatalogBrowser never fetches certification -> an empty verdict
     // map -> moduleLaunchAllowed refuses every moduleId, including this one.
@@ -360,17 +363,13 @@ describe('authored learning Catalog', () => {
     for (const label of ['Core', 'Quantitative', 'Rates', 'Introduction', 'Unit rates']) {
       fireEvent.click(await screen.findByRole('button', { name: new RegExp(label, 'i') }));
     }
-    expect(screen.queryByText('Full')).toBeNull();
-    expect(screen.queryByText('Partial')).toBeNull();
-    fireEvent.click(await screen.findByRole('button', { name: /Check it/ }));
-    // Tracked module: still asks who's studying (identity gate is unaffected).
-    expect(await screen.findByRole('dialog')).toBeInTheDocument();
-    fireEvent.click(screen.getByText('Alpha'));
-    // Refused: the learning_unsupported panel, not the probe question.
-    expect(await screen.findByText(/needs a capability that is not installed/i)).toBeInTheDocument();
+    const check = await screen.findByRole('button', { name: /Check it/ });
+    expect(check).toBeDisabled();
+    expect(screen.getByText('This screen isn’t set up to open lesson activities.')).toBeInTheDocument();
+    fireEvent.click(check);
+    expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.queryByText('A unit rate?')).toBeNull();
-    // F12: the refusal is logged with the moduleId that was refused.
-    expect(surfaceLogMock).toHaveBeenCalledWith('launch-refused', expect.objectContaining({ moduleId: 'check' }));
+    expect(certificationMock).not.toHaveBeenCalled();
   });
 
   it('a failed catalog quiz opens the adaptive tutor session minted from that attempt', async () => {
@@ -414,7 +413,7 @@ describe('authored learning Catalog', () => {
     fireEvent.click(wrongChoice);
     fireEvent.click(wrongChoice); // confirm wrong answer -> fails the 80% bar
     fireEvent.click(await screen.findByRole('button', { name: /next/i }));
-    expect(await screen.findByTestId('quiz-passbar')).toHaveTextContent(/passing is 80%/);
+    expect(await screen.findByTestId('quiz-passbar')).toHaveTextContent(/Pass mark 80%/);
     fireEvent.click(await screen.findByTestId('open-tutor'));
     // The quiz hands off to the exact server-minted remediation session.
     expect(screen.queryByTestId('quiz-summary')).toBeNull();
@@ -453,7 +452,9 @@ describe('authored learning Catalog', () => {
     for (const label of ['Core', 'Quantitative', 'Rates', 'Introduction', 'Unit rates']) {
       fireEvent.click(await screen.findByRole('button', { name: new RegExp(label, 'i') }));
     }
-    fireEvent.click(await screen.findByRole('button', { name: /Rate drill/ }));
+    const drill = await screen.findByRole('button', { name: /Rate drill/ });
+    await waitFor(() => expect(drill).toBeEnabled());
+    fireEvent.click(drill);
     expect(await screen.findByRole('dialog')).toBeInTheDocument();
     fireEvent.click(screen.getByText('Alpha'));
     schoolApi.answer.mockResolvedValueOnce({ ok: true, status: 200, data: { correct: false, expected: 'Yes', attemptId: 'a1' } });
@@ -461,7 +462,7 @@ describe('authored learning Catalog', () => {
     fireEvent.click(wrongChoice);
     fireEvent.click(wrongChoice);
     fireEvent.click(await screen.findByRole('button', { name: /next/i }));
-    expect(await screen.findByTestId('quiz-passbar')).toHaveTextContent(/passing is 80%/);
+    expect(await screen.findByTestId('quiz-passbar')).toHaveTextContent(/Pass mark 80%/);
     const opens = schoolApi.openSession.mock.calls.length;
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     await waitFor(() => expect(schoolApi.openSession.mock.calls.length).toBe(opens + 1));
@@ -514,7 +515,7 @@ describe('SchoolApp home — the subject wall', () => {
     // advocacy) — a dead tap with no caption reads as "broken" to a child.
     const science = screen.getByText('Science & Nature').closest('button');
     expect(science).toBeDisabled();
-    expect(within(science).getByText('Nothing here yet')).toBeInTheDocument();
+    expect(within(science).getByText('No activities yet')).toBeInTheDocument();
     // Unclaimed: no header sign-in chip — the panel's face row is the claim
     // affordance (their face appears there instead). Kids only: adults claim
     // via the launch-prompt picker, not the panel.
@@ -661,7 +662,7 @@ describe('SchoolApp bank flows (via the Library)', () => {
     await screen.findByText('Caps');
     fireEvent.click(within(cardFor('Caps')).getByRole('button', { name: /quiz/i }));
     await screen.findByRole('dialog');
-    fireEvent.click(screen.getByLabelText(/close/i)); // ✕ -> cancel, not guest
+    fireEvent.click(screen.getByRole('button', { name: 'Close', exact: true })); // ✕ -> cancel, not guest
 
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.queryByText(/sign in to take this one/i)).toBeNull();
@@ -694,7 +695,7 @@ describe('SchoolApp bank flows (via the Library)', () => {
     await screen.findByText('Animals');
     fireEvent.click(within(cardFor('Animals')).getByRole('button', { name: /quiz/i }));
     await screen.findByRole('dialog');
-    fireEvent.click(screen.getByLabelText(/close/i)); // ✕ -> cancel, not guest
+    fireEvent.click(screen.getByRole('button', { name: 'Close', exact: true })); // ✕ -> cancel, not guest
 
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.queryByText('WA?')).toBeNull();
@@ -759,7 +760,7 @@ describe('SchoolApp materials flows', () => {
     await tapMaterial('Bill Nye');
     fireEvent.click(await screen.findByText('Air'));
     await screen.findByRole('dialog');
-    fireEvent.click(screen.getByLabelText(/close/i)); // ✕ -> cancel, not guest
+    fireEvent.click(screen.getByRole('button', { name: 'Close', exact: true })); // ✕ -> cancel, not guest
 
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.queryByText(/sign in for courses/i)).toBeNull();

@@ -586,7 +586,7 @@ describe('wave-2 mutations', () => {
     mount(<QueueView kids={KIDS} onChanged={onChanged} />);
     await waitFor(() => expect(screen.getByText(/US State Capitals/)).toBeTruthy());
     await waitForClaim();
-    act(() => { fireEvent.click(screen.getByRole('button', { name: 'Approve' })); });
+    act(() => { fireEvent.click(screen.getByRole('button', { name: 'Approve and print' })); });
     await waitFor(() => expect(schoolApi.printApprove).toHaveBeenCalledWith('pr_1',
       { approver: 'teacher_1' }));
     await waitFor(() => expect(schoolApi.printPending.mock.calls.length).toBeGreaterThan(1));
@@ -600,7 +600,7 @@ describe('wave-2 mutations', () => {
     ]));
     const onChanged = vi.fn();
     mount(<QueueView kids={KIDS} onChanged={onChanged} />);
-    await waitFor(() => expect(screen.getByText(/bank authored/)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/bank available/i)).toBeTruthy());
     await waitForClaim();
     act(() => { fireEvent.click(screen.getByRole('button', { name: 'Dismiss…' })); });
     // Reason empty -> the confirm stays disabled; the child is never told nothing.
@@ -639,6 +639,6 @@ describe('advocacy wave 6A', () => {
     mount(<QueueView kids={KIDS} />);
     await waitFor(() => expect(screen.getByText(/Marking guide: Full credit/)).toBeTruthy());
     expect(screen.getByText(/written answer needs a human mark/)).toBeTruthy();
-    expect(screen.getByText(/waiting 3h/)).toBeTruthy();
+    expect(screen.getByText(/waiting 3h/i)).toBeTruthy();
   });
 });

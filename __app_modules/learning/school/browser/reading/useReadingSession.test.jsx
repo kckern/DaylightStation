@@ -31,7 +31,7 @@ const SUMMARY = {
 
 let calls;
 
-function stubFetch({ summary = SUMMARY, readOk = true, session = null, readNext = null } = {}) {
+function stubFetch({ summary = SUMMARY, readOk = true, endOk = true, session = null, readNext = null } = {}) {
   calls = [];
   let sessionReads = 0;
   vi.stubGlobal('fetch', vi.fn((url, opts) => {
@@ -42,6 +42,9 @@ function stubFetch({ summary = SUMMARY, readOk = true, session = null, readNext 
     }
     if (href.includes('/reading/session/ack')) {
       return Promise.resolve({ ok: true, status: 200, json: async () => ({ ok: true }) });
+    }
+    if (href.includes('/reading/session/end')) {
+      return Promise.resolve({ ok: endOk, status: endOk ? 200 : 503, json: async () => ({ ok: endOk }) });
     }
     if (href.includes('/reading/session?')) {
       const snapshot = typeof session === 'function' ? session(sessionReads++) : session;
@@ -293,7 +296,12 @@ describe('useReadingSession — playback', () => {
     expect(result.current.view).toBe('winding-down');
     // Nothing has happened to the room yet — there is still time to say no.
     expect(posted('/reading/session/end')).toHaveLength(0);
-    await act(async () => { vi.advanceTimersByTime(20_000); });
+    expect(result.current.windDownSeconds).toBe(20);
+    await act(async () => { vi.advanceTimersByTime(19_000); });
+    expect(result.current.windDownSeconds).toBe(1);
+    expect(posted('/reading/session/end')).toHaveLength(0);
+    await act(async () => { vi.advanceTimersByTime(1_000); });
+    expect(result.current.windDownSeconds).toBe(0);
     expect(posted('/reading/session/end')[0].body).toMatchObject({ reason: 'day-done' });
   });
 
@@ -304,8 +312,20 @@ describe('useReadingSession — playback', () => {
     await act(async () => { vi.advanceTimersByTime(9000); });
     await act(async () => { h.handler({ event: 'book-selected', learnerId: 'user_5', contentId: 'plex:2' }); });
     expect(result.current.view).not.toBe('winding-down');
+    expect(result.current.windDownSeconds).toBeNull();
     await act(async () => { vi.advanceTimersByTime(20_000); });
     expect(posted('/reading/session/end')).toHaveLength(0);
+  });
+
+  it('exposes a failure when the room refuses to close after the countdown', async () => {
+    stubFetch({ summary: { ...SUMMARY, doneToday: true }, endOk: false });
+    const { result } = await mountAndPick();
+    await act(async () => { await result.current.notePlaybackCompleted(); });
+    await act(async () => { vi.advanceTimersByTime(9000); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+    expect(result.current.windDownSeconds).toBe(0);
+    expect(result.current.windDownFailed).toBe(true);
+    expect(posted('/reading/session/end')).toHaveLength(1);
   });
 
   it('carries the title the info lookup found onto the recorded read', async () => {

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { TouchButton } from "../../../../../../../../frontend/src/lib/ui/index.js";
+import { SchoolButton } from "../../../../portal/SchoolButton.jsx";
 import Icon from "../../../../home/icons/Icon.jsx";
 import { FitText } from "../FitText.jsx";
 import { playClip } from "../cardLadderAudio.js";
@@ -22,19 +22,20 @@ function LookStep({ item, langs, resolveAssetUrl, onRespond, busy, onLayout }) {
   useEffect(() => { if (audio) playClip(audio, 'term', { trigger: 'auto' }); }, [item.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const next = () => { if (!busy) onRespond({ done: true }); };
   const hear = () => audio && playClip(audio, 'term');
-  useCardLadderKeys({ ' ': next, enter: next, tab: hear, h: hear });
+  useCardLadderKeys({ ' ': next, enter: next, f2: hear, h: hear });
   return (
     <section className="wl-item wl-look" aria-label="Look">
+      <h2 className="wl-instruction">Look at the word and its meaning</h2>
       <div className={`wl-card wl-look__card${image && imageOk ? ' has-picture' : ''}`}>
         {image && imageOk && <img className="wl-card__picture" src={image} alt={word.gloss ?? ''} onError={() => setImageOk(false)} />}
         <div className="wl-look__words">
-          <FitText role="term" text={word.term ?? ''} lang={langs.target} onFit={onLayout} />
-          <FitText role="gloss" text={word.gloss ?? ''} lang={langs.anchor} />
+          <div className="wl-look__term"><FitText role="term" text={word.term ?? ''} lang={langs.target} onFit={onLayout} /></div>
+          <div className="wl-look__meaning"><FitText role="gloss" text={word.gloss ?? ''} lang={langs.anchor} /></div>
         </div>
       </div>
       <div className="wl-controls">
-        {audio && <TouchButton variant="secondary" keyHint="Tab" onClick={hear}><Icon name="volume" /> Hear it</TouchButton>}
-        <TouchButton variant="primary" keyHint="Space" disabled={busy} onClick={next}>Next</TouchButton>
+        {audio && <SchoolButton variant="secondary" density="compact" keyHint="F2" onClick={hear}><Icon name="volume" /> Hear it</SchoolButton>}
+        <SchoolButton className="wl-drill__forward" density="compact" keyHint="Space" disabled={busy} onClick={next}>Next</SchoolButton>
       </div>
     </section>
   );
@@ -47,7 +48,7 @@ function UnknownStep({ onRespond, busy }) {
   return (
     <section className="wl-item" aria-label="Step not ready">
       <p className="wl-verdict">This step isn&apos;t ready on this screen yet.</p>
-      <div className="wl-controls"><TouchButton variant="primary" keyHint="Space" disabled={busy} onClick={advance}>Continue</TouchButton></div>
+      <div className="wl-controls"><SchoolButton className="wl-drill__forward" density="compact" keyHint="Space" disabled={busy} onClick={advance}>Continue</SchoolButton></div>
     </section>
   );
 }
@@ -60,12 +61,12 @@ function UnknownStep({ onRespond, busy }) {
  * that already renders that task.
  */
 export default function DrillItem({
-  item, langs, resolveAssetUrl, onRespond, result = null, pending = false, onContinue, busy = false,
+  item, langs, resolveAssetUrl, onRespond, result = null, pending = false, onContinue, busy = false, saveFailed = false,
   api, sittingId, userId, stageRef = null, onLayout,
 }) {
   const { step } = item;
   const term = HIDES_TERM.has(step) ? null : item.word?.term ?? null;
-  const common = { item, langs, resolveAssetUrl, onRespond, result, onContinue, busy, onLayout };
+  const common = { item, langs, resolveAssetUrl, onRespond, result, onContinue, busy, saveFailed, onLayout };
   let body;
   if (step === 'look') body = <LookStep {...common} />;
   else if (step === 'copy') body = <TypedItem {...common} mode="copy" />;
@@ -89,9 +90,11 @@ export default function DrillItem({
   return (
     <section className="wl-drill" aria-label="Drill">
       <header className="wl-drill__header">
-        <p className="wl-drill__title">
-          Practising{term ? <> <span lang={langs.target}>{term}</span></> : ' a word'}
-        </p>
+        {step !== 'look' && (
+          <p className="wl-drill__title">
+            Practising{term ? <> <span lang={langs.target}>{term}</span></> : ' a word'}
+          </p>
+        )}
         <p className="wl-drill__steps">
           <span className="wl-drill__dots" aria-hidden="true">
             {Array.from({ length: of }, (_, i) => <span key={i} className={`wl-drill__dot${i < item.at - 1 ? ' is-done' : ''}${i === item.at - 1 ? ' is-current' : ''}`} />)}

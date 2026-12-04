@@ -187,7 +187,8 @@ describe('SchoolMatrix — scoped to one learner (the Courses tab)', () => {
     await waitFor(() => expect(screen.getByTestId('school-matrix')).toBeInTheDocument());
     expect(screen.getByRole('heading', { name: 'Enroll User_4 in courses' })).toBeInTheDocument();
     expect(screen.queryByText('The whole school')).toBeNull();
-    expect(screen.getAllByRole('columnheader').map((th) => th.textContent)).toEqual(['Course', 'User_4']);
+    expect(screen.queryByRole('table')).toBeNull();
+    expect(screen.getByRole('button', { name: 'User_4, Math Fractions' })).toBeInTheDocument();
   });
 
   it('keeps school-wide notes off a single learner\'s grid', async () => {
@@ -199,7 +200,7 @@ describe('SchoolMatrix — scoped to one learner (the Courses tab)', () => {
     // "not this child", which the — cells already say.
     expect(screen.queryByTestId('matrix-unenrolled')).toBeNull();
     expect(document.querySelector('.is-unenrolled')).toBeNull();
-    expect(screen.getByText(/Tap a — to enroll User_4/)).toBeInTheDocument();
+    expect(screen.getAllByText('No published syllabus').length).toBeGreaterThan(0);
   });
 
   it('opens the drawer on the learner from the roster', async () => {

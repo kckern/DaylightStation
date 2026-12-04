@@ -56,7 +56,7 @@ function FrozenRecord({ learnerId, periodId, titles }) {
   );
 }
 
-export default function FrozenHistory({ learnerId, refreshKey = 0 }) {
+export default function FrozenHistory({ learnerId, periods = [], refreshKey = 0 }) {
   const schoolApi = useSchoolApi();
   const [openPeriodId, setOpenPeriodId] = useState(null);
   const actorName = useActorName();
@@ -71,21 +71,27 @@ export default function FrozenHistory({ learnerId, refreshKey = 0 }) {
     <>
       <PanelFrame title="Closed periods" state={frozen.state} retry={frozen.retry} emptyCopy="No periods closed yet.">
         <ul className="teacher-frozen">
-          {(Array.isArray(frozen.data) ? frozen.data : []).map((rec) => (
-            <li key={rec.periodId} className="teacher-frozen__row">
-              <SchoolButton variant="plain"
-                type="button"
-                className="teacher-frozen__toggle"
-                onClick={() => setOpenPeriodId((cur) => (cur === rec.periodId ? null : rec.periodId))}
-              >
-                <span className="teacher-frozen__period">{rec.period?.label ?? 'Academic period'}</span>
-                <span className="teacher-frozen__meta">
-                  FROZEN — Closed by {actorName(rec.closedBy)}{rec.closedAt ? ` on ${teacherDate(rec.closedAt)}` : ''}
-                </span>
-              </SchoolButton>
-              {openPeriodId === rec.periodId && <FrozenRecord learnerId={learnerId} periodId={rec.periodId} titles={titles} />}
-            </li>
-          ))}
+          {(Array.isArray(frozen.data) ? frozen.data : []).map((rec) => {
+            const label = rec.period?.label ?? periods.find((period) => period.periodId === rec.periodId)?.label ?? rec.periodId;
+            const expanded = openPeriodId === rec.periodId;
+            return (
+              <li key={rec.periodId} className="teacher-frozen__row">
+                <SchoolButton variant="secondary" type="button" className="teacher-frozen__toggle"
+                  aria-expanded={expanded}
+                  onClick={() => setOpenPeriodId(expanded ? null : rec.periodId)}>
+                  <span className="teacher-frozen__period">{label} · Saved report</span>
+                  <span className="teacher-frozen__meta">
+                    Closed by {actorName(rec.closedBy)}{rec.closedAt ? ` on ${teacherDate(rec.closedAt)}` : ''}
+                  </span>
+                </SchoolButton>
+                <a className="teacher-pdf-pill" target="_blank" rel="noreferrer"
+                  href={`/api/v1/school/report-card/frozen?learnerId=${encodeURIComponent(learnerId)}&periodId=${encodeURIComponent(rec.periodId)}&format=pdf`}>
+                  PDF · Saved report · {label}
+                </a>
+                {expanded && <FrozenRecord learnerId={learnerId} periodId={rec.periodId} titles={titles} />}
+              </li>
+            );
+          })}
         </ul>
       </PanelFrame>
       {/* A supersede archives rather than destroys — School Operations' System

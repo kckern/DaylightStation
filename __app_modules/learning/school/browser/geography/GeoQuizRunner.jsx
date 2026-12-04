@@ -1,3 +1,4 @@
+import { SchoolActivityFrame } from '../portal/SchoolActivityFrame.jsx';
 import { SchoolButton } from '../portal/SchoolButton.jsx';
 /**
  * Geography drill: server-graded (like QuizRunner) AND resurfacing (like
@@ -23,7 +24,15 @@ const ITEM_COMPONENTS = {
   multiple_choice: MultipleChoiceItem,
 };
 
-export default function GeoQuizRunner({ bank, onExit }) {
+export default function GeoQuizRunner(props) {
+  return (
+    <SchoolActivityFrame layout="focus" className="school-runner-frame">
+      <GeoQuizContent {...props} />
+    </SchoolActivityFrame>
+  );
+}
+
+function GeoQuizContent({ bank, onExit }) {
   const {
     sessionId, submit, openFailed, sessionLost, unsaved,
   } = useGradedSession({ bank, mode: 'drill', onExit });
@@ -88,7 +97,7 @@ export default function GeoQuizRunner({ bank, onExit }) {
       <div className="school-runner school-runner--error" data-testid="geo-open-failed">
         <h2>{bank.title}</h2>
         <p>That one wouldn&rsquo;t open. Tell a grown-up, or try again in a bit.</p>
-        <SchoolButton variant="plain" type="button" className="school-runner__done" onClick={onExit}>Back</SchoolButton>
+        <SchoolButton variant="secondary" type="button" onClick={onExit}>Back</SchoolButton>
       </div>
     );
   }
@@ -99,7 +108,7 @@ export default function GeoQuizRunner({ bank, onExit }) {
       <div className="school-runner school-runner--error" data-testid="session-lost">
         <h2>{bank.title}</h2>
         <p>Your drill took a long break and timed out. Your finished answers are saved — start again to keep going.</p>
-        <SchoolButton variant="plain" type="button" className="school-runner__done" onClick={onExit}>Back</SchoolButton>
+        <SchoolButton variant="secondary" type="button" onClick={onExit}>Back</SchoolButton>
       </div>
     );
   }
@@ -115,10 +124,12 @@ export default function GeoQuizRunner({ bank, onExit }) {
               ? 'You mastered the whole set!'
               : 'Good work — the tricky ones will still be here next time.'}
         </p>
-        <p className="school-runner__score">Mastered {mastered} / {total}</p>
-        <p className="school-runner__hint">first try {firstTry}</p>
-        {skipped > 0 && <p className="school-runner__skipped" data-testid="geo-skipped">{skipped} skipped for now</p>}
-        <SchoolButton variant="plain" type="button" className="school-runner__done" onClick={onExit}>Done</SchoolButton>
+        <div className="school-runner__result">
+          <p className="school-runner__score">Mastered {mastered} / {total}</p>
+          <p className="school-runner__hint">{firstTry} correct on the first try</p>
+          {skipped > 0 && <p className="school-runner__skipped" data-testid="geo-skipped">{skipped} skipped for now</p>}
+        </div>
+        <SchoolButton variant="primary" type="button" onClick={onExit}>Done</SchoolButton>
       </div>
     );
   }
@@ -138,8 +149,10 @@ export default function GeoQuizRunner({ bank, onExit }) {
       <div className="school-runner school-runner--error" data-testid="geo-bad-item">
         <h2>{bank.title}</h2>
         <p>This one won&rsquo;t load right. Tell a grown-up what happened.</p>
-        <SchoolButton variant="plain" type="button" className="school-runner__done" onClick={skip}>Skip it</SchoolButton>
-        <SchoolButton variant="plain" type="button" className="school-runner__done" onClick={onExit}>Stop</SchoolButton>
+        <div className="school-runner__summary-actions">
+          <SchoolButton variant="secondary" type="button" onClick={skip}>Skip it</SchoolButton>
+          <SchoolButton variant="plain" type="button" onClick={onExit}>Stop</SchoolButton>
+        </div>
       </div>
     );
   }
@@ -161,9 +174,9 @@ export default function GeoQuizRunner({ bank, onExit }) {
         </div>
       )}
       <ItemComponent key={`${card.id}:${missCount.current.get(card.id) ?? 0}`} item={card} onSubmit={onItemSubmit} verdict={verdict} />
-      {verdict && <SchoolButton variant="plain" type="button" className="school-runner__next" onClick={next}>Next</SchoolButton>}
+      {verdict && <SchoolButton variant="secondary" type="button" onClick={next}>Next</SchoolButton>}
       {canSkip && !verdict && (
-        <SchoolButton variant="plain" type="button" className="school-runner__skip" data-testid="geo-skip" onClick={skip}>
+        <SchoolButton variant="plain" type="button" data-testid="geo-skip" onClick={skip}>
           Skip this one for now
         </SchoolButton>
       )}

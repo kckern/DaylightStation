@@ -115,9 +115,9 @@ describe('the four bands, in the order the design puts them', () => {
   it('draws identity, evidence, state and danger — most used first, most consequential last', async () => {
     seed();
     mount();
-    await screen.findByRole('heading', { name: 'Identity', level: 3 });
+    await screen.findByRole('heading', { name: 'Book details', level: 3 });
     const headings = screen.getAllByRole('heading', { level: 3 }).map((node) => node.textContent);
-    expect(headings).toEqual(['Identity', 'What was read', 'State', 'Danger', 'History']);
+    expect(headings).toEqual(['Book details', 'Reading log', 'Status', 'Move or remove', 'Change history']);
   });
 
   it('names the book, its ISBN, its length and its mode', async () => {
@@ -163,7 +163,7 @@ describe('identity — the silent corrections', () => {
     fireEvent.change(await screen.findByLabelText('ISBN'), { target: { value: '9780000000002' } });
     fireEvent.click(screen.getByRole('radio', { name: 'minutes' }));
     fireEvent.change(screen.getByLabelText('Page count'), { target: { value: '200' } });
-    fireEvent.click(within(band('Identity')).getByRole('button', { name: 'Save the book' }));
+    fireEvent.click(within(band('Book details')).getByRole('button', { name: 'Save the book' }));
     await waitFor(() => expect(teacherWorkspaceApi.updateReading).toHaveBeenCalled());
     expect(teacherWorkspaceApi.updateReading).toHaveBeenCalledWith('learner_a', 'rd_1', expect.objectContaining({
       isbn: '9780000000002', progressMode: 'minutes', pageCount: 200, baseRevisionCount: 1,
@@ -174,7 +174,7 @@ describe('identity — the silent corrections', () => {
     seed();
     mount();
     fireEvent.change(await screen.findByLabelText('Page count'), { target: { value: 'about 200' } });
-    expect(within(band('Identity')).getByRole('button', { name: 'Save the book' }).disabled).toBe(true);
+    expect(within(band('Book details')).getByRole('button', { name: 'Save the book' }).disabled).toBe(true);
     expect(screen.getByText(/whole number of pages/)).toBeTruthy();
   });
 
@@ -182,7 +182,7 @@ describe('identity — the silent corrections', () => {
     seed();
     mount();
     fireEvent.change(await screen.findByLabelText('Page count'), { target: { value: '200' } });
-    const save = within(band('Identity')).getByRole('button', { name: 'Save the book' });
+    const save = within(band('Book details')).getByRole('button', { name: 'Save the book' });
     expect(save.disabled).toBe(false);
   });
 });
@@ -191,8 +191,8 @@ describe('what was read — one row per day of evidence', () => {
   it('lists the days newest first, with what each one recorded', async () => {
     seed();
     mount();
-    await screen.findByRole('heading', { name: 'What was read', level: 3 });
-    const rows = within(band('What was read')).getAllByRole('listitem');
+    await screen.findByRole('heading', { name: 'Reading log', level: 3 });
+    const rows = within(band('Reading log')).getAllByRole('listitem');
     expect(rows).toHaveLength(2);
     expect(rows[0].textContent).toMatch(/Sep 3/);
     expect(rows[0].textContent).toMatch(/page 84/);
@@ -272,11 +272,11 @@ describe('the five verbs that make a child’s record smaller', () => {
     mount();
     await screen.findByRole('radio', { name: 'Finished' });
     fireEvent.click(screen.getByRole('radio', { name: 'Reading' }));
-    const save = within(band('State')).getByRole('button', { name: 'Save the state' });
+    const save = within(band('Status')).getByRole('button', { name: 'Save the state' });
     expect(save.disabled).toBe(true);
     expect(screen.getByText(/stop counting as finished/)).toBeTruthy();
     fireEvent.change(screen.getByLabelText('Reason for the state change'), { target: { value: 'they were not done' } });
-    fireEvent.click(within(band('State')).getByRole('button', { name: 'Save the state' }));
+    fireEvent.click(within(band('Status')).getByRole('button', { name: 'Save the state' }));
     await waitFor(() => expect(teacherWorkspaceApi.updateReading).toHaveBeenCalled());
     expect(teacherWorkspaceApi.updateReading).toHaveBeenCalledWith('learner_a', 'rd_1', expect.objectContaining({
       status: 'reading', reason: 'they were not done',
@@ -338,7 +338,7 @@ describe('the five verbs that make a child’s record smaller', () => {
   it('will not delete the reading without a reason', async () => {
     seed();
     mount();
-    await screen.findByRole('heading', { name: 'Danger', level: 3 });
+    await screen.findByRole('heading', { name: 'Move or remove', level: 3 });
     expect(screen.getByRole('button', { name: 'Delete this reading' }).disabled).toBe(true);
     expect(screen.getByText(/everything logged against it will be destroyed/)).toBeTruthy();
   });
@@ -401,12 +401,12 @@ describe('a stale save is refused, never merged', () => {
     });
     mount();
     fireEvent.change(await screen.findByLabelText('Page count'), { target: { value: '200' } });
-    fireEvent.click(within(band('Identity')).getByRole('button', { name: 'Save the book' }));
+    fireEvent.click(within(band('Book details')).getByRole('button', { name: 'Save the book' }));
     expect(await screen.findByText(/reload and try again/)).toBeTruthy();
     // One attempt. A stale save is never replayed with a fresher count.
     expect(teacherWorkspaceApi.updateReading).toHaveBeenCalledTimes(1);
     // And nothing else can be written until the grown-up reloads.
-    expect(within(band('Identity')).getByRole('button', { name: 'Save the book' }).disabled).toBe(true);
+    expect(within(band('Book details')).getByRole('button', { name: 'Save the book' }).disabled).toBe(true);
     expect(screen.getByRole('button', { name: 'Reload this reading' })).toBeTruthy();
   });
 });
@@ -430,8 +430,8 @@ describe('history — every revision, and the undos that are honest', () => {
       baseRevisionCount: 2,
     });
     mount();
-    await screen.findByRole('heading', { name: 'History', level: 3 });
-    const rows = within(band('History')).getAllByRole('listitem');
+    await screen.findByRole('heading', { name: 'Change history', level: 3 });
+    const rows = within(band('Change history')).getAllByRole('listitem');
     expect(rows).toHaveLength(2);
     expect(rows[0].textContent).toMatch(/removed a day/);
     expect(rows[0].textContent).toMatch(/logged twice/);
@@ -549,7 +549,7 @@ describe('when the reading itself cannot be read', () => {
     });
     mount();
     expect(await screen.findByText(/Only a listed teacher can do this\./)).toBeTruthy();
-    expect(screen.queryByRole('heading', { name: 'Danger', level: 3 })).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Move or remove', level: 3 })).toBeNull();
     expect(screen.queryAllByRole('textbox')).toHaveLength(0);
   });
 
@@ -557,6 +557,6 @@ describe('when the reading itself cannot be read', () => {
     teacherWorkspaceApi.readingDetail.mockResolvedValue(ok({ learnerId: 'learner_a' }));
     mount();
     await waitFor(() => expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy());
-    expect(screen.queryByRole('heading', { name: 'Identity', level: 3 })).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Book details', level: 3 })).toBeNull();
   });
 });

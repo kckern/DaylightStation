@@ -53,6 +53,10 @@ describe('recentScoreTitle', () => {
   it('falls back to the course for a worksheet with no unit', () => {
     expect(recentScoreTitle({ activityId: worksheet, learning: {} })).toBe('Come Follow Me OT 2026');
   });
+  it('gives assessments without activity identifiers a readable fallback', () => {
+    expect(recentScoreTitle({ activityKind: 'printed-worksheet' })).toBe('Printed Worksheet');
+    expect(recentScoreTitle({ assessmentId: 'opaque-session' })).toBe('Assessment');
+  });
   it('uses the last segment of a lesson path', () => {
     expect(recentScoreTitle({ learning: { lessonId: 'history/i-survived/01-alone-in-the-creek' } })).toBe('01 Alone In The Creek');
   });

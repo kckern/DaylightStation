@@ -1,3 +1,4 @@
+import { SchoolActivityFrame } from '../portal/SchoolActivityFrame.jsx';
 import { useSchoolApi } from '../runtime/useSchoolApi.js';
 import { SchoolButton } from '../portal/SchoolButton.jsx';
 /**
@@ -27,7 +28,15 @@ const answerText = (item) => (item.type === 'matching'
   ? item.pairs.map((p) => `${p.left} → ${p.right}`).join('\n')
   : item.answer);
 
-export default function FlashcardRunner({ bank, learning = null, onExit }) {
+export default function FlashcardRunner(props) {
+  return (
+    <SchoolActivityFrame layout="focus" className="school-runner-frame">
+      <FlashcardRunnerContent {...props} />
+    </SchoolActivityFrame>
+  );
+}
+
+function FlashcardRunnerContent({ bank, learning = null, onExit }) {
   const schoolApi = useSchoolApi();
   const { status, currentUser, isGuest } = useSchoolProfile();
   const [sessionId, setSessionId] = useState(null);
@@ -159,15 +168,17 @@ export default function FlashcardRunner({ bank, learning = null, onExit }) {
               ? 'Nice work — you finished the whole deck!'
               : 'You stuck with it to the very last card. That\u2019s how you learn.'}
         </p>
-        <p className="school-runner__score">{firstTry} / {bank.items.length}</p>
-        <p className="school-runner__hint">first try</p>
-        <p className="school-runner__cards-seen">{cardsSeen} cards seen</p>
+        <div className="school-runner__result">
+          <p className="school-runner__score">{firstTry} / {bank.items.length}</p>
+          <p className="school-runner__hint">first try</p>
+          <p className="school-runner__cards-seen">{cardsSeen} {cardsSeen === 1 ? 'card' : 'cards'} seen</p>
+        </div>
         {unrecordedCount > 0 && (
           <p className="school-runner__unrecorded-summary" data-testid="unrecorded-summary">
             {unrecordedCount} card{unrecordedCount === 1 ? '' : 's'} didn&rsquo;t save — tell a grown-up.
           </p>
         )}
-        <SchoolButton variant="plain" type="button" className="school-runner__done" onClick={onExit}>Done</SchoolButton>
+        <SchoolButton variant="primary" type="button" onClick={onExit}>Done</SchoolButton>
       </div>
     );
   }
@@ -179,7 +190,7 @@ export default function FlashcardRunner({ bank, learning = null, onExit }) {
       <div className="school-runner school-runner--error" data-testid="session-lost">
         <h2>{bank.title}</h2>
         <p>Your cards took a long break and timed out. Your finished answers are saved — start again to keep going.</p>
-        <SchoolButton variant="plain" type="button" className="school-runner__done" onClick={onExit}>Back</SchoolButton>
+        <SchoolButton variant="secondary" type="button" onClick={onExit}>Back</SchoolButton>
       </div>
     );
   }
@@ -189,7 +200,7 @@ export default function FlashcardRunner({ bank, learning = null, onExit }) {
       <div className="school-runner school-runner--error" data-testid="cards-open-failed">
         <h2>{bank.title}</h2>
         <p>That one wouldn&rsquo;t open. Tell a grown-up, or try again in a bit.</p>
-        <SchoolButton variant="plain" type="button" className="school-runner__done" onClick={onExit}>Back</SchoolButton>
+        <SchoolButton variant="secondary" type="button" onClick={onExit}>Back</SchoolButton>
       </div>
     );
   }
@@ -200,7 +211,7 @@ export default function FlashcardRunner({ bank, learning = null, onExit }) {
   if (!sessionId) {
     return (
       <div className="school-runner school-runner--cards" data-testid="cards-loading">
-        <p className="school-runner__loading">Loading…</p>
+        <p className="school-runner__loading" role="status">Loading…</p>
       </div>
     );
   }
@@ -225,15 +236,18 @@ export default function FlashcardRunner({ bank, learning = null, onExit }) {
         {revealed && <p className="school-card__answer" style={{ whiteSpace: 'pre-line' }}>{answerText(card)}</p>}
       </div>
       {!revealed
-        ? <SchoolButton variant="plain" type="button" className="school-runner__next" onClick={() => setRevealed(true)}>Show answer</SchoolButton>
+        ? <SchoolButton variant="primary" type="button" onClick={() => setRevealed(true)}>Show answer</SchoolButton>
         : (
-          <div className="school-runner__grades">
-            <SchoolButton variant="plain" type="button" className="school-runner__missed" disabled={grading} onClick={() => grade(false)}>Not yet</SchoolButton>
-            <SchoolButton variant="plain" type="button" className="school-runner__again-later" disabled={grading} onClick={showAgain}>
-              Show me again <span>(doesn&rsquo;t count)</span>
+          <>
+            <div className="school-runner__grades" role="group" aria-label="Grade your answer">
+              <SchoolButton variant="secondary" type="button" disabled={grading} onClick={() => grade(false)}>Not yet</SchoolButton>
+              <SchoolButton variant="secondary" type="button" disabled={grading} onClick={() => grade(true)}>Got it</SchoolButton>
+            </div>
+            <SchoolButton variant="plain" type="button" className="school-runner__text-action" disabled={grading} onClick={showAgain}>
+              <span className="school-runner__text-action-label">Show me again</span>
+              <span className="school-runner__text-action-note">(doesn&rsquo;t count)</span>
             </SchoolButton>
-            <SchoolButton variant="plain" type="button" className="school-runner__got" disabled={grading} onClick={() => grade(true)}>Got it</SchoolButton>
-          </div>
+          </>
         )}
     </div>
   );

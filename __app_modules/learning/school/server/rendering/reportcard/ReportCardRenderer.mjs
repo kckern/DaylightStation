@@ -4,8 +4,7 @@
  * through `documents/measure.mjs` + `layout.mjs` + `DocumentPdfRenderer.mjs`,
  * which exist to measure-then-place card-backed question sheets. A report
  * card has no bubbles, no card-id strip, and nothing a scanner ever reads;
- * pdfkit's own automatic text pagination (it adds a page mid-`.text()` call
- * once content would cross the bottom margin — see `LineWrapper`) is enough.
+ * course rows are measured before drawing so grades and labels stay together.
  *
  * Reuses the `documents/` theme (`documentPdfTheme.mjs`) for fonts/ink/page
  * geometry via `registerDocumentFonts`, and the same pinned-`CreationDate`
@@ -76,6 +75,7 @@ export function createReportCardPdfRenderer({ theme = documentPdfTheme, fontDir 
         size: 'letter',
         margin: theme.page.marginPt,
         autoFirstPage: false,
+        bufferPages: true,
         info: { CreationDate: PINNED_CREATION_DATE },
       });
       registerDocumentFonts(out, { theme, fontDir });
@@ -90,6 +90,17 @@ export function createReportCardPdfRenderer({ theme = documentPdfTheme, fontDir 
 
       out.addPage();
       drawReportCard(out, theme, report, { learnerName, mode });
+      const name = isNonEmptyString(learnerName) ? learnerName : labelize(report.learnerId);
+      const context = ['Report Card', name, report.period?.label ?? report.period?.periodId, mode.toUpperCase()].filter(Boolean).join(' · ');
+      for (let index = 1; index < pageCount; index += 1) {
+        out.switchToPage(index);
+        const { left, right, top } = out.page.margins;
+        const width = out.page.width - left - right;
+        const y = top - 22;
+        setFont(out, theme, 'bold', 9)
+          .text(context, left, y, { width: width - 54, ellipsis: true, height: 14 })
+          .text(`Page ${index + 1}`, left + width - 48, y, { width: 48, align: 'right', lineBreak: false });
+      }
       out.end();
     });
   };
@@ -202,14 +213,8 @@ function drawHeader(doc, theme, report, { learnerName, mode }) {
 
 function drawPolicyFootnote(doc, theme, report) {
   const text = `Course grading policy: ${report.courses?.[0]?.policy ?? COURSE_GRADE_POLICY} (best graded session per unit, averaged across attempted units). Generated ${formatTimestamp(report.generatedAt)}.`;
-  const left = theme.page.marginPt;
-  const width = theme.page.widthPt - 2 * theme.page.marginPt;
-  const y = theme.page.heightPt - theme.page.marginPt - 18;
-  const savedX = doc.x; const savedY = doc.y;
-  doc.save().font(theme.fonts.regular.name).fontSize(7).fillColor(theme.ink.muted)
-    .text(text, left, y, { width, align: 'left' })
-    .restore();
-  doc.x = savedX; doc.y = savedY;
+  doc.moveDown(0.6);
+  writeLine(doc, theme, text, { sizePt: 8, ink: 'muted', gapAfterPt: 0 });
 }
 
 function drawCourses(doc, theme, courses) {
@@ -229,29 +234,37 @@ function drawCourses(doc, theme, courses) {
     { label: 'Attempted', w: 0.14, align: 'right' },
     { label: 'Units', w: 0.14, align: 'right' },
   ];
-  const rowH = 18;
+  const heading = cols.map((c) => c.label);
+  const available = () => doc.page.height - doc.page.margins.bottom - doc.y;
   const drawRow = (cells, { bold = false } = {}) => {
     let x = left;
     const y = doc.y;
     doc.save().font(bold ? theme.fonts.bold.name : theme.fonts.regular.name).fontSize(10).fillColor(theme.ink.text);
-    cells.forEach((cell, i) => {
-      const colW = cols[i].w * width;
-      doc.text(String(cell), x + 2, y + 4, { width: colW - 8, align: cols[i].align, lineBreak: false });
-      x += colW;
+    const rowHeight = Math.max(18, doc.heightOfString(String(cells[0]), { width: cols[0].w * width - 8 }) + 8);
+    cells.slice(1).forEach((cell, index) => {
+      const colW = cols[index + 1].w * width;
+      x += cols[index].w * width;
+      doc.text(String(cell), x + 2, y + 4, { width: colW - 8, align: 'right', lineBreak: false });
     });
+    doc.text(String(cells[0]), left + 2, y + 4, { width: cols[0].w * width - 8 });
     doc.restore();
-    // pdfkit's text cursor inherits the LAST explicit x — reset both axes or
-    // every later writeLine renders far-right and clips at the page edge.
     doc.x = left;
-    doc.y = y + rowH;
+    doc.y = y + rowHeight;
     doc.save().lineWidth(0.5).strokeColor(theme.ink.rule)
       .moveTo(left, doc.y).lineTo(left + width, doc.y).stroke().restore();
   };
-  drawRow(cols.map((c) => c.label), { bold: true });
+  drawRow(heading, { bold: true });
   for (const course of courses) {
     const unitGrades = course.unitGrades ?? [];
+    const label = course.courseTitle ?? labelize(course.courseId);
+    const needed = setFont(doc, theme, 'regular', 10).heightOfString(label, { width: cols[0].w * width - 8 }) + 8;
+    if (Math.max(18, needed) > available()) {
+      doc.addPage();
+      sectionHeading(doc, theme, 'Courses (continued)');
+      drawRow(heading, { bold: true });
+    }
     drawRow([
-      labelize(course.courseId),
+      label,
       formatPercent(course.coursePercent),
       course.passedCount,
       course.attemptedCount,
@@ -294,7 +307,7 @@ function drawActiveDays(doc, theme, activeDays) {
   );
   const bySubject = activeDays?.bySubject ?? [];
   if (bySubject.length === 0) {
-    writeLine(doc, theme, 'No recorded activity this period.', { ink: 'muted', gapAfterPt: 4 });
+    writeLine(doc, theme, activeDays?.total > 0 ? 'No subject breakdown available.' : 'No recorded activity this period.', { ink: 'muted', gapAfterPt: 4 });
   } else {
     for (const { subjectId, days } of bySubject) {
       writeLine(doc, theme, `${subjectId}: ${days} day${days === 1 ? '' : 's'}`, { sizePt: 11, gapAfterPt: 3 });

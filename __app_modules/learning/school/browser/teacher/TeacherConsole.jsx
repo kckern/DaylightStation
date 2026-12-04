@@ -1,5 +1,6 @@
 import { useSchoolApi } from '../runtime/useSchoolApi.js';
 import { SchoolSurfaceProvider } from '../portal/SchoolSurface.jsx';
+import { SchoolActivityFrame } from '../portal/SchoolActivityFrame.jsx';
 import { SchoolButton } from '../portal/SchoolButton.jsx';
 /**
  * TeacherConsole — a route-driven adult operations workspace.
@@ -68,6 +69,15 @@ function TeacherShell({ PianoProgramsPanel }) {
   // or, from the phone rail (closed off-screen by then), the menu button.
   const logBookOpenerRef = useRef(null);
   const menuRef = useRef(null);
+  const railRef = useRef(null);
+  const mainRef = useRef(null);
+  const closeRail = useCallback(() => {
+    setRailOpen(false);
+    menuRef.current?.focus();
+  }, []);
+  useEffect(() => {
+    if (railOpen) railRef.current?.querySelector('button')?.focus();
+  }, [railOpen]);
   // An action, not a section: it opens over whatever page is showing. The
   // phone rail (and its scrim) sit above the sheet, so it closes first.
   const openLogBook = (event) => {
@@ -94,7 +104,12 @@ function TeacherShell({ PianoProgramsPanel }) {
     setRoute(next);
     setRailOpen(false);
     // A new page starts at its top; a replace (a canonicalized URL) does not move.
-    if (!replace) { try { window.scrollTo(0, 0); } catch { /* jsdom */ } }
+    if (!replace && mainRef.current) {
+      mainRef.current.scrollTop = 0;
+      if (menuRef.current?.offsetWidth && railRef.current?.contains(document.activeElement)) {
+        mainRef.current.focus({ preventScroll: true });
+      }
+    }
     teacherLog.nav('workspace', { kind: next.kind, section: next.section, learnerId: next.learnerId, sessionId: next.sessionId });
   }, []);
 
@@ -123,7 +138,10 @@ function TeacherShell({ PianoProgramsPanel }) {
   }, [initial, schoolApi]);
 
   useEffect(() => {
-    const onPop = () => setRoute(parseTeacherPath(window.location.pathname));
+    const onPop = () => {
+      setRoute(parseTeacherPath(window.location.pathname));
+      setRailOpen(false);
+    };
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
   }, []);
@@ -138,6 +156,7 @@ function TeacherShell({ PianoProgramsPanel }) {
   }, [route, navigate]);
 
   const learner = kids.find((kid) => kid.id === route.learnerId) ?? null;
+  const context = learner?.name ?? SECTION_LABEL[route.section] ?? (route.kind === 'not-found' ? 'Page not found' : route.kind === 'learner' ? 'Student record' : 'Session');
   const goGlobal = (section) => navigate(teacherSectionPath(section, route.base));
   const goLearner = (learnerId, section = 'day', detail = null) => navigate(teacherLearnerPath(learnerId, section, detail, route.base));
   const goSession = (sessionId, origin = {}) => navigate(teacherSessionPath(route.learnerId, sessionId, route.base, origin));
@@ -153,7 +172,11 @@ function TeacherShell({ PianoProgramsPanel }) {
     navigate(`${teacherDayPath(route.learnerId, nextDay, route.base)}${search ? `?${search}` : ''}`);
   };
 
-  if (status !== 'ready') return <div className="teacher-console-page"><div className="teacher-console teacher-console--loading">Loading teacher workspace…</div></div>;
+  if (status !== 'ready') return (
+    <div className="teacher-console-page">
+      <SchoolActivityFrame layout="focus"><p role="status">Loading teacher workspace…</p></SchoolActivityFrame>
+    </div>
+  );
 
   const noTeachers = !configured || teachers.length === 0;
   let view;
@@ -177,7 +200,7 @@ function TeacherShell({ PianoProgramsPanel }) {
     // Own keys only: `?from=constructor` must not reach Object.prototype.
     const [backLabel, onBack] = (Object.hasOwn(ORIGINS, from ?? '') ? ORIGINS[from] : null)
       ?? (route.learnerId ? ['Back to history', () => goLearner(route.learnerId, 'history')] : ['Back to dashboard', dashboardBack]);
-    view = <SessionInspector learnerId={route.learnerId} sessionId={route.sessionId} kids={kids}
+    view = <SessionInspector key={route.sessionId} learnerId={route.learnerId} sessionId={route.sessionId} kids={kids}
       backLabel={backLabel} onBack={onBack} />;
   } else if (route.kind === 'learner' && learner) {
     // One page per child (owner ruling 2026-10-29): the day, then folds. A
@@ -214,71 +237,79 @@ function TeacherShell({ PianoProgramsPanel }) {
 
   return (
     /* Grown-up admin: dates, bank ids, reasons. Never Hangul. */
-    <div className="teacher-console-page" data-ime="off" onClick={onLinkClick}>
-      <div className="teacher-console teacher-workspace">
-        <header className="teacher-console__header teacher-workspace__topbar">
-          <SchoolButton variant="plain" type="button" ref={menuRef} className="teacher-workspace__menu" aria-label="Open navigation" aria-expanded={railOpen} onClick={() => setRailOpen((open) => !open)}>☰</SchoolButton>
-          <SchoolButton variant="plain" type="button" className="teacher-workspace__brand" onClick={() => goGlobal('dashboard')}><span>School</span><strong>Teacher</strong></SchoolButton>
-          <div className="teacher-workspace__context" title={learner ? learner.name : SECTION_LABEL[route.section] ?? 'Session'}>{learner ? learner.name : SECTION_LABEL[route.section] ?? 'Session'}</div>
-          {noTeachers ? (
-            <div className="teacher-console__no-teachers">{configured ? 'Configured teachers do not resolve to the roster.' : 'No teachers configured in school.yml.'}</div>
-          ) : (
-            <div className="teacher-console__identity">
-              <SchoolButton variant="plain" type="button" className="teacher-console__chip" onClick={openPicker} title={currentTeacher ? 'Switch teacher' : 'Choose teacher'}>
-                {currentTeacher ? <><ProfileAvatar id={currentTeacher.id} name={currentTeacher.name} /><span>{currentTeacher.name}</span></> : <span>Teacher tools</span>}
-              </SchoolButton>
-              {currentTeacher && <SchoolButton variant="plain" type="button" className="teacher-console__sign-out" onClick={release}>Sign out</SchoolButton>}
-            </div>
-          )}
-        </header>
-
-        <div className="teacher-workspace__layout">
-          <aside className={`teacher-workspace__rail${railOpen ? ' is-open' : ''}`} aria-label="Teacher workspace navigation">
-            <nav className="teacher-workspace__global" aria-label="Workspace">
-              {GLOBAL_NAV.map((item) => (
-                <SchoolButton variant="plain" key={item.id} type="button" aria-current={route.kind === 'section' && route.section === item.id ? 'page' : undefined} onClick={() => goGlobal(item.id)}>
-                  <span>{item.label}</span>{item.id === 'dashboard' && backlog.total > 0 && <b aria-label={`${backlog.total} items waiting`}>{backlog.total}</b>}
+    <div className="teacher-console-page" data-ime="off" onClick={onLinkClick}
+      onKeyDown={event => {
+        if (event.key === 'Escape' && railOpen) { event.stopPropagation(); closeRail(); }
+      }}>
+      <SchoolActivityFrame className="teacher-console teacher-workspace"
+        header={(
+          <header className="teacher-console__header teacher-workspace__topbar">
+            <SchoolButton variant="plain" type="button" ref={menuRef} className="teacher-workspace__menu" aria-label="Open navigation" aria-controls="teacher-navigation" aria-expanded={railOpen} onClick={() => railOpen ? closeRail() : setRailOpen(true)}>☰</SchoolButton>
+            <SchoolButton variant="plain" type="button" className="teacher-workspace__brand" onClick={() => goGlobal('dashboard')}><span>School</span><strong>Teacher</strong></SchoolButton>
+            <div className="teacher-workspace__context" title={context}>{context}</div>
+            {noTeachers ? (
+              <div className="teacher-console__no-teachers">{configured ? 'Configured teachers do not resolve to the roster.' : 'No teachers configured in school.yml.'}</div>
+            ) : (
+              <div className="teacher-console__identity">
+                <SchoolButton variant="plain" type="button" className="teacher-console__chip" onClick={openPicker}
+                  data-claimed={Boolean(currentTeacher)} aria-label={currentTeacher ? `Switch teacher, signed in as ${currentTeacher.name}` : 'Choose teacher'}>
+                  {currentTeacher ? <><ProfileAvatar id={currentTeacher.id} name={currentTeacher.name} /><span>{currentTeacher.name}</span></> : <span>Teacher tools</span>}
                 </SchoolButton>
-              ))}
-              <SchoolButton variant="plain" type="button" className="teacher-workspace__log-book" data-from="rail" onClick={openLogBook}>
-                <span>Log a book</span>
-              </SchoolButton>
-            </nav>
-            <div className="teacher-workspace__rail-label">Students</div>
-            <nav className="teacher-workspace__students" aria-label="Students">
-              {kids.map((kid) => (
-                <SchoolButton variant="plain" key={kid.id} type="button" aria-current={kid.id === route.learnerId ? 'page' : undefined} onClick={() => goLearner(kid.id)}>
-                  <ProfileAvatar id={kid.id} name={kid.name} /><span>{kid.name}</span>
-                </SchoolButton>
-              ))}
-            </nav>
-          </aside>
-          {railOpen && <SchoolButton variant="plain" type="button" className="teacher-workspace__scrim" aria-label="Close navigation" onClick={() => setRailOpen(false)} />}
-
-          <div className="teacher-workspace__main">
-            {(shellWarnings.roster || backlog.failed) && (
-              <div className="teacher-workspace__alerts" role="status">
-                {shellWarnings.roster && <span>Student roster unavailable. Navigation may be incomplete.</span>}
-                {backlog.failed && <span>Action-queue totals unavailable. Open the queue for item-level status.</span>}
+                {currentTeacher && <SchoolButton variant="plain" type="button" className="teacher-console__sign-out" onClick={release}>Sign out</SchoolButton>}
               </div>
             )}
-            <main className="teacher-console__body" id="teacher-main">
-              {!learner && route.kind === 'learner' ? (
-                <section className="teacher-panel"><h2 className="teacher-panel__title">Student not found</h2><p className="teacher-panel__empty">This bookmark names a learner who is no longer on the roster.</p><SchoolButton variant="plain" type="button" onClick={() => goGlobal('dashboard')}>Return to dashboard</SchoolButton></section>
-              ) : (
-                <TabErrorBoundary tab={route.section} resetKey={`${route.learnerId ?? ''}:${route.sessionId ?? ''}`}>{view}</TabErrorBoundary>
-              )}
-            </main>
-          </div>
+          </header>
+        )}
+        navigation={(
+          <>
+            <aside ref={railRef} id="teacher-navigation" className={`teacher-workspace__rail${railOpen ? ' is-open' : ''}`} aria-label="Teacher workspace navigation">
+              <nav className="teacher-workspace__global" aria-label="Workspace">
+                {GLOBAL_NAV.map((item) => (
+                  <SchoolButton variant="plain" key={item.id} type="button" aria-current={route.kind === 'section' && route.section === item.id ? 'page' : undefined} onClick={() => goGlobal(item.id)}>
+                    <span>{item.label}</span>{item.id === 'dashboard' && backlog.total > 0 && <b aria-label={`${backlog.total} items waiting`}>{backlog.total}</b>}
+                  </SchoolButton>
+                ))}
+                <SchoolButton variant="plain" type="button" className="teacher-workspace__log-book" data-from="rail" onClick={openLogBook}>
+                  <span>Log a book</span>
+                </SchoolButton>
+              </nav>
+              <div className="teacher-workspace__rail-label">Students</div>
+              <nav className="teacher-workspace__students" aria-label="Students">
+                {kids.map((kid) => (
+                  <SchoolButton variant="plain" key={kid.id} type="button" aria-current={kid.id === route.learnerId ? 'page' : undefined} onClick={() => goLearner(kid.id)}>
+                    <ProfileAvatar id={kid.id} name={kid.name} /><span>{kid.name}</span>
+                  </SchoolButton>
+                ))}
+              </nav>
+            </aside>
+            {railOpen && <SchoolButton variant="plain" type="button" className="teacher-workspace__scrim" aria-label="Close navigation" tabIndex={-1} onClick={closeRail} />}
+          </>
+        )}
+        actions={(
+          <nav className="teacher-workspace__mobile-nav" aria-label="Sections">
+            {GLOBAL_NAV.map((item) => <SchoolButton variant="plain" key={item.id} type="button" aria-label={item.label} aria-current={route.kind === 'section' && route.section === item.id ? 'page' : undefined} onClick={() => goGlobal(item.id)}>{item.short}{item.id === 'dashboard' && backlog.total > 0 && <b>{backlog.total}</b>}</SchoolButton>)}
+            <SchoolButton variant="plain" type="button" data-from="tab-bar" onClick={openLogBook}>Log book</SchoolButton>
+          </nav>
+        )}
+      >
+        <div ref={mainRef} className="teacher-workspace__main" tabIndex={-1}>
+          {(shellWarnings.roster || backlog.failed) && (
+            <div className="teacher-workspace__alerts" role="status">
+              {shellWarnings.roster && <span>Student roster unavailable. Navigation may be incomplete.</span>}
+              {backlog.failed && <span>Action-queue totals unavailable. Open the queue for item-level status.</span>}
+            </div>
+          )}
+          <main className="teacher-console__body" id="teacher-main">
+            {!learner && route.kind === 'learner' ? (
+              <section className="teacher-panel"><h2 className="teacher-panel__title">Student not found</h2><p className="teacher-panel__empty">This bookmark names a learner who is no longer on the roster.</p><SchoolButton variant="plain" type="button" onClick={() => goGlobal('dashboard')}>Return to dashboard</SchoolButton></section>
+            ) : (
+              <TabErrorBoundary tab={route.section} resetKey={`${route.learnerId ?? ''}:${route.sessionId ?? ''}`}>{view}</TabErrorBoundary>
+            )}
+          </main>
         </div>
-
-        <nav className="teacher-workspace__mobile-nav" aria-label="Sections">
-          {GLOBAL_NAV.map((item) => <SchoolButton variant="plain" key={item.id} type="button" aria-label={item.label} aria-current={route.kind === 'section' && route.section === item.id ? 'page' : undefined} onClick={() => goGlobal(item.id)}>{item.short}{item.id === 'dashboard' && backlog.total > 0 && <b>{backlog.total}</b>}</SchoolButton>)}
-          <SchoolButton variant="plain" type="button" data-from="tab-bar" onClick={openLogBook}>Log book</SchoolButton>
-        </nav>
-        <LogBookSheet open={logBookOpen} onClose={() => setLogBookOpen(false)} returnFocusRef={logBookOpenerRef} />
-        <ProfilePicker open={pickerOpen} users={teachers} activeId={currentTeacher?.id} onPick={claim} onDismiss={closePicker} timeoutMs={600000} title="Who’s teaching?" />
-      </div>
+      </SchoolActivityFrame>
+      <LogBookSheet open={logBookOpen} onClose={() => setLogBookOpen(false)} returnFocusRef={logBookOpenerRef} />
+      <ProfilePicker open={pickerOpen} users={teachers} activeId={currentTeacher?.id} onPick={claim} onDismiss={closePicker} timeoutMs={600000} title="Who’s teaching?" />
     </div>
   );
 }

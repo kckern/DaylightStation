@@ -1,0 +1,178 @@
+.school-print {
+  display: grid;
+  gap: 1rem;
+  width: 100%;
+  max-width: 68rem;
+  margin-inline: auto;
+
+  &__quota {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: 0.5rem;
+    padding: 0.5rem;
+    border-bottom: 1px solid var(--school-border);
+  }
+  &__quota-count { font-size: 1.25rem; font-weight: 750; }
+  &__quota-label, &__card-meta, &__ask-status { color: var(--school-muted); }
+
+  &__sign-in, &__error {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 1rem;
+    padding: 0.65rem 0.85rem;
+    border: 1px solid var(--school-border);
+    border-radius: 0.75rem;
+    background: var(--school-surface);
+    p { margin: 0; }
+  }
+  &__error {
+    border-inline-start: 3px solid var(--school-danger);
+    &[data-pending] { border-inline-start-color: var(--school-border); }
+  }
+
+  &__grid, &__approvals-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.75rem; }
+  &__grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); }
+  &__card, &__approval, &__ask {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem;
+    min-width: 0;
+    padding: 0.875rem;
+    border: 1px solid var(--school-border);
+    border-radius: 0.75rem;
+    background: var(--school-surface);
+  }
+  &__card { display: flex; flex-flow: column nowrap; align-items: stretch; }
+  &__card > &__card-body { flex: 1 0 auto; }
+  &__card-body, &__approval-text { flex: 1 1 10rem; min-width: 0; overflow-wrap: anywhere; }
+  &__card-label, &__approvals-heading { margin: 0; font-size: 1.125rem; line-height: 1.3; }
+  &__card-meta { display: block; margin-top: 0.25rem; font-size: 0.9rem; }
+  &__feedback {
+    flex: 1 0 100%;
+    color: var(--school-muted);
+    overflow-wrap: anywhere;
+    &:empty { height: 0; flex-basis: 0; position: absolute; }
+    &[data-tone='error'] { color: var(--school-danger); }
+    &[tabindex='-1'] {
+      padding-inline: 0.5rem;
+      padding-block-end: 0.5rem;
+      &:focus-visible {
+        outline: var(--ds-focus-width) solid var(--ds-accent);
+        outline-offset: calc(-1 * var(--ds-focus-width));
+        border-radius: var(--ds-control-compact-radius);
+      }
+    }
+  }
+  &__card > &__feedback:not(:empty) {
+    flex-basis: auto;
+    padding-block-start: 0.5rem;
+    border-block-start: 1px solid var(--school-border);
+  }
+
+  &__empty-result:focus-visible, &__quota:focus-visible {
+    outline: var(--ds-focus-width) solid var(--ds-accent);
+    outline-offset: calc(-1 * var(--ds-focus-width));
+    border-radius: var(--ds-control-compact-radius);
+  }
+
+  &__catalogue, &__approvals, &__asks { display: grid; gap: 0.625rem; }
+  &__catalogue-heading {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.5rem 0.75rem;
+    justify-content: space-between;
+  }
+  &__approval-actions, &__approval-decisions, &__card-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.25rem 0.65rem;
+  }
+  &__approval-actions .ds-touch, &__card-actions .ds-touch, &__sign-in .ds-touch, &__error .ds-touch, &__catalogue-heading .ds-touch {
+    min-height: max(44px, var(--ds-control-touch-target));
+  }
+  &__approval-decisions {
+    column-gap: 0.35rem;
+    :is(.school-print__approve, .school-print__deny) {
+      max-inline-size: 100%;
+      min-height: var(--ds-control-touch-target);
+      padding-inline: 0.4rem;
+    }
+  }
+  &__approve { inline-size: 9.5rem; }
+  &__deny { inline-size: 6rem; }
+  &__decision {
+    display: grid;
+    gap: 0.2rem;
+    padding: 0.6rem 0.8rem;
+    border-inline-start: 2px solid var(--school-accent);
+    background: var(--school-surface);
+    overflow-wrap: anywhere;
+    &:focus-visible {
+      outline: var(--ds-focus-width) solid var(--ds-accent);
+      outline-offset: calc(-1 * var(--ds-focus-width));
+    }
+  }
+  &__preview { display: inline-flex; align-items: center; min-block-size: 44px; color: var(--school-fg); text-decoration-thickness: 0.08em; text-underline-offset: 0.18em; }
+  &__ask { gap: 0.3rem 0.75rem; padding-block: 0.65rem; }
+  &__asks .ds-touch[aria-disabled='true'] { opacity: 0.6; cursor: progress; }
+  &__request-update {
+    margin: 0;
+    color: var(--school-muted);
+    font-size: 0.9rem;
+    overflow-wrap: anywhere;
+    &:empty { position: absolute; }
+  }
+  &__request-announcement {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  &__request-warning {
+    margin: 0;
+    padding-inline-start: 0.55rem;
+    border-inline-start: 3px solid var(--school-warn);
+    color: var(--school-muted);
+  }
+  &__history-toggle { justify-self: start; min-height: 44px; }
+  &__browse-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: 0.5rem 0.75rem;
+    > .ds-touch[data-density='compact'] { min-height: 44px; }
+  }
+  &__approvals-heading[tabindex] {
+    box-sizing: border-box;
+    width: fit-content;
+    max-inline-size: 100%;
+    padding: 3px 6px;
+    scroll-margin-block-start: 0.4rem;
+    &:focus-visible {
+      outline: var(--ds-focus-width) solid var(--ds-accent);
+      outline-offset: calc(-1 * var(--ds-focus-width));
+      border-radius: 0.15rem;
+    }
+  }
+  &__search {
+    display: grid; width: min(100%, 26rem); gap: 0.25rem;
+    color: var(--school-muted); font-size: 0.9rem;
+    input {
+      box-sizing: border-box; min-height: 44px; width: 100%;
+      padding: 0.4rem 0.6rem; border-radius: 0.5rem; border: 1px solid var(--school-border);
+      background: var(--school-surface); color: var(--school-fg); font: inherit;
+      &:focus-visible { outline: var(--ds-focus-width) solid var(--ds-accent); outline-offset: calc(-1 * var(--ds-focus-width)); }
+    }
+  }
+  &__no-matches { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.75rem; }
+  &__no-matches p { margin: 0; color: var(--school-muted); }
+  &__ask.is-sent &__ask-status { color: var(--school-fg); font-weight: 650; }
+  &__ask.is-denied &__ask-status { color: var(--school-danger); }
+}

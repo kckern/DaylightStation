@@ -35,25 +35,45 @@ $touch-min: 56px;
 // there — see &__controls. Written twice, these two drift apart silently.
 $disc: 5.5rem;
 
+.lang-rung [data-save-retry] { inline-size: 9rem; max-inline-size: 100%; }
+.lang-rung__keys[data-pending], .lang-program__keys[data-pending] { visibility: hidden; }
+
+.lang-program .lang-program__roll-action { inline-size: 10.5rem; max-inline-size: 100%; }
+
+.lang-entry {
+  box-sizing: border-box;
+  width: min(100%, 30rem);
+  display: grid;
+  gap: 0.85rem;
+  padding: clamp(0.85rem, 3cqi, 1.5rem);
+  border: 1px solid var(--school-border);
+  border-radius: $radius;
+  background: var(--school-surface);
+}
+.lang-entry__copy { display: grid; gap: 0.35rem; }
+.lang-entry h2 { margin: 0; font-size: clamp(1.4rem, 4cqi, 1.85rem); }
+.lang-entry p { margin: 0; color: var(--school-muted); }
+.lang-entry__actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.lang-entry__actions .ds-touch[data-density='compact'] { min-height: 44px; }
+.lang-entry .ds-touch--primary {
+  background: color-mix(in srgb, var(--school-accent) 15%, var(--school-surface));
+  color: var(--school-fg);
+}
+
 .lang-program {
   display: flex; flex-direction: column;
   box-sizing: border-box;
   height: 100%; gap: 0.65rem;
-  max-width: 1040px; margin: 0 auto;
+  width: 100%; max-width: 1040px; margin: 0 auto;
   color: var(--school-fg);
 
-  &--loading, &--error, &--guest {
-    align-items: center; justify-content: center;
-    height: 100%; gap: 1rem;
-    color: var(--school-muted); text-align: center;
-  }
-  &__guest-copy { margin: 0; font-size: $body; }
+  &.school-activity--focus > .school-activity__content { gap: 1rem; }
 
   // The School shell already renders the course title and a back chevron
   // directly above this. All that belongs here is the day and its two menus.
   &__header {
     display: flex; align-items: center; justify-content: space-between;
-    gap: 1rem; min-height: 64px;
+    flex: none; gap: 1rem; min-height: 64px;
   }
   // The day and its one line of progress, on a baseline together. No eyebrow:
   // "TODAY'S SESSION" above "Day 12" told a child nothing "Day 12" had not.
@@ -62,20 +82,19 @@ $disc: 5.5rem;
   &__steps { margin: 0; color: var(--school-muted); font-size: $body; font-variant-numeric: tabular-nums; }
   &__actions { display: flex; align-items: center; gap: 0.5rem; }
 
-  // The ladder on the left, the stage on the right. The ladder's width is the
-  // width of its longest rung name plus five pips; the stage takes the rest.
-  &__split {
-    flex: 1; min-height: 0;
-    display: grid; grid-template-columns: minmax(13rem, 16rem) minmax(0, 1fr);
-    gap: clamp(1rem, 3vw, 2.5rem); align-items: stretch;
-  }
-
-
   &__notice {
     margin: 0; padding: 0.85rem 1rem; border-radius: $radius;
     background: var(--school-warn); color: var(--school-warn-ink); font-weight: 700;
   }
 
+  &__notice--pacing {
+    padding: 0.5rem 0.7rem;
+    border: 1px solid var(--school-border);
+    border-inline-start: 3px solid var(--school-warn);
+    background: var(--school-surface);
+    color: var(--school-fg);
+    font-size: $meta;
+  }
   // Quieter than __notice on purpose: this is orientation, not a problem. It
   // appears only while the ladder is filling up and disappears for good once
   // graduates fill the day on their own.
@@ -87,21 +106,35 @@ $disc: 5.5rem;
     font-size: 0.85rem; font-weight: 600;
   }
 
-  // min-height: 0 so this is the only scroller — the host body wraps it and
-  // two nested overflow:auto containers is the double-scroll trap on touch.
   &__body {
-    flex: 1; min-height: 0; overflow: auto; padding-top: 0.25rem;
-    display: flex; flex-direction: column;
-    > .lang-rung { flex: 1; min-height: 0; }
+    min-width: 0; display: flex; flex-direction: column;
+    > .lang-rung { flex: 1; }
   }
 
   &__complete {
     box-sizing: border-box;
-    display: flex; flex-direction: column; align-items: center; justify-content: center;
-    gap: 1.25rem; min-height: 100%; padding: 2rem;
-    text-align: center;
-    p { max-width: 34rem; margin: 0; font-size: $source; line-height: 1.45; }
+    display: grid;
+    gap: 0.85rem;
+    width: min(100%, 34rem);
+    margin: auto;
+    padding: clamp(0.75rem, 3cqi, 1.5rem);
+    border: 1px solid var(--school-border);
+    border-radius: $radius;
+    background: var(--school-surface);
+    p { margin: 0; font-size: $meta; color: var(--school-muted); }
   }
+  &__completion-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+  &__completion-actions:empty { display: none; }
+  &__completion-actions .ds-touch[data-density='compact'] { min-height: 44px; }
+  &__complete .ds-touch--primary {
+    background: color-mix(in srgb, var(--school-accent) 15%, var(--school-surface));
+    color: var(--school-fg);
+  }
+  &__remaining { display: grid; gap: 0.25rem; margin: 0; padding-inline-start: 1rem; }
+  &__remaining li { font-size: $meta; }
+  &__remaining li span { color: var(--school-muted); }
+  &__remaining li span::before { content: ' · '; }
+  &__complete &__roll-note[role='alert'] { color: var(--school-warn); }
 }
 
 // --- the ladder -------------------------------------------------------------
@@ -154,10 +187,10 @@ $disc: 5.5rem;
       .lang-ladder__label { font-weight: 800; }
     }
     &.is-done { color: var(--school-muted); }
-    &.is-blocked { opacity: 0.55; cursor: default; }
+    &.is-blocked { border-top-style: dashed; cursor: default; }
   }
   // The rung's mark and its name, on one line. The mark inherits the step's
-  // colour, so it dims with a blocked rung and lights with the active one
+  // colour, so it stays legible on a blocked rung and lights with the active one
   // without a rule of its own — which is the point of an `currentColor` set.
   &__name { display: flex; align-items: center; gap: 0.45rem; min-width: 0; }
   &__glyph {
@@ -216,20 +249,7 @@ $disc: 5.5rem;
   font-size: $body; cursor: pointer;
 
   &--primary { background: var(--school-accent); color: var(--school-accent-ink); border-color: transparent; font-weight: 700; }
-  // THE PLAY DISC. A kiosk for a child: one round control the size of a
-  // thumb, a glyph in it, the word kept for screen readers and tests. The
-  // quiet variant (Stop, Play again) is the same disc in the surface colour.
-  &--disc {
-    width: $disc; height: $disc; min-height: 0; padding: 0;
-    border-radius: 50%; border-color: transparent;
-    background: var(--school-accent); color: var(--school-accent-ink);
-    display: inline-grid; place-items: center;
-  }
-  &--disc-quiet { background: var(--school-surface-2); color: var(--school-fg); border-color: var(--school-border); }
   &__glyph { display: flex; font-size: 2.2rem; line-height: 1; svg { width: 1em; height: 1em; } }
-  &__word {
-    position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
-  }
   // The quiet exit now carries the set's back mark beside its words, so it
   // needs to be a row. It also has to OVERRIDE __glyph's 2.2rem, which is the
   // play disc's size: at 2.2rem the chevron stood 35px tall next to 17.6px
@@ -239,87 +259,19 @@ $disc: 5.5rem;
     display: inline-flex; align-items: center; gap: 0.4rem; padding: 0 1rem;
     .lang-btn__glyph { font-size: 1.35rem; }
   }
-  // THE VISIBLE CAPTION on a quiet control, and where the shortcut is written
-  // when there is a keyboard to press it on — a hint belongs on the control it
-  // triggers, not in a line of its own further down the screen. `__word` stays
-  // the (screen-reader-only) accessible name, so this can say "Tab plays" while
-  // the button is still just "Play again" to anything that asks. Without it a
-  // baseline Stop renders as a bare pause glyph with no word anywhere on it.
-  &__key {
-    font-size: $meta;
-    // WHAT JUST WENT WRONG, said on the control itself. The notice region at
-    // the top of the screen carries the full sentence, but it is ~660px from
-    // the button on an 800px panel and a child looks at what they pressed —
-    // a reply only up there reads as the press doing nothing. Amber, matching
-    // that notice, so the two are obviously one answer and not two problems.
-    &.is-warn { color: var(--school-warn); font-weight: 700; }
-  }
-  // THE LIVE MICROPHONE on a typing rung, after `--quiet` so it wins: a quiet
-  // control is transparent on transparent, and the one moment this control is
-  // holding an open microphone is not a moment to be quiet about. The same red
-  // the recording rung's live tile uses, so the two rungs mean one thing by it.
-  &--live {
-    // The token, not the `#fff` its older twin `.lang-tile--live` hardcodes:
-    // School has no danger-ink token and --school-fg is the near-white this
-    // app already reads on a dark ground. Indistinguishable, and one fewer
-    // raw hex in a stylesheet that is supposed to have none.
-    background: var(--school-danger); color: var(--school-fg); border-color: transparent;
-    .lang-btn__key { font-weight: 700; }
-  }
-  // WAITING ON THE MODEL. A span, not a button — there is nothing to press —
-  // and the accent makes it unmistakably not the control that was just there.
-  //
-  // NO ANIMATION, on purpose: this file has exactly one (the caret), because
-  // the kiosk WebView drops frames under keyframes. The state reads as busy
-  // from the words and the colour instead, which is the same trade the
-  // recording rung's sounding tile makes.
-  &.is-working {
-    color: var(--school-accent); cursor: default;
-    .lang-btn__key { font-weight: 700; }
-  }
   &:focus-visible { outline: 3px solid var(--school-accent); outline-offset: 2px; }
   &:disabled { opacity: 0.5; cursor: default; }
 }
 
-// --- tile: the recording rung's control -------------------------------------
-// A square, not a wide pill and not the play disc: a glyph the size of a thumb
-// with its one word beneath, the way the subject wall's tiles are built. The
-// same square through every phase, so what changes is the picture on it and
-// its colour, never where the child's hand has to go.
+.ds-touch.lang-rung__mic-live { border-color: var(--school-danger); }
+.lang-rung__control-icon, .lang-tile__glyph {
+  display: inline-flex; flex: none; font-size: 1.4em; line-height: 1;
+  svg { width: 1em; height: 1em; }
+}
 .lang-tile {
-  display: inline-flex; flex-direction: column; align-items: center; justify-content: center;
-  gap: 0.2rem; box-sizing: border-box;
-  width: $disc; height: $disc; padding: 0;
-  border: 1px solid var(--school-border); border-radius: $radius;
-  background: var(--school-surface-2); color: var(--school-fg);
-  font: inherit; cursor: pointer;
-
-  // The stroke marks arrive drawn at 1.5 for a 24px grid; at thumb size on a
-  // panel across a desk that is a hairline, so they are thickened here rather
-  // than by editing three files.
-  &__glyph { display: flex; font-size: 2.2rem; line-height: 1; svg { width: 1em; height: 1em; } path[stroke] { stroke-width: 1.9; } }
-  &__word { font-size: $meta; line-height: 1; }
-
-  &--primary { background: var(--school-accent); color: var(--school-accent-ink); border-color: transparent; }
-  // The live microphone. The only red on the recording stage, and it is on
-  // the control, never on the child's own sound — a red waveform reads as an
-  // error, and there is nothing wrong.
-  &--live { background: var(--school-danger); color: var(--school-white); border-color: transparent; }
-  // The same square while something SOUNDS — the prompt, the ding, the take.
-  // A span, not a button: nothing to press, so it must not look pressable. The
-  // glyph takes the accent because sound is happening; the ground stays quiet.
-  &--status { cursor: default; background: transparent; border-color: transparent; color: var(--school-accent); }
-  // The secondary keys — hear it, start over, done. The same square, quieter:
-  // no fill, so the forward tile stays the one thing that reads as "next".
-  &--minor { background: transparent; color: var(--school-muted); }
-  // The key that presses this tile, where there is a keyboard. Small and
-  // muted: an answer to "how", not part of the tile's word.
-  &__key {
-    font: inherit; font-size: 0.7rem; line-height: 1; color: inherit; opacity: 0.8;
-    padding: 0.1rem 0.3rem; border: 1px solid currentColor; border-radius: 4px;
-  }
-  &:focus-visible { outline: 3px solid var(--school-accent); outline-offset: 2px; }
-  &:disabled { opacity: 0.5; cursor: default; }
+  max-width: 100%;
+  &--status { display: inline-flex; align-items: center; gap: 0.5rem; color: var(--school-muted); }
+  &__key { font-size: 0.7rem; }
 }
 
 // --- chunk bar: the sentence in the parts the learner chose -----------------
@@ -355,22 +307,35 @@ $disc: 5.5rem;
   display: flex; flex-direction: column; gap: 0.35rem;
   width: 100%; max-width: 40rem; margin: 0 auto; text-align: left;
 
-  &__title { margin: 0 0 0.25rem; font-size: $body; font-weight: 700; color: var(--school-fg); }
-  &__label { margin: 0.5rem 0 0; font-size: $meta; color: var(--school-muted); }
-  &__text { margin: 0; font-size: $source; color: var(--school-fg); }
+  &__title { margin: 0; font-size: $body; font-weight: 700; color: var(--school-fg); }
+  &__responses {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+    gap: 0.4rem;
+  }
+  &__response {
+    display: grid; align-content: start; gap: 0.2rem;
+    padding: 0.55rem 0.7rem;
+    border: 1px solid var(--school-border);
+    border-radius: $radius;
+    background: var(--school-surface);
+  }
+  &__label { margin: 0; font-size: $meta; color: var(--school-muted); }
+  &__text { margin: 0; font-size: $body; color: var(--school-fg); overflow-wrap: anywhere; }
   &__match { background: transparent; color: var(--school-accent); font-weight: 700; }
-  &__note { margin: 0.5rem 0 0; font-size: $meta; color: var(--school-muted); }
+  &__note { margin: 0; font-size: $meta; color: var(--school-muted); }
 }
 
 // --- popover: one dismissal behaviour for both menus ------------------------
 .lang-popover {
   position: relative;
 
-  &__trigger {
-    min-height: $touch-min; padding: 0 1rem;
+  &__trigger[data-density='compact'] {
+    min-height: 44px; padding: 0 1rem;
     border: 1px solid var(--school-border); border-radius: $radius;
     background: var(--school-surface-2); color: var(--school-fg);
     font-size: $meta; cursor: pointer;
+    &[aria-busy='true'] { opacity: 1; color: var(--school-muted); }
     &:focus-visible { outline: 3px solid var(--school-accent); outline-offset: 2px; }
   }
   // Covers the viewport so any tap outside closes the menu. On a device with
@@ -379,9 +344,17 @@ $disc: 5.5rem;
     position: fixed; inset: 0; z-index: 20;
     border: none; background: transparent; cursor: default;
   }
+  &__heading {
+    display: flex; justify-content: space-between; align-items: center; gap: 0.4rem;
+    padding: 0.4rem 0.55rem 0.2rem;
+    color: var(--school-muted); font-size: $meta;
+    .ds-touch[data-density='compact'] { min-height: 44px; }
+  }
   &__panel {
     position: absolute; top: calc(100% + 0.35rem); z-index: 21;
-    max-height: 60vh; overflow: auto;
+    transform: translateX(var(--lang-menu-x, 0px));
+    max-width: calc(100vw - 24px);
+    max-height: var(--lang-menu-height, 60vh); overflow: auto;
     border: 1px solid var(--school-border); border-radius: $radius;
     background: var(--school-surface-2);
     &--right { right: 0; }
@@ -389,17 +362,23 @@ $disc: 5.5rem;
   }
 }
 
+.lang-pacing { width: min(15rem, calc(100vw - 24px)); padding: 0.5rem; box-sizing: border-box; }
 .lang-menu {
-  margin: 0; padding: 0.35rem; list-style: none;
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.3rem;
+  margin: 0; padding: 0; list-style: none;
 
   &__item {
-    display: block; width: 100%; min-height: $touch-min; padding: 0 2rem;
+    display: block; width: 100%; min-height: 44px; padding: 0 0.4rem;
     border: none; border-radius: 8px;
     background: transparent; color: var(--school-fg);
     font-size: $body; text-align: center; cursor: pointer;
     &:focus-visible { outline: 3px solid var(--school-accent); outline-offset: -3px; }
 
-    &.is-selected { background: var(--school-accent); color: var(--school-accent-ink); font-weight: 700; }
+    &.is-selected {
+      background: color-mix(in srgb, var(--school-accent) 15%, var(--school-surface));
+      box-shadow: inset 0 0 0 1px var(--school-accent);
+      font-weight: 700;
+    }
   }
 }
 
@@ -408,15 +387,11 @@ $disc: 5.5rem;
 // changing the view, and when the two shared a pill treatment there was no way
 // to tell "KR" from "Dictation".
 .lang-settings {
-  padding: 0.5rem; min-width: 260px;
+  box-sizing: border-box; padding: 0.5rem; width: min(18rem, calc(100vw - 24px));
 
-  &__title {
-    margin: 0.25rem 0.5rem 0.5rem; font-size: $meta;
-    color: var(--school-muted);
-  }
   &__row {
     display: flex; align-items: center; gap: 0.6rem;
-    width: 100%; min-height: $touch-min; padding: 0 0.6rem;
+    width: 100%; min-height: 48px; padding: 0.35rem 0.6rem;
     border: none; border-radius: 8px;
     background: transparent; color: var(--school-fg);
     font-size: $body; text-align: left; cursor: pointer;
@@ -425,8 +400,11 @@ $disc: 5.5rem;
     &.is-on { background: var(--school-surface); }
   }
   &__state {
-    flex: 0 0 1.25rem; text-align: center;
-    color: var(--school-accent); font-weight: 700;
+    display: inline-grid; place-items: center;
+    flex: 0 0 1.25rem; height: 1.25rem;
+    border: 1px solid var(--school-muted); border-radius: 4px;
+    color: var(--school-accent); font-size: 0.95rem; font-weight: 700;
+    .is-on & { border-color: var(--school-accent); }
   }
   &__text { display: flex; flex-direction: column; }
   &__label { color: var(--school-fg); }
@@ -480,7 +458,7 @@ $disc: 5.5rem;
 
   &__label { font-size: $body; color: var(--school-muted); }
   &__input {
-    width: min(100%, 720px); min-height: $touch; padding: 0 1rem;
+    box-sizing: border-box; width: min(100%, 720px); min-height: $touch; padding: 0 1rem;
     border: 1px solid var(--school-border); border-radius: $radius;
     background: var(--school-surface); color: var(--school-fg);
     // ONE of the four sizes on this screen, not a fifth invented for the field.
@@ -492,7 +470,7 @@ $disc: 5.5rem;
 
     &:focus { outline: 2px solid var(--school-accent); outline-offset: 2px; }
   }
-  // (`&__hint` used to live here — the typed rungs' "Tab plays the sentence ·
+  // (`&__hint` used to live here — the typed rungs' "F8 plays the sentence ·
   // Enter submits" line. The shortcut is written on the play control now and
   // nothing else in School ever wore the class, so the rule went with it.)
 
@@ -502,7 +480,6 @@ $disc: 5.5rem;
   // every keystroke (`FieldComposer.#continuous`). `display:none` and
   // `visibility:hidden` both take an element out of the selection APIs, which
   // strands every half-composed syllable. Position, size and clip do not.
-  &__label.is-offscreen,
   &__input.is-offscreen {
     position: absolute; width: 1px; height: 1px; min-height: 0;
     margin: -1px; padding: 0; border: 0; opacity: 0; overflow: hidden;
@@ -558,38 +535,158 @@ $disc: 5.5rem;
     }
   }
 
-  // The drill itself, taking whatever height the baseline leaves. Without this
-  // the whole rung is one centred stack and Submit floats a few pixels under
-  // the sentence in the middle of a 620px stage — the "300px column down the
-  // centre with an empty right half" shape this pass exists to remove.
   &__stage {
-    flex: 1; min-height: 0; width: 100%;
-    display: flex; flex-direction: column; align-items: center;
-    // `safe`, for the same reason .lang-rung uses it: a stage shorter than its
-    // content must overflow off the END, not off the top where nothing can
-    // scroll back to it.
-    justify-content: safe center; gap: 1rem;
+    width: min(100%, 45rem);
+    display: flex; flex-direction: column; align-items: center; gap: 1rem;
   }
-
-  // The baseline. What sounds sits on the left with its shortcut on it; the way
-  // forward sits on the right. Audio is deliberately NOT a column here — the
-  // 90px disc that used to own the vertical centre made the loudest control on
-  // a typing rung the one a learner needs least often.
-  &__baseline {
-    display: flex; align-items: center; justify-content: space-between;
-    gap: 1rem; width: 100%; min-height: $touch;
+  &__cues, &__commit {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0.5rem;
+    max-width: 100%;
+    > button { max-width: 100%; }
   }
-  &__cues { display: flex; align-items: center; gap: 0.5rem; }
-  // The answering side. Speaking sits here rather than in the cue row opposite
-  // because it is a way of ANSWERING, not a way of hearing the sentence again:
-  // the hand that reaches for Submit is the hand that reaches for this.
-  &__commit { display: flex; align-items: center; gap: 0.75rem; }
+  &__commit { gap: 0.75rem; }
+  &__dictation-label { font-weight: 700; color: var(--school-fg); }
+  &--dictation &__source.ds-touch {
+    min-height: 44px;
+    font-size: clamp(1rem, 3.2cqi, 1.3rem);
+    padding-block: 0.25rem;
+  }
+  &__audio-notice {
+    margin: 0;
+    border: 1px solid var(--school-border);
+    border-inline-start: 3px solid var(--school-warn);
+    background: var(--school-surface);
+    color: var(--school-fg);
+    padding: 0.4rem 0.65rem;
+    border-radius: $radius;
+    font-size: $meta;
+  }
+  @media (max-height: 600px) {
+    &.lang-rung--interpretation, &.lang-rung--dictation {
+      padding: 0.5rem;
+      gap: 0.5rem;
+      .lang-rung__stage { gap: 0.45rem; }
+      .lang-rung__target.ds-touch {
+        font-size: clamp(1.25rem, 4.6cqi, 2rem);
+        min-height: 44px;
+        padding-block: 0.2rem;
+      }
+      .lang-rung__cues .ds-touch { min-height: 44px; padding-inline: 0.45rem; }
+      .lang-rung__cues .lang-rung__utility-note { display: none; }
+      .lang-rung__input:not(.is-offscreen) { min-height: 44px; }
+    }
+    &.lang-rung--dictation {
+      .lang-rung__stage { gap: 0.3rem; }
+      .lang-rung__keys { display: none; }
+      .lang-strip {
+        font-size: clamp(1.15rem, 4.4cqi, 2rem);
+        column-gap: 0.17em;
+      }
+    }
+  }
+  &[data-answer-feedback='true'] {
+    padding-block: clamp(0.4rem, 2vh, 1.25rem);
+    .lang-rung__stage { gap: 0.5rem; }
+    .lang-rung__target { font-size: clamp(1.25rem, 4.6cqi, 2.5rem); min-height: 44px; }
+    @media (max-height: 600px) {
+      &.lang-rung--interpretation { padding-block: 0.25rem; }
+      .lang-rung__stage { gap: 0.3rem; }
+      .lang-check__response { padding-block: 0.35rem; }
+    }
+  }
+  &__utility-note {
+    font-size: 0.8em;
+    color: var(--school-muted);
+    &.is-warn { color: var(--school-warn); }
+  }
 
   &__notice {
     display: flex; flex-direction: column; align-items: center; gap: 0.75rem;
     margin: 0; padding: 0.85rem 1rem; border-radius: $radius;
     background: var(--school-warn); color: var(--school-warn-ink);
     p { margin: 0; }
+  }
+  &--recording &__notice {
+    display: grid;
+    justify-items: start;
+    gap: 0.5rem;
+    width: min(100%, 36rem);
+    box-sizing: border-box;
+    padding: 0.65rem 0.85rem;
+    border: 1px solid var(--ds-border);
+    border-inline-start: 3px solid var(--ds-warning);
+    background: var(--ds-surface-alt);
+    color: var(--ds-text-high);
+    font-size: clamp(0.95rem, 3vmin, 1.15rem);
+    line-height: 1.4;
+    text-align: start;
+    overflow-wrap: anywhere;
+
+    .ds-touch { min-height: max(44px, var(--ds-control-touch-target)); }
+  }
+  &__notice-copy { display: grid; gap: 0.25rem; }
+  &--recording[data-recovery='true'] {
+    gap: 0.55rem;
+    padding-block: clamp(0.6rem, 2vh, 1.25rem);
+
+    .lang-rung__say { min-height: max(44px, var(--ds-control-touch-target)); }
+    .lang-rung__source { font-size: clamp(1rem, 3.2cqi, 1.3rem); }
+    .lang-rung__target { font-size: clamp(1.25rem, 4.6cqi, 2.5rem); }
+  }
+  &__recovery-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+    min-width: 0;
+
+    .ds-touch { max-width: 100%; white-space: normal; }
+  }
+  &__speech-note, &__save-notice {
+    display: grid;
+    gap: 0.2rem;
+    box-sizing: border-box;
+    width: min(100%, 36rem);
+    padding: 0.55rem 0.75rem;
+    border: 1px solid var(--ds-border);
+    border-inline-start: 3px solid var(--ds-warning);
+    border-radius: $radius;
+    background: var(--ds-surface-alt);
+    color: var(--ds-text-high);
+    font-size: clamp(0.9rem, 2.8vmin, 1.1rem);
+    line-height: 1.35;
+    text-align: start;
+    overflow-wrap: anywhere;
+
+    p { margin: 0; }
+    &[data-tone='status'] { border-inline-start-color: var(--ds-accent); }
+  }
+  &[data-save-issue='true'] {
+    padding-block: 0.65rem;
+    gap: 0.55rem;
+    .lang-rung__stage { gap: 0.5rem; }
+    .lang-rung__target { font-size: clamp(1.25rem, 4.6cqi, 2.5rem); min-height: 44px; }
+    .lang-rung__source { font-size: clamp(1rem, 3.2cqi, 1.3rem); min-height: 44px; }
+    .lang-rung__controls { min-height: 0; margin: 0; gap: 0.5rem; }
+    :is(.lang-rung__commit, .lang-rung__controls) .ds-touch {
+      min-height: max(44px, var(--ds-control-touch-target));
+      min-width: 0;
+      max-width: 100%;
+    }
+    .lang-rung__controls .lang-tile { padding: 0.4rem 0.65rem; font-size: 0.95rem; }
+    .lang-tile__glyph, .lang-tile__key { display: none; }
+  }
+  &__commit .ds-touch[data-density='compact'] { min-height: max(44px, var(--ds-control-touch-target)); }
+  &--interpretation &__speak {
+    flex-direction: column;
+    gap: 0.2rem;
+  }
+  &--interpretation[data-speaking] {
+    gap: 0.55rem;
+    padding-block: clamp(0.6rem, 2vh, 1.25rem);
+
+    .lang-rung__stage { gap: 0.5rem; }
+    .lang-rung__target { font-size: clamp(1.25rem, 4.6cqi, 2.5rem); min-height: 44px; }
+    .lang-rung__input { min-height: max(44px, var(--ds-control-touch-target)); }
   }
 
   &__status { color: var(--school-muted); }
@@ -628,7 +725,7 @@ $disc: 5.5rem;
 // independently-flowing lines drift apart the moment a glyph is a different
 // width. `columnsFor` decides what goes in each; this only draws it.
 .lang-strip {
-  font-size: $target;
+  font-size: clamp(1.5rem, 4.4cqi, 2.6rem);
   // WRAPPING, not `grid-auto-flow: column`. A single auto-flowed row overflows
   // its stage BOTH WAYS once a sentence is long — and a scroll container only
   // reaches what is past its end edge, so a 22-syllable sentence rendered with
@@ -637,7 +734,7 @@ $disc: 5.5rem;
   // Each column is still its own grid; only their flow is flex.
   display: flex; flex-wrap: wrap;
   justify-content: safe center; align-content: center;
-  column-gap: 0.55em; row-gap: 0.35em;
+  column-gap: 0.35em; row-gap: 0.2em;
   width: 100%;
   // Hangul must not break mid-syllable.
   word-break: keep-all;
@@ -648,7 +745,7 @@ $disc: 5.5rem;
   // model glyph not yet revealed) is exactly as tall as its neighbours and the
   // two rows stay locked whatever is in them.
   &__col {
-    display: grid; grid-template-rows: 1.3em 1.3em;
+    display: grid; grid-template-rows: 1.15em 1.15em;
     justify-items: center; align-items: center;
     position: relative; line-height: 1.2;
     padding-bottom: 0.35em;
@@ -661,17 +758,24 @@ $disc: 5.5rem;
   // "more syllables, here" instead of empty space, and it is why the visible
   // glyphs stay put as the model unghosts ahead of the learner.
   &__col::after {
-    content: ''; position: absolute; left: 8%; right: 8%; top: 1.3em;
+    content: ''; position: absolute; left: 8%; right: 8%; top: 1.15em;
     height: 2px; border-radius: 2px; background: var(--school-border);
   }
   &__want { font-weight: 800; }
   &__got { font-weight: 800; color: var(--school-fg); }
+  &__word {
+    display: flex;
+    flex-wrap: wrap;
+    max-width: 100%;
+    column-gap: inherit;
+    row-gap: inherit;
+  }
 
   // The `is-*` class is on the COLUMN, so every state rule is scoped through
   // it. Written as a bare `.is-next &__want` these would match any `.is-next`
   // ancestor anywhere in School — dead-or-worse CSS, since the ladder's rungs
   // use `.is-active` / `.is-done` names from the same family.
-  &__col.is-next &__want { opacity: 0.32; }
+  &__col.is-next &__want { color: var(--school-muted); }
   &__col.is-hidden &__want { visibility: hidden; }
   &__col.is-blind &__want { visibility: hidden; }
   &__col.is-wrong &__got { color: var(--school-danger); }
@@ -685,6 +789,12 @@ $disc: 5.5rem;
     animation: lang-blink 1.05s steps(1) infinite;
     @media (prefers-reduced-motion: reduce) { animation: none; }
   }
+}
+
+// A listening task only needs the learner's row until they ask for a peek.
+.lang-rung[data-dictation-model='none'] .lang-strip {
+  &__col { grid-template-rows: 1.15em; }
+  &__want { display: none; }
 }
 
 @keyframes lang-blink { 0%, 49% { opacity: 1 } 50%, 100% { opacity: 0 } }
@@ -701,75 +811,175 @@ $disc: 5.5rem;
   &__canvas { display: block; width: 100%; height: 100%; }
 }
 
-// --- review -----------------------------------------------------------------
-.lang-review {
-  display: flex; flex-direction: column; gap: 1.5rem;
-  max-width: 880px; margin: 0 auto; padding: 0.75rem 0;
-
-  &__status {
-    display: flex; flex-direction: column; align-items: center; gap: 1rem;
-    color: var(--school-muted); text-align: center; padding: 2rem 0;
-    p { margin: 0; }
-  }
-  &__status-inline { font-size: $meta; color: var(--school-muted); }
-  &__day-title { margin: 0 0 0.5rem; font-size: $body; color: var(--school-muted); }
-  &__list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.5rem; }
-
-  &__item {
-    display: flex; flex-direction: column; gap: 0.35rem;
-    padding: 0.75rem 1rem;
-    border-radius: $radius; background: var(--school-surface);
-  }
-  &__rung { font-size: $meta; text-transform: uppercase; letter-spacing: 0.05em; color: var(--school-muted); }
-  &__sentence { font-size: $body; }
-  &__score { font-size: $meta; color: var(--school-fg); }
-  // What a revealed row says in place of a diff. Muted and italic rather than
-  // coloured: it is a fact about the sentence, not a mark against the child.
-  &__shown { font-size: $meta; color: var(--school-muted); font-style: italic; }
-  &__missing { font-size: $meta; color: var(--school-warn); }
+.lang-program__review { min-width: 0; width: 100%; }
+.lang-program__review-heading {
+  position: sticky; top: 0; z-index: 1;
+  background: var(--school-bg);
+  display: flex; flex-wrap: wrap; gap: 0.35rem 0.65rem;
+  justify-content: space-between; align-items: center;
+  width: min(100%, 55rem); margin: 0 auto 0.5rem;
+  h2 { margin: 0; font-size: clamp(1.25rem, 3cqi, 1.6rem); }
+  .ds-touch[data-density='compact'] { min-height: 44px; }
 }
 
-@media (max-width: 700px) {
-  .lang-program {
-    &__header { align-items: flex-start; }
-    &__actions { flex-wrap: wrap; justify-content: flex-end; }
-    // Stacked: the ladder becomes a row of rungs above the stage.
-    &__split { grid-template-columns: 1fr; }
+// --- review -----------------------------------------------------------------
+@container school-activity (max-width: 44rem) {
+  @media (max-height: 600px) {
+    .lang-program--compact-rung:has(:is(.lang-rung--interpretation, .lang-rung--dictation)) > .school-activity__content { gap: 0.5rem; }
+    .lang-program--compact-rung:has(.lang-rung--interpretation[data-answer-feedback='true'], .lang-rung--dictation[data-dictation-model='all'], .lang-rung--dictation[data-save-issue='true'], .lang-rung--dictation .lang-rung__audio-notice) {
+      > .school-activity__content { grid-template-rows: minmax(min-content, 1fr); }
+      .lang-ladder { display: none; }
+    }
   }
-  .lang-ladder__rungs { flex-direction: row; border: none; }
+  .lang-program--compact-rung .lang-ladder {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0.4rem;
+  }
+  .lang-program--compact-rung .lang-ladder__review {
+    grid-column: 2;
+    grid-row: 1;
+    min-height: 44px;
+    padding: 0.35rem 0.65rem;
+  }
+  .lang-program--compact-rung:has(.lang-rung--recording[data-save-issue='true']) .lang-ladder__rungs { display: none; }
+  .lang-program--compact-rung .lang-ladder__rungs { grid-column: 1 / -1; grid-row: 2; }
+  .lang-program--compact-rung .lang-ladder__step { min-height: 44px; padding: 0.4rem 0.5rem; gap: 0.2rem; }
+  .lang-program--compact-rung .lang-ladder__label {
+    font-size: 0.9rem;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .lang-program--compact-rung .lang-ladder__pips.reading-pips {
+    --pip-size: 0.35rem;
+    --pip-gap: 0.15rem;
+    max-inline-size: 100%;
+    flex-wrap: wrap;
+  }
+  .lang-program--compact-rung .lang-program__header { min-height: 0; gap: 0.3rem 0.45rem; }
+  .lang-program--compact-rung .lang-program__actions .ds-touch {
+    min-height: 44px;
+    min-width: 0;
+    gap: 0.3rem;
+    padding: 0.35rem 0.5rem;
+    font-size: 0.875rem;
+  }
+  .lang-program--result .lang-ladder {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .lang-program--result .lang-ladder__rungs,
+  .lang-program--review .lang-ladder__rungs,
+  .lang-program--review .lang-ladder__review { display: none; }
+  .lang-program--review .lang-program__header { min-height: 0; }
+  .lang-program--review .lang-program__identity { display: none; }
+  .lang-program__review-heading h2 { font-size: 1.125rem; }
+  .lang-program--result .lang-ladder__review { min-height: 44px; }
+  .lang-program--result .lang-program__header { min-height: 0; }
+  .lang-program--result .lang-program__identity { gap: 0.35rem 0.65rem; }
+  .lang-program--result .lang-program__complete { gap: 0.65rem; }
+
+  .lang-program {
+    &__header { align-items: flex-start; flex-wrap: wrap; gap: 0.5rem; }
+    &__actions { flex-wrap: wrap; }
+  }
+  .lang-ladder__rungs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); border: none; }
   .lang-ladder__step { border-top-width: 4px; }
   .lang-rung {
     justify-content: flex-start; min-height: 100%;
     padding: 2rem 1rem;
-    &__target { font-size: 1.75rem; }
+    &__target, &__target.ds-touch[data-density="compact"] { font-size: clamp(1.4rem, 6cqi, 1.75rem); font-weight: 800; }
   }
-}
-
-// The diff is the point of the review surface, so it is weighted for the
-// lesson rather than for symmetry. `removed` = what the learner FAILED to
-// produce — that is the thing to study, and it previously rendered in the
-// quietest grey on the surface while their stray characters got danger red.
-// Strikethrough and underline carry the same information without colour, so
-// this still reads without colour vision.
-.lang-diff {
-  font-size: $source; word-break: keep-all;
-
-  &__same { color: var(--school-fg); }
-  &__added { color: var(--school-danger); text-decoration: underline; }
-  &__removed { color: var(--school-warn); text-decoration: line-through; }
 }
 
 // --- lines a learner can tap to hear ---------------------------------------
 // Buttons, for the pointer and the screen reader, drawn exactly as the text
-// they were: no box, no fill, the line's own size and weight. Tab never lands
-// on them (tabIndex -1) because Tab is the rung's "hear it again".
+// they were: no box, no fill, the line's own size and weight. Keyboard
+// listeners can replay the clip with F8.
+.lang-rung--recording[data-save-issue='true'] {
+  padding-inline: 0.35rem;
+  .lang-rung__controls { width: 100%; }
+  .lang-rung__controls .ds-touch[data-density='compact'] { padding-inline: 0.5rem; }
+}
+.lang-rung--recording[data-playback-error='true'] .lang-rung__notice {
+  padding: 0.45rem 0.65rem;
+  border: 1px solid var(--school-border);
+  border-inline-start: 3px solid var(--school-warn);
+  background: var(--school-surface);
+  color: var(--school-fg);
+  font-size: $meta;
+}
+.lang-rung--recording[data-review='true'] {
+  gap: 0.55rem;
+  padding: clamp(0.45rem, 3vh, 1.5rem) clamp(0.25rem, 2cqi, 1.25rem);
+  box-sizing: border-box;
+  .lang-rung__controls { flex-direction: column; gap: 0.45rem; min-height: 0; }
+  .lang-rung__review-actions {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0.45rem;
+  }
+  .lang-rung__review-actions .ds-touch[data-density='compact'] {
+    min-height: 44px; padding-inline: 0.65rem;
+  }
+  .lang-rung__review-actions .ds-touch--primary {
+    color: var(--school-fg);
+    background: color-mix(in srgb, var(--school-accent) 15%, var(--school-surface));
+  }
+}
+@media (max-height: 600px) {
+  .lang-rung--recording[data-review='true'][data-playback-error='true'] {
+    gap: 0.25rem;
+    padding-block: 0.25rem;
+    .lang-rung__notice { padding-block: 0.25rem; }
+    .lang-rung__controls, .lang-rung__review-actions { gap: 0.35rem; }
+  }
+  .lang-rung--recording[data-review='true'] {
+    .lang-rung__say.ds-touch { min-height: 44px; padding-block: 0.15rem; }
+    .lang-rung__source { font-size: clamp(1rem, 3.2cqi, 1.3rem); }
+    .lang-rung__target { font-size: clamp(1.25rem, 4.6cqi, 2rem); }
+    .lang-voice { height: 2.5rem; }
+    .lang-tile__key { display: none; }
+  }
+}
+.lang-rung--repetition {
+  gap: 0.65rem;
+  box-sizing: border-box;
+  padding: clamp(0.45rem, 3vh, 1.5rem) clamp(0.25rem, 2cqi, 1.25rem);
+  .lang-rung__controls { gap: 0.5rem; min-height: 44px; margin: 0; }
+  .lang-rung__controls .ds-touch[data-density='compact'] { min-height: 44px; }
+  .lang-rung__controls .ds-touch--primary {
+    color: var(--school-fg);
+    background: color-mix(in srgb, var(--school-accent) 15%, var(--school-surface));
+  }
+  .lang-rung__keys { margin: 0; }
+}
+.lang-rung .lang-rung__playback-error {
+  padding: 0.45rem 0.65rem;
+  border: 1px solid var(--school-border);
+  border-inline-start: 3px solid var(--school-warn);
+  background: var(--school-surface);
+  color: var(--school-fg);
+  font-size: $meta;
+}
+.lang-rung--repetition .lang-rung__say.ds-touch[data-density='compact'] { min-height: 44px; }
+.lang-rung--repetition .lang-rung__source.ds-touch[data-density='compact'] { font-size: clamp(1rem, 3cqi, 1.4rem); }
+.lang-rung--repetition .lang-rung__target.ds-touch[data-density='compact'] { font-size: clamp(1.4rem, 5cqi, 2.6rem); }
+.lang-rung__listen-state {
+  margin: 0;
+  font-size: $meta;
+  color: var(--school-muted);
+  &[data-turn='true'] { color: var(--school-fg); }
+  strong { color: var(--school-accent); }
+}
+
 .lang-rung__say {
   appearance: none; background: none; border: 0; padding: 0;
   font-family: inherit; color: inherit; cursor: pointer; text-align: inherit;
   &:focus-visible { outline: 2px solid var(--school-accent); outline-offset: 4px; border-radius: 0.25rem; }
 }
 .lang-rung__say.lang-rung__source:not(.is-sounding) { color: var(--school-muted); }
-.lang-rung__strip { cursor: pointer; }
+.lang-rung__strip { cursor: text; }
 
 // The keys, where a keyboard is attached. Quiet: an answer to "how", not a banner.
 .lang-rung__keys,
@@ -777,3 +987,16 @@ $disc: 5.5rem;
 /* Which part of a sentence said in pieces is in hand — the same muted voice
    as the key hints, so it reads as a label rather than a control. */
 .lang-rung__part { margin: 0; font-size: 0.85rem; color: var(--school-muted); }
+
+.lang-program__completion-copy { display: grid; gap: 0.5rem; }
+.lang-program__completion-copy h2 {
+  margin: 0;
+  font-size: clamp(1.4rem, 5cqi, 2rem);
+  &:focus-visible { outline: 2px solid var(--school-accent); outline-offset: 4px; border-radius: 0.25rem; }
+}
+
+@media (max-height: 600px) {
+  .lang-rung.lang-rung--repetition { gap: 0.45rem; padding-block: 0.45rem; }
+  .lang-rung--repetition .lang-rung__source.ds-touch[data-density='compact'] { font-size: clamp(1rem, 3.2cqi, 1.3rem); }
+  .lang-rung--repetition .lang-rung__target.ds-touch[data-density='compact'] { font-size: clamp(1.25rem, 4.6cqi, 2rem); }
+}

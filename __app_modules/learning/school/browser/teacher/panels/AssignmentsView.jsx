@@ -1,4 +1,5 @@
 import { useSchoolApi } from '../../runtime/useSchoolApi.js';
+import { SchoolDialogFrame } from '../../portal/SchoolDialogFrame.jsx';
 import { SchoolButton } from '../../portal/SchoolButton.jsx';
 /**
  * AssignmentsView — what this learner is enrolled in, now EDITABLE (wave 3,
@@ -8,7 +9,7 @@ import { SchoolButton } from '../../portal/SchoolButton.jsx';
  * assigned yet" — an empty state that still offers Edit, never an error —
  * hence PanelFrame's `alwaysRender`: the editable body survives empty/error.
  */
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 import { usePanelFetch } from "../usePanelFetch.js";
 import PanelFrame from "./PanelFrame.jsx";
@@ -46,6 +47,10 @@ export default function AssignmentsView({ learnerId, learnerName, refreshKey = 0
   const { run, busy, errors } = useTeacherWrite({ panel: 'assignments' });
   const profile = useTeacherProfile();
   const [editing, setEditing] = useState(false);
+  const [search, setSearch] = useState('');
+  const opener = useRef(null);
+  const baseline = useRef(null);
+  const readingField = useRef(null);
   const [draft, setDraft] = useState({ courses: [], units: [], programs: [] });
   // assignedBy is a user id, never display copy — resolve to a name.
   const teacherName = (id) => (profile.teachers ?? []).find((t) => t.id === id)?.name
@@ -57,7 +62,10 @@ export default function AssignmentsView({ learnerId, learnerName, refreshKey = 0
   const standaloneIds = units.filter((u) => !u.courseId).map((u) => u.unitId);
   const titles = curriculumTitles(units);
 
-  const startEditing = () => {
+  const startEditing = (event) => {
+    opener.current = event.currentTarget;
+    baseline.current = record.data;
+    setSearch('');
     setDraft({
       courses: idsOf(record.data?.courses, 'courseId'),
       units: idsOf(record.data?.units, 'unitId'),
@@ -84,19 +92,23 @@ export default function AssignmentsView({ learnerId, learnerName, refreshKey = 0
     .filter((entry) => !['story-time', 'book-log'].includes(entry?.programId));
 
   const save = () => run('save', ({ actorId }) => schoolApi.putAssignments(learnerId, {
-    courses: mergeEntries(record.data?.courses, draft.courses, 'courseId'),
-    units: mergeEntries(record.data?.units, draft.units, 'unitId'),
+    courses: mergeEntries(baseline.current?.courses, draft.courses, 'courseId'),
+    units: mergeEntries(baseline.current?.units, draft.units, 'unitId'),
     programs: draft.programs,
     assignedBy: actorId,
     // Concurrent-edit guard (B14): what we LOADED; a stale save is refused
     // with a friendly reload message instead of silently clobbering.
-    baseUpdatedAt: record.data?.updatedAt ?? null,
+    baseUpdatedAt: baseline.current?.updatedAt ?? null,
   }), { onSuccess: () => { setEditing(false); record.retry(); onSaved?.(); } });
+
+  const candidates = [...courseIds, ...draft.courses.filter((id) => !courseIds.includes(id))];
+  const shownCourses = candidates.filter((id) => titles.course(id).toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()));
+  const hasStandalone = standaloneIds.length > 0 || draft.units.length > 0;
 
   return (
     <PanelFrame title="Assignments" state={record.state} retry={record.retry} alwaysRender>
-      {(record.state === 'ok' || record.state === 'empty') && !editing && (
-        <>
+      {(record.state === 'ok' || record.state === 'empty') && (
+        <div aria-hidden={editing || undefined}>
           {record.state === 'empty' ? (
             <p className="teacher-panel__empty">Nothing assigned to {learnerName ?? learnerId} yet.</p>
           ) : (
@@ -150,92 +162,107 @@ export default function AssignmentsView({ learnerId, learnerName, refreshKey = 0
               Existing course/unit ids remain visible as stale entries if that
               separate read is unavailable, and are preserved unless unchecked. */}
           <SchoolButton variant="plain" type="button" className="teacher-assignments__edit" onClick={startEditing}>Edit assignments</SchoolButton>
-        </>
+        </div>
       )}
       {editing && (
-        <div className="teacher-assignments teacher-assignments--editing">
-          <div className="teacher-assignments__group">
-            <h3>Courses</h3>
-            {/* Catalog ids first, then any STALE assigned ids the catalog no
-                longer publishes (advocacy #6): stale entries used to have no
-                checkbox at all — un-untickable, re-saved verbatim forever. */}
-            {[...courseIds, ...draft.courses.filter((id) => !courseIds.includes(id))].map((id) => (
-              <label key={id} className={`teacher-assignments__pick${courseIds.includes(id) ? '' : ' is-stale'}`}>
-                <input type="checkbox" checked={draft.courses.includes(id)} onChange={() => toggle('courses', id)} />
-                {titles.course(id)}
-                {!courseIds.includes(id) && <span className="teacher-assignments__stale-tag">not in catalog</span>}
-              </label>
-            ))}
-            {/* An entry with an `enrollment` block is materialized from a syllabus
-                (school.course-enrollment/v1) — order, profile, and pass bar live
-                there, not here, so the note points a teacher at the actual editor
-                instead of naming a read-only page that dead-ends (task-5 remediation).
-                A hand-authored enrollment (no syllabusId) has no syllabus to send
-                anyone to, so it gets its own true sentence instead. */}
-            {(record.data?.courses ?? [])
-              .filter((entry) => typeof entry === 'object' && entry?.enrollment)
-              .map((entry) => (
-                <p key={`enr-${entry.courseId}`} className="teacher-assignments__enrolled-note">
-                  {entry.syllabusId ? (
-                    <>
-                      {titles.course(entry.courseId)} has an enrollment — order, profile, and pass bar come from its syllabus. Edit it under{' '}
-                      <a href={teacherSectionPath('curriculum')}>Manage → Syllabi</a>.
-                    </>
-                  ) : (
-                    <>{titles.course(entry.courseId)} has a hand-authored enrollment — order, profile, and pass bar were set directly on the record, not by a syllabus.</>
-                  )}
-                </p>
+        <SchoolDialogFrame title="Edit assignments" description={learnerName ?? learnerId} closeLabel="Cancel"
+          className="teacher-course-editor" closeDisabled={busy === 'save'} returnFocusRef={opener} onClose={() => setEditing(false)}
+          feedback={busy === 'save' ? 'Saving assignments…' : null}
+          actions={<SchoolButton variant="primary" type="button" disabled={busy === 'save' || readingConflict} onClick={save}>Save</SchoolButton>}
+        >
+          <div className="teacher-assignments teacher-assignments--editing teacher-assignment-editor">
+            <SchoolButton className="teacher-assignment-editor__reading-jump" variant="secondary" type="button"
+              onClick={() => {
+                readingField.current?.scrollIntoView?.({ block: 'start' });
+                readingField.current?.focus({ preventScroll: true });
+              }}>
+              Reading settings
+            </SchoolButton>
+            <div className="teacher-assignments__group">
+              <h3>Courses</h3>
+              {candidates.length > 0 && (
+                <label className="teacher-manage__search">Find a course
+                  <input type="search" value={search} onChange={(event) => setSearch(event.target.value)} />
+                </label>
+              )}
+              {shownCourses.length === 0 && <p className="teacher-assignments__meta">{search.trim() ? 'No courses match your search.' : 'No published courses available.'}</p>}
+              {/* Catalog ids first, then any STALE assigned ids the catalog no
+                  longer publishes (advocacy #6): stale entries used to have no
+                  checkbox at all — un-untickable, re-saved verbatim forever. */}
+              {shownCourses.map((id) => (
+                <label key={id} className={`teacher-assignments__pick${courseIds.includes(id) ? '' : ' is-stale'}`}>
+                  <input type="checkbox" checked={draft.courses.includes(id)} onChange={() => toggle('courses', id)} />
+                  {titles.course(id)}
+                  {!courseIds.includes(id) && <span className="teacher-assignments__stale-tag">not in catalog</span>}
+                </label>
               ))}
-          </div>
-          <div className="teacher-assignments__group">
-            <h3>Standalone units</h3>
-            {[...standaloneIds, ...draft.units.filter((id) => !standaloneIds.includes(id))].map((id) => (
-              <label key={id} className={`teacher-assignments__pick${standaloneIds.includes(id) ? '' : ' is-stale'}`}>
-                <input type="checkbox" checked={draft.units.includes(id)} onChange={() => toggle('units', id)} />
-                {titles.lesson(id)}
-                {!standaloneIds.includes(id) && <span className="teacher-assignments__stale-tag">not in catalog</span>}
-              </label>
-            ))}
-          </div>
-          <fieldset className="teacher-assignments__group teacher-assignments__reading">
-            <legend>Reading experience</legend>
-            <p className="teacher-assignments__meta">
-              Choose by how {learnerName ?? learnerId} reads. Story time is a shared-screen
-              preschool activity; book logging is for an independent reader with a physical book.
-            </p>
-            {readingConflict && (
-              <p className="teacher-panel__error">
-                Both reading experiences are currently assigned. Choose one before saving.
-              </p>
-            )}
-            <label className="teacher-assignments__pick">
-              <input
-                type="radio" name="reading-program" value="none"
-                checked={readingSelection === 'none'} onChange={() => chooseReading('none')}
-              />
-              No reading experience
-            </label>
-            {READING_PROGRAM_OPTIONS.map((option) => (
-              <label key={option.id} className="teacher-assignments__pick">
-                <input
-                  type="radio" name="reading-program" value={option.id}
-                  checked={readingSelection === option.id} onChange={() => chooseReading(option.id)}
-                />
-                <span><strong>{option.label}</strong><br />{option.audience}. {option.description}</span>
-              </label>
-            ))}
-            {draftReading.length === 1 && (
+              {/* An entry with an `enrollment` block is materialized from a syllabus
+                  (school.course-enrollment/v1) — order, profile, and pass bar live
+                  there, not here, so the note points a teacher at the actual editor
+                  instead of naming a read-only page that dead-ends (task-5 remediation).
+                  A hand-authored enrollment (no syllabusId) has no syllabus to send
+                  anyone to, so it gets its own true sentence instead. */}
+              {(baseline.current?.courses ?? [])
+                .filter((entry) => typeof entry === 'object' && entry?.enrollment)
+                .map((entry) => (
+                  <p key={`enr-${entry.courseId}`} className="teacher-assignments__enrolled-note">
+                    {entry.syllabusId ? (
+                      <>
+                        {titles.course(entry.courseId)} has an enrollment — order, profile, and pass bar come from its syllabus. Edit it under{' '}
+                        <a href={`${teacherSectionPath('curriculum')}#manage-syllabi`}>Manage → Syllabi</a>.
+                      </>
+                    ) : (
+                      <>{titles.course(entry.courseId)} has a hand-authored enrollment — order, profile, and pass bar were set directly on the record, not by a syllabus.</>
+                    )}
+                  </p>
+                ))}
+            </div>
+            {hasStandalone && <div className="teacher-assignments__group">
+              <h3>Standalone units</h3>
+              {[...standaloneIds, ...draft.units.filter((id) => !standaloneIds.includes(id))].map((id) => (
+                <label key={id} className={`teacher-assignments__pick${standaloneIds.includes(id) ? '' : ' is-stale'}`}>
+                  <input type="checkbox" checked={draft.units.includes(id)} onChange={() => toggle('units', id)} />
+                  {titles.lesson(id)}
+                  {!standaloneIds.includes(id) && <span className="teacher-assignments__stale-tag">not in catalog</span>}
+                </label>
+              ))}
+            </div>}
+            <fieldset ref={readingField} tabIndex={-1} className="teacher-assignments__group teacher-assignments__reading">
+              <legend>Reading experience</legend>
               <p className="teacher-assignments__meta">
-                Current target: {describeReadingEnrollment(draftReading[0])}.
+                Choose by how {learnerName ?? learnerId} reads. Story time is a shared-screen
+                preschool activity; book logging is for an independent reader with a physical book.
               </p>
-            )}
-          </fieldset>
-          <div className="teacher-assignments__actions">
-            <SchoolButton variant="plain" type="button" disabled={busy === 'save' || readingConflict} onClick={save}>Save</SchoolButton>
-            <SchoolButton variant="plain" type="button" onClick={() => setEditing(false)}>Cancel</SchoolButton>
+              {readingConflict && (
+                <p className="teacher-panel__error">
+                  Both reading experiences are currently assigned. Choose one before saving.
+                </p>
+              )}
+              <label className="teacher-assignments__pick">
+                <input
+                  type="radio" name="reading-program" value="none"
+                  checked={readingSelection === 'none'} onChange={() => chooseReading('none')}
+                />
+                No reading experience
+              </label>
+              {READING_PROGRAM_OPTIONS.map((option) => (
+                <label key={option.id} className="teacher-assignments__pick">
+                  <input
+                    type="radio" name="reading-program" value={option.id}
+                    checked={readingSelection === option.id} onChange={() => chooseReading(option.id)}
+                  />
+                  <span><strong>{option.label}</strong><br />{option.audience}. {option.description}</span>
+                </label>
+              ))}
+              {draftReading.length === 1 && (
+                <p className="teacher-assignments__meta">
+                  Current target: {describeReadingEnrollment(draftReading[0])}.
+                </p>
+              )}
+            </fieldset>
+            {errors.save && <p className="teacher-panel__error" role="alert">{errors.save}</p>}
           </div>
-          {errors.save && <p className="teacher-panel__error">{errors.save}</p>}
-        </div>
+        </SchoolDialogFrame>
       )}
     </PanelFrame>
   );

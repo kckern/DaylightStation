@@ -582,7 +582,7 @@ describe('ReadalongPlaylistPlayer — the completion card', () => {
     emitProgress({ currentTime: 5, duration: 149, paused: false });
     await finish();
 
-    expect(screen.getByTestId('readalong-finish')).toHaveTextContent(/keep listening/i);
+    expect(screen.getByTestId('readalong-finish')).toHaveTextContent(/one chapter still needs listening/i);
     expect(code()).toBeNull();
   });
 
@@ -651,7 +651,7 @@ describe('ReadalongPlaylistPlayer — the completion card', () => {
     await screen.findByTestId('mock-player');
     emitProgress({ currentTime: 149, duration: 149, paused: false });
     await finish();
-    expect(screen.getByTestId('readalong-finish')).toHaveTextContent(/keep listening/i);
+    expect(screen.getByTestId('readalong-finish')).toHaveTextContent(/one chapter still needs listening/i);
 
     // One more throttle window of listening, and the next answer supersedes it.
     await act(async () => { playAt(1, 100, 200); });

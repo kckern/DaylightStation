@@ -37,6 +37,7 @@ export default function ClosePeriodPanel({ learnerId, periodId, periodLabel = nu
   if (frozen.state === 'loading') return null;
   return (
     <div className="teacher-close-period">
+      {periodLabel && <p className="teacher-reports__scope">Selected period: {periodLabel}</p>}
       {!armed ? (
         // Consequence wears a costume (design audit): the records-freezing
         // verb must not dress like 'Edit milestones'.

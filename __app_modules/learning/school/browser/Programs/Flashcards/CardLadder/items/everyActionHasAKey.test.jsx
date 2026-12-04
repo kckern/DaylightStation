@@ -91,11 +91,9 @@ describe('Enter mirrors Space outside typing', () => {
     expect(onRespond).toHaveBeenCalledWith({ done: true });
   });
 
-  it('summary: Enter settles the cheer, then takes the primary', () => {
+  it('summary: Enter takes the primary action', () => {
     const onExit = vi.fn();
     render(<SummaryItem item={{ quizzed: 2 }} onExit={onExit} onRespond={vi.fn()} />);
-    act(() => { enter(); }); // the first Enter settles the cheer into the result card
-    expect(onExit).not.toHaveBeenCalled();
     enter();
     expect(onExit).toHaveBeenCalledTimes(1);
   });
@@ -162,7 +160,7 @@ describe('menus: every action has a key', () => {
     fireEvent.keyDown(window, { key: '1', code: 'Digit1' }); // Write → With help / Without help
     expect(screen.getByRole('button', { name: /with help/i })).not.toBeDisabled();
     expect(screen.getByRole('button', { name: /without help/i })).toBeDisabled();
-    expect(screen.getByText('Unlocks when a word is ready')).toBeInTheDocument();
+    expect(screen.getByText('Recognize and match words to unlock writing without help.')).toBeInTheDocument();
     fireEvent.keyDown(window, { key: '2', code: 'Digit2' });
     expect(props.api.practice).not.toHaveBeenCalled();
   });
@@ -180,9 +178,16 @@ describe('menus: every action has a key', () => {
     const onBack = vi.fn();
     render(<WordsItem api={api()} sittingId="s" userId="kid" deckId="d" langs={langs} pick onDrill={onDrill} onBack={onBack} />);
     await screen.findByText('책');
+    const list = screen.getByRole('list', { name: 'Words to choose from' });
+    const first = list.querySelector('button[tabindex="0"]');
+    first.focus();
     fireEvent.keyDown(window, { key: 'ArrowRight', code: 'ArrowRight' });
+    const second = screen.getByRole('button', { name: /책/ });
+    expect(second).toHaveFocus();
+    expect(list.querySelectorAll('button[tabindex="0"]')).toHaveLength(1);
+    expect(first).toHaveAttribute('tabindex', '-1');
     space();
-    expect(screen.getByRole('button', { name: /책/ })).toHaveAttribute('aria-pressed', 'true');
+    expect(second).toHaveAttribute('aria-pressed', 'true');
     enter();
     expect(onDrill).toHaveBeenCalledWith(['chaek']);
     fireEvent.keyDown(window, { key: 'Backspace', code: 'Backspace' });

@@ -105,9 +105,9 @@ function Reason({ label, ask, value, onChange, required, disabled }) {
   );
 }
 
-function Band({ title, children }) {
+function Band({ id, title, children }) {
   return (
-    <section className="teacher-reading-detail__band">
+    <section id={id} className="teacher-reading-detail__band" tabIndex={-1}>
       <h3 className="teacher-reading-detail__band-title">{title}</h3>
       {children}
     </section>
@@ -408,18 +408,11 @@ export default function ReadingDetailPanel({
         <div className="teacher-reading-detail__identity">
           {record && <BookCover book={record} className="teacher-reading-detail__cover" />}
           <div>
-            <p className="teacher-reading-detail__title">{record ? book : 'Reading'}</p>
-            {record && presentation.author && (
-              <p className="teacher-reading-detail__author" title={presentation.allAuthors}>{presentation.author}</p>
-            )}
-            {record && (
-              <p className="teacher-reading-detail__meta">
-                {`Opened ${shortDay(record.openedOn) ?? '—'} · ${record.entries?.length ?? 0} day${(record.entries?.length ?? 0) === 1 ? '' : 's'} logged`}
-              </p>
-            )}
+            <h2 className="teacher-reading-detail__title">{record ? book : 'Reading record'}</h2>
+
           </div>
         </div>
-        <SchoolButton variant="plain" type="button" className="teacher-reading-detail__done" onClick={() => onClose?.()}>Done</SchoolButton>
+        <SchoolButton variant="secondary" type="button" className="teacher-reading-detail__done" onClick={() => onClose?.()}>Back to shelf</SchoolButton>
       </div>
 
       {stale && (
@@ -435,14 +428,31 @@ export default function ReadingDetailPanel({
       )}
 
       <PanelFrame
-        title={record ? book : 'Reading'}
+        title="Reading record"
         state={detail.state}
         retry={detail.retry}
         errorCopy={detail.state === 'error' ? faultRef.current : null}
         unavailableCopy="Reading corrections are not available on this install."
       >
+        <div className="teacher-reading-detail__details">
+          {record && presentation.author && (
+            <p className="teacher-reading-detail__author" title={presentation.allAuthors}>{presentation.author}</p>
+          )}
+          {record && (
+            <p className="teacher-reading-detail__meta">
+              {`Opened ${shortDay(record.openedOn) ?? '—'} · ${record.entries?.length ?? 0} day${(record.entries?.length ?? 0) === 1 ? '' : 's'} logged`}
+            </p>
+          )}
+        </div>
+        <nav className="teacher-reading-detail__navigation" aria-label="Reading record sections">
+          <a href="#reading-details">Book details</a>
+          <a href="#reading-entries">Reading log</a>
+          <a href="#reading-status">Status</a>
+          <a href="#reading-history">Change history</a>
+          <a href="#reading-removal">Move or remove</a>
+        </nav>
         <div className="teacher-reading-detail__bands">
-          <Band title="Identity">
+          <Band id="reading-details" title="Book details">
             <div className="teacher-reading-detail__field">
               <label htmlFor="reading-isbn">ISBN</label>
               <input
@@ -508,7 +518,7 @@ export default function ReadingDetailPanel({
             {fault('identity') && <p className="teacher-panel__error">{fault('identity')}</p>}
           </Band>
 
-          <Band title="What was read">
+          <Band id="reading-entries" title="Reading log">
             {entries.length === 0 && <p className="teacher-panel__empty">No days logged against this book yet.</p>}
             {entries.length > 0 && (
               <ul className="teacher-reading-detail__entries">
@@ -519,22 +529,24 @@ export default function ReadingDetailPanel({
                       <span className="teacher-reading-detail__entry-day">{day}</span>
                       <span className="teacher-reading-detail__entry-value">{entryValue(entry)}</span>
                       {entry.source === 'teacher' && <span className="teacher-reading-detail__entry-source">added by a grown-up</span>}
-                      <SchoolButton variant="plain"
-                        type="button"
-                        aria-label={`Edit ${day}`}
-                        disabled={locked}
-                        onClick={() => setForm({ kind: 'edit', entryId: entry.id, on: entry.on ?? '', value: Number.isFinite(entry.page) ? String(entry.page) : (Number.isFinite(entry.minutes) ? String(entry.minutes) : ''), note: entry.note ?? '', reason: '' })}
-                      >
-                        Edit
-                      </SchoolButton>
-                      <SchoolButton variant="plain"
-                        type="button"
-                        aria-label={`Delete ${day}`}
-                        disabled={locked}
-                        onClick={() => setForm({ kind: 'delete', entryId: entry.id, reason: '' })}
-                      >
-                        Delete
-                      </SchoolButton>
+                      <div className="teacher-reading-detail__entry-actions">
+                        <SchoolButton variant="plain"
+                          type="button"
+                          aria-label={`Edit ${day}`}
+                          disabled={locked}
+                          onClick={() => setForm({ kind: 'edit', entryId: entry.id, on: entry.on ?? '', value: Number.isFinite(entry.page) ? String(entry.page) : (Number.isFinite(entry.minutes) ? String(entry.minutes) : ''), note: entry.note ?? '', reason: '' })}
+                        >
+                          Edit
+                        </SchoolButton>
+                        <SchoolButton variant="plain"
+                          type="button"
+                          aria-label={`Delete ${day}`}
+                          disabled={locked}
+                          onClick={() => setForm({ kind: 'delete', entryId: entry.id, reason: '' })}
+                        >
+                          Delete
+                        </SchoolButton>
+                      </div>
                     </li>
                   );
                 })}
@@ -660,7 +672,7 @@ export default function ReadingDetailPanel({
             )}
           </Band>
 
-          <Band title="State">
+          <Band id="reading-status" title="Status">
             <fieldset className="teacher-reading-detail__states">
               <legend>State</legend>
               {STATUSES.map((option) => (
@@ -709,7 +721,7 @@ export default function ReadingDetailPanel({
             {fault('state') && <p className="teacher-panel__error">{fault('state')}</p>}
           </Band>
 
-          <Band title="Danger">
+          <Band id="reading-removal" title="Move or remove">
             <div className="teacher-reading-detail__danger">
               <div className="teacher-reading-detail__field">
                 <label htmlFor="reading-move-to">Move to</label>
@@ -779,7 +791,7 @@ export default function ReadingDetailPanel({
             </div>
           </Band>
 
-          <Band title="History">
+          <Band id="reading-history" title="Change history">
             {revisions.length === 0 && <p className="teacher-panel__empty">Nothing has been corrected on this reading.</p>}
             <ol className="teacher-reading-detail__history">
               {revisions.map((revision) => {

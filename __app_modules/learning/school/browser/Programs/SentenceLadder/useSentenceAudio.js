@@ -37,11 +37,12 @@ const LOOP_GAP_MS = 2500;
 /**
  * @param {object} [options]
  * @param {() => void} [options.onSequenceEnd] fired when a sequence finishes
+ * @param {boolean} [options.stopOnLoadError] stop when a required clip cannot load
  * @param {(clip: object|null) => void} [options.onClip] fired when the clip
  *   sounding changes — the clip as it starts, null in a gap, at the end and
  *   on stop(). For a control that only applies while one clip plays.
  */
-export function useSentenceAudio({ onSequenceEnd, onClip } = {}) {
+export function useSentenceAudio({ onSequenceEnd, onClip, stopOnLoadError = false } = {}) {
   const elementRef = useRef(null);
   const preloadRef = useRef([]);
   const queueRef = useRef([]);
@@ -118,6 +119,7 @@ export function useSentenceAudio({ onSequenceEnd, onClip } = {}) {
     if (el) {
       el.pause();
       el.onended = null;
+      el.onerror = null;
     }
     queueRef.current = [];
     loopRef.current = null;
@@ -167,10 +169,12 @@ export function useSentenceAudio({ onSequenceEnd, onClip } = {}) {
         if (activeRef.current === next) advance();
       };
       el.onerror = () => {
-        // A missing clip must not freeze the rung — log it and move on so the
-        // learner can still finish the sentence.
+        if (activeRef.current !== next) return;
         languageLog.audioError('load-failed', { url: next.url });
-        advance();
+        if (stopOnLoadError) {
+          stop();
+          setBlocked(true);
+        } else advance();
       };
       // Armed only once play() has started, so the span is timed from sound,
       // not from the request. A rejected play() arms nothing.
@@ -209,7 +213,7 @@ export function useSentenceAudio({ onSequenceEnd, onClip } = {}) {
     } else {
       run();
     }
-  }, []);
+  }, [stop, stopOnLoadError]);
 
   /**
    * @param {Array<{url: string, gapMs?: number, startMs?: number, endMs?: number}>} clips

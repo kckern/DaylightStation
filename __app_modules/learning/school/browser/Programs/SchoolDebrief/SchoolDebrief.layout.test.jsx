@@ -65,7 +65,7 @@ beforeAll(async () => {
     stdin: {
       contents: `import{createRoot}from'react-dom/client';import SchoolDebriefProgram from './SchoolDebriefProgram.jsx';
         const s=window.__scenario;
-        window.__root=createRoot(document.querySelector('.school-activity__content'));
+        window.__root=createRoot(document.getElementById('debrief-root'));
         window.__root.render(<SchoolDebriefProgram learnerId="test-learner" learnerName="Ada" debriefGrant="g" lateDay={null} today="2026-11-20" onExit={()=>{window.__exited=true;}} />);`,
       resolveDir: HERE, loader: 'jsx',
     },
@@ -101,9 +101,9 @@ beforeAll(async () => {
 }, 180000);
 afterAll(async () => { await browser?.close(); });
 
-async function open(name, { settle = 2600 } = {}) {
+async function open(name, { settle = 2600, width = 1280 } = {}) {
   const scenario = SCENARIOS[name];
-  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  const page = await browser.newPage({ viewport: { width, height: 800 }, hasTouch: width < 600 });
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await page.route('http://debrief.test/**', (route) => {
@@ -113,7 +113,7 @@ async function open(name, { settle = 2600 } = {}) {
   });
   await page.goto('http://debrief.test/');
   await page.setContent(`<style>${css}html,body{margin:0;height:100%;background:var(--ds-background);color:var(--ds-text-high);font-family:Roboto,system-ui,sans-serif}</style>
-    <div style="width:1280px;height:800px;display:flex"><section class="school-activity school-activity--focus school-activity--adapter" data-layout="focus"><div class="school-activity__content"></div></section></div>`);
+    <div id="debrief-root" style="width:100%;height:100%;display:flex"></div>`);
   await page.evaluate((s) => {
     window.__scenario = s;
     const ok = (data) => ({ ok: true, status: 200, data });
@@ -132,6 +132,7 @@ async function open(name, { settle = 2600 } = {}) {
   await page.addScriptTag({ content: js });
   await page.locator('.sd-panel').waitFor();
   if (scenario.start) await page.locator('.sd-start .ds-touch').first().click();
+  if (name === 'moment') await page.getByRole('textbox', { name: PROMPTS[1].text, exact: true }).waitFor({ timeout: 5000 });
   if (scenario.click) await page.getByRole('button', { name: new RegExp(scenario.click) }).click();
   // Long enough for the typed lines to finish (TypedText caps a line at 2.2 s).
   await page.waitForTimeout(settle);
@@ -211,4 +212,20 @@ describe('the debrief at 1280x800', () => {
     expect(await page.getByRole('button', { name: /stop for now/i }).count()).toBe(0);
     await page.close();
   }, 30000);
+});
+
+describe('the debrief in a phone-width container', () => {
+  for (const name of Object.keys(SCENARIOS)) {
+    it(`${name}: reflows without horizontal overflow`, async () => {
+      const { page, errors } = await open(name, { width: 390 });
+      await shot(page, `${name}-390`);
+      expect(errors).toEqual([]);
+      expect(await page.locator('.school-activity__content').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+      if (name === 'classes' || name === 'moment') {
+        const next = await page.getByRole('button', { name: 'Next', exact: true }).boundingBox();
+        expect(next.y + next.height).toBeLessThanOrEqual(800);
+      }
+      await page.close();
+    }, 30000);
+  }
 });

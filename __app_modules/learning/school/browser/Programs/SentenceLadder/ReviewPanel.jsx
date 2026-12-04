@@ -1,10 +1,11 @@
 import { SchoolButton } from '../../portal/SchoolButton.jsx';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { bindMediaToMaster } from "../../../../../../frontend/src/lib/volume/bindMediaToMaster.js";
 import { useLanguageApi } from '../../runtime/useSchoolFeatureApi.js';
 import { languageLog } from "./languageLog.js";
 import { diffChars } from "./textDiff.js";
 import { typeableText } from "../../../portable/contracts/language/typeableText.mjs";
+import './ReviewPanel.scss';
 
 /**
  * Study history, newest day first (design §5).
@@ -30,31 +31,92 @@ function DiffLine({ expected, given }) {
 
 function RecordingPlayback({ seq, loadRecording }) {
   const [src, setSrc] = useState(null);
-  const [status, setStatus] = useState('loading');
+  const [status, setStatus] = useState('idle');
+  const [attempt, setAttempt] = useState(0);
+  const [playHelp, setPlayHelp] = useState(false);
+  const audioRef = useRef(null);
+  const playButtonRef = useRef(null);
+  const transferFocus = useRef(false);
+  const open = () => {
+    if (status === 'loading') return;
+    setSrc(null);
+    setPlayHelp(false);
+    setStatus('loading');
+    setAttempt((count) => count + 1);
+  };
   useEffect(() => {
+    if (attempt === 0) return undefined;
     let alive = true;
     let objectUrl = null;
-    loadRecording(seq).then(({ ok, data }) => {
-      if (!alive) return;
-      if (!ok || !data) {
-        setStatus('error');
-        return;
+    (async () => {
+      try {
+        const { ok, data } = await loadRecording(seq);
+        if (!alive) return;
+        if (!ok || !data) { setStatus('error'); return; }
+        objectUrl = URL.createObjectURL(data);
+        const button = playButtonRef.current;
+        transferFocus.current = Boolean(button && button.ownerDocument.activeElement === button);
+        setSrc(objectUrl);
+        setStatus('ready');
+      } catch {
+        if (alive) setStatus('error');
       }
-      objectUrl = URL.createObjectURL(data);
-      setSrc(objectUrl);
-      setStatus('ready');
-    });
+    })();
     return () => { alive = false; if (objectUrl) URL.revokeObjectURL(objectUrl); };
-  }, [seq, loadRecording]);
-  // The review player obeys the panel's master volume like every other
-  // sound on this surface; bound for as long as the element is on screen.
-  const audioRef = useRef(null);
-  useEffect(() => (src ? bindMediaToMaster(audioRef.current) : undefined), [src]);
-  if (status === 'loading') return <span className="lang-review__status-inline">Loading recording…</span>;
-  return src ? <audio ref={audioRef} controls preload="none" src={src} /> : <span className="lang-review__missing">audio unavailable</span>;
+  }, [attempt, seq, loadRecording]);
+  useEffect(() => {
+    if (!src || status !== 'ready') return undefined;
+    const audio = audioRef.current;
+    const unbind = bindMediaToMaster(audio);
+    let alive = true;
+    Promise.resolve().then(() => { if (alive) return audio.play(); })
+      .catch(() => { if (alive) setPlayHelp(true); });
+    return () => { alive = false; unbind?.(); };
+  }, [src, status]);
+
+  useEffect(() => {
+    if (!transferFocus.current || (status !== 'ready' && status !== 'error')) return;
+    transferFocus.current = false;
+    const target = status === 'ready' ? audioRef.current : playButtonRef.current;
+    if (target && target.ownerDocument.activeElement === target.ownerDocument.body) {
+      target.focus();
+      const viewport = target.closest('.school-activity__content');
+      const heading = viewport?.querySelector('.lang-program__review-heading');
+      if (heading) {
+        const obscured = heading.getBoundingClientRect().bottom + 8 - target.getBoundingClientRect().top;
+        if (obscured > 0) viewport.scrollTop -= obscured;
+      }
+    }
+  }, [status]);
+
+  const handleAudioError = () => {
+    const audio = audioRef.current;
+    transferFocus.current = Boolean(audio && audio.ownerDocument.activeElement === audio);
+    setStatus('error');
+  };
+
+  return (
+    <div className="lang-review__playback">
+      {status === 'ready' ? (
+        <>
+          <audio ref={audioRef} controls tabIndex={0} preload="metadata" src={src} aria-label="Saved recording"
+            onPlay={() => setPlayHelp(false)} onError={handleAudioError} />
+          {playHelp && <p role="status">Press play to listen to this recording.</p>}
+        </>
+      ) : (
+        <>
+          <SchoolButton ref={playButtonRef} variant="secondary" density="compact"
+            aria-disabled={status === 'loading' || undefined} onClick={open}>
+            {status === 'loading' ? 'Loading recording…' : status === 'error' ? 'Retry playback' : 'Play recording'}
+          </SchoolButton>
+          {status === 'error' && <p className="lang-review__missing" role="status">Could not load this recording.</p>}
+        </>
+      )}
+    </div>
+  );
 }
 
-function Item({ item, languages, loadRecording }) {
+function Item({ item, languages, loadRecording, showAnswerComparison }) {
   /**
    * THE HEADLINE IS THE PROMPT, and which language that is depends on the rung.
    *
@@ -80,7 +142,7 @@ function Item({ item, languages, loadRecording }) {
         <span className="lang-review__sentence">{item.text?.[languages?.target]}</span>
         {item.hasAudio
           ? <RecordingPlayback seq={item.seq} loadRecording={loadRecording} />
-          : <span className="lang-review__missing">audio unavailable</span>}
+          : <span className="lang-review__missing">No recording saved.</span>}
       </li>
     );
   }
@@ -115,9 +177,15 @@ function Item({ item, languages, loadRecording }) {
           {item.rung === 'dictation' ? 'Dictation' : 'Interpretation'}
         </span>
         <span className="lang-review__sentence">{promptText}</span>
-        <DiffLine expected={item.expected} given={item.given} />
+        <dl className={showAnswerComparison ? 'lang-review__comparison' : 'lang-review__answers'}>
+          <div><dt>{showAnswerComparison ? 'Learner response' : 'You answered'}</dt><dd>{item.given || 'No text entered'}</dd></div>
+          {(showAnswerComparison || (item.expected && item.given !== item.expected)) && (
+            <div><dt>{showAnswerComparison ? 'Expected' : 'Expected answer'}</dt><dd>{item.expected}</dd></div>
+          )}
+          {showAnswerComparison && <div><dt>Differences</dt><dd><DiffLine expected={item.expected} given={item.given} /></dd></div>}
+        </dl>
         {typeof item.accuracy === 'number' && (
-          <span className="lang-review__score">{Math.round(item.accuracy * 100)}%</span>
+          <span className="lang-review__score"><span>{Math.round(item.accuracy * 100)}%</span> accuracy</span>
         )}
       </li>
     );
@@ -152,18 +220,23 @@ function workedOn(items) {
   return new Date(Math.min(...stamps)).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
 }
 
-export default function ReviewPanel({ userId, corpusId, studyGrant, source = null, showDates = false }) {
+export default function ReviewPanel({ userId, corpusId, studyGrant, source = null, showDates = false, showAnswerComparison = false, currentDay = null }) {
   const languageApi = useLanguageApi();
+  const dayId = useId();
+  const [selectedDay, setSelectedDay] = useState(undefined);
   const [history, setHistory] = useState(null);
   const [status, setStatus] = useState('loading');
   const [reloadKey, setReloadKey] = useState(0);
+  const retryFocus = useRef(false);
+  const resultRef = useRef(null);
   const read = useMemo(() => source ?? learnerSource(languageApi, userId, corpusId, studyGrant), [source, languageApi, userId, corpusId, studyGrant]);
 
   useEffect(() => {
     let alive = true;
     (async () => {
-      setStatus('loading');
-      const { ok, data } = await read.history();
+      setStatus(previous => previous === 'retrying' ? previous : 'loading');
+      setSelectedDay(undefined);
+      const { ok, data } = await Promise.resolve().then(() => read.history()).catch(() => ({ ok: false }));
       if (!alive) return;
       if (!ok || !Array.isArray(data?.days)) {
         languageLog.programError('history-failed', { corpus: corpusId });
@@ -176,40 +249,72 @@ export default function ReviewPanel({ userId, corpusId, studyGrant, source = nul
     return () => { alive = false; };
   }, [read, corpusId, reloadKey]);
 
-  if (status === 'loading') return <p className="lang-review__status">Loading history…</p>;
-  if (status === 'error') {
+  useEffect(() => {
+    if (!retryFocus.current || (status !== 'ready' && status !== 'empty')) return;
+    retryFocus.current = false;
+    const target = resultRef.current;
+    if (target && target.ownerDocument.activeElement === target.ownerDocument.body) target.focus();
+  }, [status]);
+
+  if (status === 'loading') return <div className="lang-review__status" role="status"><h3>Loading study history…</h3></div>;
+  if (status === 'error' || status === 'retrying') {
+    const retrying = status === 'retrying';
     return (
       <div className="lang-review__status">
-        <p>Could not load history.</p>
-        <SchoolButton variant="plain" type="button" className="lang-btn" onClick={() => setReloadKey((key) => key + 1)}>
-          Try again
+        <h3 role={retrying ? 'status' : 'alert'}>{retrying ? 'Checking study history…' : 'Could not load history.'}</h3>
+        <SchoolButton variant="secondary" density="compact" aria-disabled={retrying || undefined} onClick={() => {
+          if (retrying) return;
+          retryFocus.current = true;
+          setStatus('retrying');
+          setReloadKey((key) => key + 1);
+        }}>
+          {retrying ? 'Checking…' : 'Try again'}
         </SchoolButton>
       </div>
     );
   }
-  if (status === 'empty') return <p className="lang-review__status">Nothing studied yet.</p>;
+  if (status === 'empty') return <div className="lang-review__status"><h3 ref={resultRef} tabIndex={-1}>Nothing studied yet.</h3><p>Saved sentences will appear here after you study.</p></div>;
 
-  const { languages } = history.corpus;
-
+  const languages = history.corpus?.languages;
+  const defaultDay = history.days.find(({ day }) => day === currentDay)?.day ?? history.days[0]?.day;
+  const openDay = selectedDay === undefined ? defaultDay : selectedDay;
   return (
     <div className="lang-review">
-      {history.days.map(({ day, items }) => (
-        <section key={day} className="lang-review__day">
-          <h3 className="lang-review__day-title">
-            Day {day}{showDates && workedOn(items) ? ` · ${workedOn(items)}` : ''}
-          </h3>
-          <ul className="lang-review__list">
-            {items.map((item, i) => (
-              <Item
-                key={`${item.seq}-${item.rung}-${i}`}
-                item={item}
-                languages={languages}
-                loadRecording={read.recording}
-              />
-            ))}
-          </ul>
-        </section>
-      ))}
+      {history.days.map(({ day, items }) => {
+        const expanded = day === openDay;
+        const panelId = `${dayId}-${day}`;
+        const date = showDates ? workedOn(items) : null;
+        return (
+          <section key={day} className="lang-review__day">
+            <h3 className="lang-review__day-title">
+              <SchoolButton ref={day === defaultDay ? resultRef : undefined} variant="secondary" density="compact"
+                className="lang-review__day-toggle"
+                aria-expanded={expanded}
+                aria-controls={panelId}
+                onClick={() => setSelectedDay(expanded ? null : day)}
+              >
+                <span>Day {day}{date ? ` · ${date}` : ''}{!date && day === currentDay ? ' · Current day' : ''}</span>
+                <span className="lang-review__count">{items.length} {items.length === 1 ? 'entry' : 'entries'}</span>
+              </SchoolButton>
+            </h3>
+            <div id={panelId} hidden={!expanded}>
+              {expanded && (
+                <ul className="lang-review__list">
+                  {items.map((item, i) => (
+                    <Item
+                      key={`${item.seq}-${item.rung}-${i}`}
+                      item={item}
+                      languages={languages}
+                      loadRecording={read.recording}
+                      showAnswerComparison={showAnswerComparison}
+                    />
+                  ))}
+                </ul>
+              )}
+            </div>
+          </section>
+        );
+      })}
     </div>
   );
 }

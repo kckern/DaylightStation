@@ -78,9 +78,10 @@ describe('still to do this week, in the term popup', () => {
     expect(screen.queryByTestId('term-modal-makeup')).toBeNull();
     fireEvent.click(grid);
     const todo = await screen.findByTestId('term-modal-makeup');
-    expect(within(todo).getByText('Still to do this week')).toBeInTheDocument();
+    expect(within(todo).getByText('Makeup work')).toBeInTheDocument();
     expect(within(todo).getByText('Monday')).toBeInTheDocument();
-    expect(within(todo).getByText('Scan your card to make it up by Saturday')).toBeInTheDocument();
+    expect(within(todo).getByText('Due by Saturday.')).toBeInTheDocument();
+    expect(within(todo).getByText('Scan your card for an agenda, then use the makeup code on it.')).toBeInTheDocument();
   });
 
   it('nothing owed: the popup has no still-to-do block', async () => {

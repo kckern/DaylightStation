@@ -58,3 +58,15 @@ describe('PrintService.previewPrintable', () => {
     expect(ds.savePrintPending).not.toHaveBeenCalled();
   });
 });
+
+it('keeps unavailable entries visible with no printable page count', async () => {
+  const { svc, printerAdapter } = makeService({ printables: [
+    { id: 'caps', label: 'State Capitals', type: 'bank', bankId: 'state-capitals' },
+    { id: 'missing', label: 'Missing worksheet', type: 'pdf', file: 'missing.pdf' },
+  ] });
+  expect(await svc.listPrintables()).toMatchObject([
+    { id: 'caps', available: true, pages: 2 },
+    { id: 'missing', available: false, pages: null },
+  ]);
+  expect(printerAdapter.printPdf).not.toHaveBeenCalled();
+});

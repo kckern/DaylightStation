@@ -44,8 +44,14 @@ describe('FlashcardRunner', () => {
   it('a missed card resurfaces before the session ends (R4.3)', async () => {
     render(<FlashcardRunner bank={bank} onExit={() => {}} />);
     // miss q1
-    fireEvent.click(await screen.findByRole('button', { name: /show answer/i }));
-    fireEvent.click(screen.getByRole('button', { name: /not yet/i }));
+    const reveal = await screen.findByRole('button', { name: /show answer/i });
+    expect(reveal.closest('[data-layout="focus"]')).toBeInTheDocument();
+    expect(reveal).toHaveClass('ds-touch--primary');
+    fireEvent.click(reveal);
+    const notYet = screen.getByRole('button', { name: /not yet/i });
+    expect(notYet).toHaveClass('ds-touch--secondary');
+    expect(screen.getByRole('button', { name: /got it/i })).toHaveClass('ds-touch--secondary');
+    fireEvent.click(notYet);
     // q2 got
     fireEvent.click(await screen.findByRole('button', { name: /show answer/i }));
     fireEvent.click(screen.getByRole('button', { name: /got it/i }));

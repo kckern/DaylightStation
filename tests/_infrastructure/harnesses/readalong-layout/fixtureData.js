@@ -32,10 +32,28 @@ const verses = lines.map(([a, b], i) => ({
   ...(i === 0 ? { headings: { heading: 'For the director of music. A psalm of the Sons of Korah.' } } : {}),
 }));
 
-export default {
+const firstChapter = {
   id: 'readalong:scripture/fixture-ps-49',
   title: 'Psalms 49',
   type: 'scripture',
   mediaUrl: '/fixture.wav',
   content: { type: 'verses', data: verses },
 };
+
+export default function fixtureFor(contentId) {
+  if (contentId === firstChapter.id) return firstChapter;
+  const chapter = contentId.split('-').at(-1);
+  return {
+    ...firstChapter,
+    id: contentId,
+    title: `Psalms ${chapter}`,
+    mediaUrl: `/fixture.wav?chapter=${chapter}`,
+    content: {
+      type: 'verses',
+      data: [
+        { verse_id: Number(chapter) * 100, verse: 1, text: `This sample transcript belongs to chapter ${chapter}.` },
+        { verse_id: Number(chapter) * 100 + 1, verse: 2, text: 'The chapter selector changes both the text and the audio source.' },
+      ],
+    },
+  };
+}

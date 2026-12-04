@@ -1,3 +1,4 @@
+import { SchoolActivityFrame } from '../portal/SchoolActivityFrame.jsx';
 import { SchoolButton } from '../portal/SchoolButton.jsx';
 /**
  * BankScreen — one kid's coin bank on the Portal (school economy slice 1, C3).
@@ -147,118 +148,134 @@ export default function BankScreen({ learner, onExit, idleTimeoutSeconds = 0, no
   const bankNote = bank.status === 'loading'
     ? <p className="school-bank-screen__quiet" role="status">Opening your bank…</p>
     : bank.status === 'unavailable'
-      ? <p className="school-bank-screen__napping" role="status" data-testid="bank-napping">{NAPPING}</p>
+      ? <div className="school-bank-screen__unavailable">
+        <p className="school-bank-screen__napping" role="status" data-testid="bank-napping">{NAPPING}</p>
+        <SchoolButton variant="secondary" onClick={() => bankResource.retry()}>Retry</SchoolButton>
+      </div>
       : soon ? <p className="school-bank-screen__soon" role="status" data-testid="bank-soon">{COINS_SOON}</p> : null;
 
   return (
-    <section
+    <div
       className="school-bank-screen"
       data-testid="bank-screen"
       onPointerDownCapture={noteActivity}
       onKeyDownCapture={noteActivity}
     >
-      <ScreenHeader
-        className="school-bank-screen__header"
-        title="Bank"
-        identity={<Identity learner={learner} />}
-        onBack={() => onExit?.('back')}
-      />
-      <div className="school-bank-screen__tabs" role="tablist" aria-label="Bank" data-testid="bank-tabs">
-        {TABS.map((t, i) => (
-          <SchoolButton variant="plain"
-            key={t.id}
-            ref={(el) => { tabRefs.current[t.id] = el; }}
-            type="button"
-            role="tab"
-            id={`bank-tab-${t.id}`}
-            aria-selected={tab === t.id}
-            aria-controls={`bank-panel-${t.id}`}
-            tabIndex={tab === t.id ? 0 : -1}
-            className={`school-bank-screen__tab${tab === t.id ? ' is-selected' : ''}`}
-            data-testid={`bank-tab-${t.id}`}
-            onClick={() => selectTab(t.id)}
-            onKeyDown={(event) => onTabKeyDown(event, i)}
-          >{t.label}</SchoolButton>
-        ))}
-      </div>
-      <div
-        className="school-bank-screen__body"
-        role="tabpanel"
-        id={`bank-panel-${tab}`}
-        aria-labelledby={`bank-tab-${tab}`}
+      <SchoolActivityFrame
+        className="school-bank-workspace"
+        header={
+          <ScreenHeader
+            className="school-bank-screen__header"
+            title="Bank"
+            identity={<Identity learner={learner} />}
+            onBack={() => onExit?.('back')}
+          />
+        }
+        progress={
+          <div className="school-bank-screen__tabs" role="tablist" aria-label="Bank" data-testid="bank-tabs">
+            {TABS.map((t, i) => (
+              <SchoolButton bare
+                key={t.id}
+                ref={(el) => { tabRefs.current[t.id] = el; }}
+                type="button"
+                role="tab"
+                id={`bank-tab-${t.id}`}
+                aria-selected={tab === t.id}
+                aria-controls={`bank-panel-${t.id}`}
+                tabIndex={tab === t.id ? 0 : -1}
+                className={`school-bank-screen__tab${tab === t.id ? ' is-selected' : ''}`}
+                data-testid={`bank-tab-${t.id}`}
+                onClick={() => selectTab(t.id)}
+                onKeyDown={(event) => onTabKeyDown(event, i)}
+              >{t.label}</SchoolButton>
+            ))}
+          </div>
+        }
       >
-        {tab === 'history' && (
-          data ? (
-            <>
-              <section className="school-bank-screen__balances" aria-label="Balances" data-testid="bank-balances">
-                <StatCard
-                  emphasis
-                  label={coinLabel(<CoinIcon className="school-bank-screen__stat-icon" metal="silver" />, 'Silver')}
-                  value={coinFigure(data.balances.silver)}
-                  trend={goldCountdown({ weekEndsOn: data.weekEndsOn, studyDay: data.studyDay, weekEndsAt: data.weekEndsAt, now: at })}
-                />
-                <StatCard
-                  label={coinLabel(<CoinIcon className="school-bank-screen__stat-icon" metal="gold" />, 'Gold')}
-                  value={coinFigure(data.balances.gold)}
-                  trend="yours for good"
-                />
-                <StatCard
-                  label={coinLabel(<GemIcon className="school-bank-screen__stat-icon" />, 'Gems')}
-                  value={coinFigure(data.balances.gems)}
-                  trend="yours for good"
-                />
-              </section>
-              <section className="school-bank-screen__section school-bank-screen__history" aria-label="History" data-testid="bank-history">
-                <LedgerTable history={data.history} now={at} />
-              </section>
-            </>
-          ) : bankNote
-        )}
+        <div
+          className="school-bank-screen__body"
+          role="tabpanel"
+          id={`bank-panel-${tab}`}
+          aria-labelledby={`bank-tab-${tab}`}
+        >
+          {tab === 'history' && (
+            data ? (
+              <>
+                <section className="school-bank-screen__balances" aria-label="Balances" data-testid="bank-balances">
+                  <StatCard
+                    emphasis
+                    label={coinLabel(<CoinIcon className="school-bank-screen__stat-icon" metal="silver" />, 'Silver')}
+                    value={coinFigure(data.balances.silver)}
+                    trend={goldCountdown({ weekEndsOn: data.weekEndsOn, studyDay: data.studyDay, weekEndsAt: data.weekEndsAt, now: at })}
+                  />
+                  <StatCard
+                    label={coinLabel(<CoinIcon className="school-bank-screen__stat-icon" metal="gold" />, 'Gold')}
+                    value={coinFigure(data.balances.gold)}
+                    trend="yours for good"
+                  />
+                  <StatCard
+                    label={coinLabel(<GemIcon className="school-bank-screen__stat-icon" />, 'Gems')}
+                    value={coinFigure(data.balances.gems)}
+                    trend="yours for good"
+                  />
+                </section>
+                <section className="school-bank-screen__section school-bank-screen__history" aria-label="History" data-testid="bank-history">
+                  <LedgerTable history={data.history} now={at} />
+                </section>
+              </>
+            ) : bankNote
+          )}
 
-        {tab === 'spend' && (data ? (
-          <section className="school-bank-screen__section" aria-label="How to spend" data-testid="bank-spend">
-            {spend.empty ? <p className="school-bank-screen__quiet">{NOTHING_TO_SPEND}</p> : (
-              <ul className="school-bank-screen__offers">
-                {spend.items.map((item) => (
-                  <li key={item.privilege} className="school-bank-screen__offer" data-testid="bank-offer">
-                    <span className="school-bank-screen__offer-label">{item.label}</span>
-                    <ul className="school-bank-screen__prices">
-                      {item.prices.map((row) => (
-                        <li key={row.coin} className={`school-bank-screen__price school-bank-screen__price--${row.coin}`}>
-                          <span className="school-bank-screen__price-amount">{`${row.price} ${row.coin}`}</span>
-                          {row.state && <span className="school-bank-screen__price-state">{row.state}</span>}
-                        </li>
-                      ))}
-                    </ul>
-                    {item.note && <p className="school-bank-screen__offer-note">{item.note}</p>}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-        ) : bankNote)}
+          {tab === 'spend' && (data ? (
+            <section className="school-bank-screen__section" aria-label="How to spend" data-testid="bank-spend">
+              {spend.empty ? <p className="school-bank-screen__quiet">{NOTHING_TO_SPEND}</p> : (
+                <ul className="school-bank-screen__offers">
+                  {spend.items.map((item) => (
+                    <li key={item.privilege} className="school-bank-screen__offer" data-testid="bank-offer">
+                      <span className="school-bank-screen__offer-label">{item.label}</span>
+                      <ul className="school-bank-screen__prices">
+                        {item.prices.map((row, index) => (
+                          <li key={row.coin} className={`school-bank-screen__price school-bank-screen__price--${row.coin}`}>
+                            <span className="school-bank-screen__price-amount">
+                              {index > 0 && <span className="school-bank-screen__price-or">or </span>}
+                              {`${row.price} ${row.coin}`}
+                            </span>
+                            {row.state && <span className="school-bank-screen__price-state">{row.state}</span>}
+                          </li>
+                        ))}
+                      </ul>
+                      {item.note && <p className="school-bank-screen__offer-note">{item.note}</p>}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          ) : bankNote)}
 
-        {tab === 'earn' && (
-          <section className="school-bank-screen__section" aria-label="How to earn" data-testid="bank-earn">
-            {earn.items.length ? (
-              <ul className="school-bank-screen__earn">
-                {earn.items.map((item) => (
-                  <li key={item.key} className={`school-bank-screen__earn-item${item.next ? ' school-bank-screen__earn-item--next' : ''}`}>
-                    <span className="school-bank-screen__earn-title">{item.title}</span>
-                    {item.reward && <span className="school-bank-screen__earn-reward">{item.reward}</span>}
-                    {item.next && <span className="school-bank-screen__earn-tag">next</span>}
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="school-bank-screen__quiet">
-                {earn.done ? 'All done for today.' : earn.status === 'unavailable' ? "Can't see today's list right now." : 'Nothing left on today’s list.'}
-              </p>
-            )}
-          </section>
-        )}
-      </div>
-    </section>
+          {tab === 'earn' && (
+            <section className="school-bank-screen__section" aria-label="How to earn" data-testid="bank-earn">
+              {earn.items.length ? (
+                <ul className="school-bank-screen__earn">
+                  {earn.items.map((item) => (
+                    <li key={item.key} className={`school-bank-screen__earn-item${item.next ? ' school-bank-screen__earn-item--next' : ''}`}>
+                      <span className="school-bank-screen__earn-title">
+                        {item.next && <span className="school-bank-screen__earn-tag">Next</span>}
+                        {item.title}
+                      </span>
+                      {item.reward && <span className="school-bank-screen__earn-reward">{item.reward}</span>}
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="school-bank-screen__quiet">
+                  {earn.done ? 'All done for today.' : earn.status === 'unavailable' ? "Can't see today's list right now." : 'Nothing left on today’s list.'}
+                </p>
+              )}
+            </section>
+          )}
+        </div>
+      </SchoolActivityFrame>
+    </div>
   );
 }
 

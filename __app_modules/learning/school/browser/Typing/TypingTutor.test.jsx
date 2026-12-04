@@ -24,7 +24,10 @@ describe('TypingTutor', () => {
     typeString(LESSONS[0].text);
     // Completing the line surfaces Retry + Next line.
     expect(screen.getByRole('button', { name: /retry/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /next line/i })).toBeInTheDocument();
+    const next = screen.getByRole('button', { name: /next line/i });
+    expect(next.closest('[data-layout=focus]')).toBeInTheDocument();
+    expect(next).toHaveClass('ds-touch--primary');
+    expect(fireEvent.keyDown(next, { key: ' ', code: 'Space' })).toBe(true);
   });
 
   it('advances to the next lesson on "Next line"', () => {
@@ -42,6 +45,15 @@ describe('TypingTutor', () => {
     expect(screen.queryByRole('button', { name: /next line/i })).toBeNull();
   });
 
+  it('identifies a missed space and clears the cue after Backspace', () => {
+    render(<TypingTutor />);
+    typeString('asdfz');
+    expect(screen.getByText('␣')).toBeInTheDocument();
+    expect(screen.getByText(/expected a space/i)).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'Backspace' });
+    expect(screen.queryByText('␣')).not.toBeInTheDocument();
+  });
+
   const finishAll = () => {
     for (let i = 0; i < LESSONS.length; i += 1) {
       typeString(LESSONS[i].text);
@@ -53,7 +65,7 @@ describe('TypingTutor', () => {
   it('finishing the last lesson shows the result: lines, average speed and accuracy, and a restart', () => {
     render(<TypingTutor onExit={() => {}} />);
     finishAll();
-    expect(screen.getByText(/nice work/i)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Typing practice complete' })).toBeInTheDocument();
     const card = screen.getByTestId('typing-result');
     expect(within(card).getByLabelText(`${LESSONS.length} lines finished`)).toBeInTheDocument();
     // Every line typed clean: 100% accuracy on average.

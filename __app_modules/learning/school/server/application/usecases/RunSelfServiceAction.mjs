@@ -475,12 +475,12 @@ export class RunSelfServiceAction {
         this.#logger.info?.('school.selfservice.bulk.print.ref', {
           subject: ref.subject, status, artifactId: result?.artifactId ?? null,
         });
-        results.push({ subject: ref.subject, status, artifactId: result?.artifactId ?? null, pageCount: result?.pageCount ?? null });
+        results.push({ subject: ref.subject, title: ref.title, status, artifactId: result?.artifactId ?? null, pageCount: result?.pageCount ?? null });
       } catch (error) {
         this.#logger.error?.('school.selfservice.bulk.print.ref', {
           subject: ref.subject, status: 'error', error: error.message,
         });
-        results.push({ subject: ref.subject, status: 'error', artifactId: null, pageCount: null });
+        results.push({ subject: ref.subject, title: ref.title, status: 'error', artifactId: null, pageCount: null });
       }
     }
 

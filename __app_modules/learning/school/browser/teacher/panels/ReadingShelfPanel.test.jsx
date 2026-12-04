@@ -114,7 +114,7 @@ describe('ReadingShelfPanel — what a grown-up sees', () => {
     fireEvent.click(open);
     // The row names the reading; every verb lives one layer in, where no
     // browsing thumb lands on it.
-    expect(onOpenReading).toHaveBeenCalledWith('itm_1');
+    expect(onOpenReading).toHaveBeenCalledWith('itm_1', open);
   });
 
   it('reports the shelf STATE upward, so the workspace can lock the edit surface — and nothing else', async () => {

@@ -92,7 +92,7 @@ describe('AssignmentsView — the enrolled note points at its actual source', ()
     const note = await screen.findByText(/has an enrollment — order, profile, and pass bar come from its syllabus/);
     expect(note).toBeInTheDocument();
     const link = screen.getByRole('link', { name: 'Manage → Syllabi' });
-    expect(link).toHaveAttribute('href', '/school/teacher/curriculum');
+    expect(link).toHaveAttribute('href', '/school/teacher/curriculum#manage-syllabi');
     // The old dead-end sentence is gone.
     expect(screen.queryByText(/edited from The whole school/)).toBeNull();
   });

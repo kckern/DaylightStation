@@ -20,11 +20,11 @@ export function anchorCueParts(item) {
 /**
  * The anchor-side prompt for 3.1 / 3.3 and the drill's tiles / say-from-cue /
  * type: the picture (when there is one) beside the English text, with a
- * Listen button (Tab) for the gloss clip. Never an audio-only prompt: the text
+ * Listen button (F2) for the gloss clip. Never an audio-only prompt: the text
  * is always on screen. The Korean is never here — it is the answer.
  */
-/** `keyHint={null}` once a result's own Listen owns Tab (one Tab hint on screen). */
-export default function AnchorCue({ item, resolveAssetUrl, lang, keyHint = 'Tab' }) {
+/** `keyHint={null}` once a result's own Listen owns F2 (one F2 hint on screen). */
+export default function AnchorCue({ item, resolveAssetUrl, lang, keyHint = 'F2' }) {
   const parts = anchorCueParts(item);
   if (!parts) return null;
   const src = parts.image && item.assets?.image ? resolveAssetUrl(item.assets.image) : null;
@@ -44,7 +44,7 @@ export default function AnchorCue({ item, resolveAssetUrl, lang, keyHint = 'Tab'
   );
 }
 
-/** The gloss clip an anchor cue offers, for the item's Tab key (null when none). */
+/** The gloss clip an anchor cue offers, for the item's F2 key (null when none). */
 export function anchorCueAudio(item, resolveAssetUrl) {
   const parts = anchorCueParts(item);
   return parts?.audio && item.assets?.glossAudio ? resolveAssetUrl(item.assets.glossAudio) : null;

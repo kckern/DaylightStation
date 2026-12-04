@@ -22,7 +22,7 @@ import { humanDate } from "../teacherDates.js";
 import { clockOf, describeResponse, describeStep, minutesOf, outcomeOf } from "../cardLadderDayLog.js";
 
 const PANEL = 'card-ladder-days';
-const VERDICT = { right: '✓', wrong: '✗', ungraded: '—' };
+const VERDICT = { right: 'Correct', wrong: 'Incorrect', ungraded: 'Not graded' };
 
 function Answer({ row }) {
   const supported = row.kind === 'typing-recovery';
@@ -32,17 +32,19 @@ function Answer({ row }) {
   const typed = typeof row.response?.typed === 'string';
   return (
     <li className={`teacher-ladder-day__answer is-${outcome}`}>
-      <span className="teacher-ladder-day__time">{clockOf(row.at) ?? ''}</span>
       <span className="teacher-ladder-day__word">
         <strong>{row.term ?? row.wordId ?? '—'}</strong>
         {row.gloss && <small>{row.gloss}</small>}
       </span>
       <span className="teacher-ladder-day__step">{supported ? `Supported practice · ${row.step === 'copy' ? 'Copy' : 'Type from audio'}` : [section, activityLabel].filter(Boolean).join(' · ')}</span>
-      <span className="teacher-ladder-day__given">{describeResponse(row.response)}</span>
-      <span className="teacher-ladder-day__verdict" aria-label={outcome === 'ungraded' ? 'Not graded' : outcome === 'right' ? 'Right' : 'Wrong'}>
-        {VERDICT[outcome]}
-      </span>
-      {(outcome === 'wrong' || (supported && row.engineCorrect === false)) && row.answer && <small className="teacher-ladder-day__expected">Correct answer: {row.answer}</small>}
+      <span className="teacher-ladder-day__time">{clockOf(row.at) ?? ''}</span>
+      <span className="teacher-ladder-day__verdict">{VERDICT[outcome]}</span>
+      <dl className="teacher-ladder-day__comparison">
+        <div><dt>Response</dt><dd>{describeResponse(row.response)}</dd></div>
+        {(outcome === 'wrong' || (supported && row.engineCorrect === false)) && row.answer && (
+          <div><dt>Correct answer</dt><dd>{row.answer}</dd></div>
+        )}
+      </dl>
       {typed && row.judge && (
         <small className="teacher-ladder-day__judge">
           Judged {row.judge}{row.score != null ? `, ${row.score}/10` : ''}{row.reason ? ` — ${row.reason}` : ''}
@@ -111,7 +113,7 @@ function TypingRecoverySummary({ report }) {
   const { completedDays, eligible, reached, attempted, passed, deferred, dontKnow, incorrect,
     matchedAudioComparisons, englishCueAfterAudio, dailyTimes } = report;
   return (
-    <section aria-label="Typing recovery pilot">
+    <section className="teacher-ladder-recovery" aria-label="Typing recovery pilot">
       <h3>Typing recovery pilot</h3>
       <p>{completedDays} of 10 study days completed</p>
       <p>Independent audio follow-ups · {eligible} eligible · {reached} served · {attempted} attempted · {passed} passed

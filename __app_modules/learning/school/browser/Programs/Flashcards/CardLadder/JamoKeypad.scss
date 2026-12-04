@@ -1,10 +1,11 @@
 // On-screen 두벌식 jamo keypad (spec §6). Colours and motion only via --ds-*
-// (the school pack, set by CardLadderStage's AppThemeProvider) — no button
+// (the school pack, provided by the School surface) — no button
 // CSS lives here, only the grid the TouchButtons sit in.
 
 .wl-keypad {
   position: relative;
   display: flex; flex-direction: column; align-items: stretch; gap: 0.5rem;
+  box-sizing: border-box;
   width: min(920px, 100%);
   padding: 0.75rem;
   border-radius: 16px; border: 2px solid var(--ds-border); background: var(--ds-surface-alt);
@@ -22,10 +23,11 @@
 .wl-keypad__shift, .wl-keypad__backspace { min-width: 84px; width: 84px; font-size: 1.4rem; }
 
 .wl-keypad__enter { width: 100%; }
-// Space beside Enter: wide enough to find without looking, Enter keeps the rest.
+// Keep spacing, give-up and submission in reach on the bottom row.
 .wl-keypad__row--bottom { gap: 0.4rem; }
-.wl-keypad__row--bottom .wl-keypad__space { flex: 3 1 0; width: auto; font-size: 1.1rem; }
-.wl-keypad__row--bottom .wl-keypad__enter { flex: 2 1 0; width: auto; }
+.wl-keypad__row--bottom > .ds-touch { flex: 1 1 0; width: auto; min-width: 0; padding-inline: 0.4rem; font-size: 1rem; }
+.wl-keypad__row--bottom > .wl-keypad__enter { flex-grow: 1.35; }
+.wl-keypad__row--bottom > .wl-keypad__give-up { color: var(--ds-text-mid); }
 
 .wl-keypad__close {
   position: absolute; top: -14px; right: -14px;

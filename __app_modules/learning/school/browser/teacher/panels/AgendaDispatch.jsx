@@ -14,7 +14,7 @@ import { useState } from 'react';
 import { useTeacherWrite } from "../useTeacherWrite.js";
 import { useTeacherProfileOptional } from "../TeacherProfileContext.jsx";
 import { teacherLog } from "../teacherLog.js";
-import { localDay } from "../teacherDates.js";
+import { humanDate, localDay } from "../teacherDates.js";
 
 // Client-minted, resource-scoped: a double-tap on print can never mint two
 // agendas. Duplicated rather than imported for the cycle reason named in
@@ -46,6 +46,7 @@ function AgendaDispatchInner({ learnerId, learnerName, studyDay = null, label = 
   const teacherWorkspaceApi = useTeacherWorkspaceApi();
   const [preview, setPreview] = useState(null);
   const [idempotencyKey, setIdempotencyKey] = useState(null);
+  const [receipt, setReceipt] = useState(null);
   const { run, busy, errors } = useTeacherWrite({ panel: 'agenda-dispatch' });
   const key = `agenda-dispatch:${learnerId}`;
 
@@ -59,51 +60,61 @@ function AgendaDispatchInner({ learnerId, learnerName, studyDay = null, label = 
   const cancel = () => { setPreview(null); setIdempotencyKey(null); };
   const prepare = () => {
     const requestKey = newIdempotencyKey(key);
+    setReceipt(null);
     setIdempotencyKey(requestKey);
     run(key, () => teacherWorkspaceApi.agendaDispatchPreview(learnerId, learnerName), { onSuccess: setPreview });
   };
   const dispatch = () => run(key, ({ actorId }) => teacherWorkspaceApi.agendaDispatch(
     learnerId, { learnerName, dispatchedBy: actorId }, idempotencyKey,
   ), {
-    onSuccess: () => { teacherLog.write('agenda-dispatched', { learnerId }); cancel(); },
+    onSuccess: (result) => {
+      const printed = result?.printed === true;
+      if (printed) teacherLog.write('agenda-dispatched', { learnerId });
+      setReceipt({ printed });
+      cancel();
+    },
   });
 
   // The planner already said it can't build this day — printing anyway would
   // hand a child paper the system itself flagged as broken.
   const blocked = preview && (!preview.ready || (preview.errors ?? []).length > 0);
   const subjectCount = preview?.sections?.length ?? 0;
+  const working = busy === key;
 
   return (
     <section className="teacher-agenda-dispatch" aria-label="Dispatch today's agenda">
       {!preview && (
-        <SchoolButton variant="plain" type="button" className="teacher-btn teacher-btn--primary" disabled={busy === key} onClick={prepare}>
-          {label}
+        <SchoolButton variant="secondary" density="compact" busy={working} onClick={prepare}>
+          {working ? 'Preparing…' : label}
         </SchoolButton>
       )}
       {blocked && (
         <div className="teacher-agenda-dispatch__blocked">
           <p>The planner can&rsquo;t build this day yet</p>
           <ul>
-            {preview.errors.map((error, index) => (
-               
+            {(preview.errors ?? []).map((error, index) => (
               <li key={index}>{typeof error === 'string' ? error : error?.message ?? 'The planner refused an item.'}</li>
             ))}
           </ul>
-          <SchoolButton variant="plain" type="button" className="teacher-btn teacher-btn--quiet" onClick={cancel}>Cancel</SchoolButton>
+          <SchoolButton variant="secondary" density="compact" onClick={cancel}>Cancel</SchoolButton>
         </div>
       )}
       {preview && !blocked && (
         <div className="teacher-agenda-dispatch__ready">
           <p>{subjectCount} subject{subjectCount === 1 ? '' : 's'} will print for {learnerName ?? 'this learner'}.</p>
-          <div className="teacher-action-row">
-            <SchoolButton variant="plain" type="button" className="teacher-btn teacher-btn--primary" disabled={busy === key} onClick={dispatch}>
-              Print it now
+          <p>{humanDate(studyDay ?? localDay())} · Send this agenda to the school printer.</p>
+          <div className="teacher-agenda-dispatch__actions">
+            <SchoolButton density="compact" busy={working} onClick={dispatch}>
+              {working ? 'Sending…' : 'Print it now'}
             </SchoolButton>
-            <SchoolButton variant="plain" type="button" className="teacher-btn" onClick={cancel}>Cancel</SchoolButton>
+            <SchoolButton variant="secondary" density="compact" disabled={working} onClick={cancel}>Cancel</SchoolButton>
           </div>
         </div>
       )}
-      {errors[key] && <p className="teacher-panel__error">{errors[key]}</p>}
+      {receipt && (receipt.printed
+        ? <p className="teacher-agenda-dispatch__result" role="status">Agenda sent to the school printer.</p>
+        : <p className="teacher-panel__error" role="alert">The agenda didn’t print. Check the printer before trying again.</p>)}
+      {errors[key] && <p className="teacher-panel__error" role="alert">{errors[key]}</p>}
     </section>
   );
 }

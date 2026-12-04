@@ -127,7 +127,7 @@ describe('useMediaLessonSession', () => {
   it('escape at a notice with no lesson behind it just dismisses it', async () => {
     stubApi({ lessonSession: vi.fn(() => bad(410)) });
     const { result } = await mountOpen();
-    expect(result.current.notice).toMatchObject({ tone: 'error' });
+    expect(result.current.notice).toMatchObject({ tone: 'warn', title: 'This lesson session has ended' });
     let handled;
     act(() => { handled = result.current.escape(); });
     expect(handled).toBe(true);
@@ -312,6 +312,9 @@ describe('useMediaLessonSession', () => {
     expect(result.current.view).toBe('done');
     expect(result.current.celebration).toBeNull();
     expect(result.current.notice).toMatchObject({ tone: 'warn', title: 'One question is still waiting' });
+    act(() => { expect(result.current.escape()).toBe(true); });
+    expect(result.current.view).toBe('done');
+    expect(result.current.notice).toBeNull();
   });
 
   /**

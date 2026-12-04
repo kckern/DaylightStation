@@ -1,3 +1,4 @@
+import { SchoolDialogFrame } from '../portal/SchoolDialogFrame.jsx';
 import { SchoolButton } from '../portal/SchoolButton.jsx';
 /**
  * BookScanEntry — what the panel does when a book's barcode arrives.
@@ -52,11 +53,11 @@ function ScanOffer({ book, confirmExit, onOpen, onDismiss }) {
           </p>
         )}
         <div className="school-book-scan__notice-actions">
-          <SchoolButton variant="plain" type="button" className="school-book-scan__open"
+          <SchoolButton variant="secondary" density="compact" type="button"
             onClick={() => (confirmExit ? trigger() : onOpen())}>
-            {armed ? 'Yes, open it' : 'Open it'}
+            {armed ? 'Leave quiz and open book' : 'Open it'}
           </SchoolButton>
-          <SchoolButton variant="plain" type="button" className="school-books__back" onClick={onDismiss}>Dismiss</SchoolButton>
+          <SchoolButton variant="plain" density="compact" type="button" onClick={onDismiss}>{armed ? 'Dismiss scan' : 'Dismiss'}</SchoolButton>
         </div>
       </div>
     </aside>
@@ -89,7 +90,7 @@ export default function BookScanEntry({ screenId, safe, roster, onLaunch, onOpen
   // there; this keeps only the open-shelf claim above.
   if (pile) return null;
   if (!intent) return error ? <p className="school-book-scan__notice" role="status">{error}</p> : null;
-  const book = presentBook(intent.book ?? { isbn13: intent.isbn13 });
+  const book = presentBook({ isbn13: intent.isbn13, ...intent.book });
   if (!safe) {
     // Without a way to clear the panel there is nothing to offer, so fall back
     // to saying the book arrived rather than drawing a button that cannot work.
@@ -97,27 +98,27 @@ export default function BookScanEntry({ screenId, safe, roster, onLaunch, onOpen
       ? <ScanOffer book={intent.book} confirmExit={confirmExit} onOpen={onOpen} onDismiss={dismiss} />
       : <p className="school-book-scan__notice" role="status">Book scanned — open when ready</p>;
   }
-  /* A barcode scanner emits keystrokes; nothing here may be composed. */
-  return <section className="school-book-scan" data-ime="off" role="dialog" aria-modal="true" aria-label="This book was just scanned">
-    <div className="school-book-scan__preview">
-      <h2>This book was just scanned</h2>
-      <div className="school-book-scan__layout">
-        <div className="school-book-scan__book">
-          <BookCover book={intent.book} className="school-books-add__cover" />
-          <h3 title={book.title}>{book.title}</h3>
-          {book.author && <p title={book.allAuthors}>{book.author}</p>}
+  return (
+    <SchoolDialogFrame className="school-learner-door" title="This book was just scanned" closeLabel="Dismiss" onClose={dismiss}
+      feedback={claiming ? 'Opening the book log…' : null}>
+      <div className="school-learner-door__scan">
+        <div className="school-learner-door__book">
+          <BookCover book={intent.book} className="school-learner-door__cover" />
+          <div>
+              <h3>{intent.status === 'loading' && !intent.book ? `ISBN ${intent.isbn13}` : book.title}</h3>
+            {book.author && <p title={book.allAuthors}>{book.author}</p>}
+          </div>
         </div>
-        <div className="school-book-scan__actions">
+        <div>
           {intent.status === 'loading' && <p role="status">Looking up the book…</p>}
           {intent.status === 'not-found' && <p>No title or cover found. You can still confirm the book by ISBN.</p>}
-          {(error || intent.error) && <p role="alert">{error || intent.error}</p>}
+          {(error || intent.error) && <p className="school-learner-door__error" role="alert">{error || intent.error}</p>}
           {['ready', 'not-found'].includes(intent.status) && <>
-            <p>Who&apos;s reading this?</p>
+            <h3 className="school-learner-door__prompt">Who’s reading this?</h3>
             <LearnerChoice roster={roster} busy={claiming} onChoose={claim} />
           </>}
-          <SchoolButton variant="plain" type="button" className="school-books__back" onClick={dismiss}>Dismiss</SchoolButton>
         </div>
       </div>
-    </div>
-  </section>;
+    </SchoolDialogFrame>
+  );
 }

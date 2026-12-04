@@ -36,12 +36,31 @@ describe('MaterialDetail', () => {
     render(<MaterialDetail material={material} userId="kid1" onBack={() => {}} onPlay={() => {}} notice={null} sectionLabel="Courses" />);
     expect(materialUnitsMock).toHaveBeenCalledWith('plex:1', 'kid1');
     expect(await screen.findByText('Air')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent(material.title);
+    expect(screen.getByText('Up next')).toBeInTheDocument();
+    expect(screen.getByText('Air').closest('button')).toHaveClass('school-material-detail__unit--text');
     expect(screen.getByText('Water')).toBeInTheDocument();
     expect(screen.getByText('20 min')).toBeInTheDocument();
     // completed units carry the done modifier (check badge, not text)
     expect(screen.getByText('Air').closest('button').className).toMatch(/--done/);
     // no group headers in a flat list
     expect(screen.queryByRole('heading', { level: 3 })).toBeNull();
+  });
+
+  it('keeps retry focus during an episode refresh and returns it to the heading', async () => {
+    materialUnitsMock.mockResolvedValueOnce({ ok: false, status: 503 })
+      .mockResolvedValueOnce({ ok: true, data: { units: [] } });
+    render(<MaterialDetail material={material} userId="kid1" />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Couldn’t load episodes.');
+    const retry = screen.getByRole('button', { name: 'Try again' });
+    retry.focus();
+    fireEvent.click(retry);
+    expect(retry).toHaveFocus();
+    expect(retry).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(retry);
+    expect(await screen.findByText('No episodes yet.')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 2 })).toHaveFocus();
+    expect(materialUnitsMock).toHaveBeenCalledTimes(2);
   });
 
   it('renders grouped units WITHOUT a season/group heading (heading dropped as redundant)', async () => {
@@ -93,7 +112,7 @@ describe('MaterialDetail', () => {
   it('renders no back row of its own — navigation is the app header breadcrumb', async () => {
     materialUnitsMock.mockResolvedValue({ ok: true, status: 200, data: { material, units: [] } });
     render(<MaterialDetail material={material} userId="kid1" onBack={() => {}} onPlay={() => {}} notice={null} sectionLabel="Courses" />);
-    await screen.findByText(/no units yet/i);
+    await screen.findByText(/no episodes yet/i);
     expect(screen.queryByText(/all courses/i)).toBeNull();
   });
 
@@ -107,7 +126,7 @@ describe('MaterialDetail', () => {
     materialUnitsMock.mockResolvedValue({ ok: true, status: 200, data: { material, units: [] } });
     const { container } = render(<MaterialDetail material={material} userId="kid1" onBack={() => {}} onPlay={() => {}} notice={null} sectionLabel="Courses" />);
     expect(container.querySelector('.school-skel')).not.toBeNull(); // skeleton, not "Loading…" text
-    expect(await screen.findByText(/no units yet/i)).toBeInTheDocument();
+    expect(await screen.findByText(/no episodes yet/i)).toBeInTheDocument();
   });
 
   it('a needsQuiz current unit shows the request affordance; tapping it records the request and flips to requested', async () => {

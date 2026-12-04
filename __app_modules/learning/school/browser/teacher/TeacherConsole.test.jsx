@@ -304,7 +304,7 @@ describe('TeacherConsole workspace', () => {
     window.history.pushState({}, '', '/school/teacher/students/user_4/history/sessions/ses_1');
     render(<TeacherConsole />);
     await waitFor(() => expect(screen.getByText('Score').nextSibling.textContent).toBe('70%'));
-    fireEvent.click(screen.getByRole('button', { name: 'Fix a marked answer' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Correct the score' }));
     fireEvent.change(screen.getByLabelText('Effective percent'), { target: { value: '90' } });
     fireEvent.change(screen.getByLabelText('Grade correction reason'), { target: { value: 'Erased mark read incorrectly' } });
     fireEvent.click(screen.getByRole('button', { name: 'Preview correction' }));
@@ -521,7 +521,7 @@ describe('TeacherConsole workspace', () => {
     render(<TeacherConsole />);
     await waitFor(() => expect(screen.getByRole('button', { name: 'Retract…' })).toBeTruthy());
     fireEvent.click(screen.getByRole('button', { name: 'Retract…' }));
-    fireEvent.change(screen.getByLabelText('Retraction reason for adj_3'), { target: { value: 'Applied to the wrong session' } });
+    fireEvent.change(screen.getByLabelText('Retraction reason'), { target: { value: 'Applied to the wrong session' } });
     fireEvent.click(screen.getByRole('button', { name: 'Preview retraction' }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Apply retraction' })).toBeTruthy());
     fireEvent.click(screen.getByRole('button', { name: 'Apply retraction' }));
@@ -679,9 +679,9 @@ describe('TeacherConsole workspace', () => {
   it('systematic regrade defaults to the last 30 days and takes a linked bank', async () => {
     window.history.pushState({}, '', '/school/teacher/operations?bank=math/fractions/b1');
     render(<TeacherConsole />);
-    await waitFor(() => expect(screen.getByText('Systematic regrade')).toBeTruthy());
-    const regrade = screen.getByText('Systematic regrade').closest('section');
-    expect(within(regrade).getByLabelText('Bank ID').value).toBe('math/fractions/b1');
+    await waitFor(() => expect(screen.getByText('Recheck past answers')).toBeTruthy());
+    const regrade = screen.getByText('Recheck past answers').closest('section');
+    expect(within(regrade).getByLabelText(/Question bank ID/).value).toBe('math/fractions/b1');
     expect(within(regrade).getByLabelText('From').value).toBe(shiftDay(localDay(), -30));
     expect(within(regrade).getByLabelText('Through').value).toBe(localDay());
   });
@@ -693,10 +693,10 @@ describe('TeacherConsole workspace', () => {
       .mockResolvedValueOnce({ ok: true, status: 201, data: { applied: true, checked: 12, changed: [{ attemptId: 'att_1' }], sessionsAffected: ['ses_1'] } });
     window.history.pushState({}, '', '/school/teacher/operations');
     render(<TeacherConsole />);
-    await waitFor(() => expect(screen.getByText('Systematic regrade')).toBeTruthy());
-    fireEvent.change(screen.getByLabelText('Bank ID'), { target: { value: 'math/fractions' } });
+    await waitFor(() => expect(screen.getByText('Recheck past answers')).toBeTruthy());
+    fireEvent.change(screen.getByLabelText(/Question bank ID/), { target: { value: 'math/fractions' } });
     // The exception panel above has a Reason field of its own.
-    const regrade = screen.getByText('Systematic regrade').closest('section');
+    const regrade = screen.getByText('Recheck past answers').closest('section');
     fireEvent.change(within(regrade).getByLabelText('Reason'), { target: { value: 'Corrected answer key' } });
     fireEvent.click(screen.getByRole('button', { name: 'Preview regrade' }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Apply 1 corrections' })).toBeTruthy());
@@ -789,11 +789,12 @@ describe('TeacherConsole workspace', () => {
   it('enrolls from the learner\'s Courses tab, on a grid of that learner alone', async () => {
     window.history.pushState({}, '', '/school/teacher/students/user_4/courses');
     render(<TeacherConsole />);
-    const heading = await screen.findByRole('heading', { name: 'Enroll User_4 in courses' });
+    const heading = await screen.findByRole('heading', { name: 'Course enrollment' });
     // The heading paints with the panel's loading skeleton; the grid follows
     // its fetch, so wait for it rather than reading it in the same tick.
     const matrix = await within(heading.closest('section') ?? document.body).findByTestId('school-matrix');
-    expect(within(matrix).getAllByRole('columnheader').map((th) => th.textContent)).toEqual(['Course', 'User_4']);
+    expect(within(matrix).queryByRole('table')).toBeNull();
+    expect(within(matrix).getByText('No courses published yet.')).toBeInTheDocument();
   });
 
   it('sends enrollment to each child\'s page instead of repeating the matrix on Manage', async () => {
@@ -801,7 +802,7 @@ describe('TeacherConsole workspace', () => {
     render(<TeacherConsole />);
     await screen.findByRole('heading', { name: 'Syllabi' });
     expect(screen.queryByRole('heading', { name: 'The whole school' })).toBeNull();
-    const enroll = (await screen.findByText(/Enroll or change a child/)).closest('p');
+    const enroll = (await screen.findByRole('heading', { name: 'Student enrollment' })).closest('section');
     expect(within(enroll).getByRole('link', { name: 'User_4' })).toHaveAttribute('href', '/school/teacher/students/user_4/courses');
   });
 });

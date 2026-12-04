@@ -8,12 +8,8 @@ import { SchoolButton } from '../portal/SchoolButton.jsx';
  * Player directly (project rule: fix in consumer, a module is not an export
  * surface).
  *
- * Unlike the piano exemplar, we don't suppress the Player's own overlay
- * (`focused` shader) — School has no custom transport chrome of its own, so
- * the default shader is what leaves the native progress bar/title visible
- * for the student. `play={{contentId}}` alone is medium-agnostic: the
- * shared Player's own renderer decides audio vs video from the resolved
- * Plex metadata, so one code path here plays both.
+ * The focused and minimal playback shaders leave transport controls to
+ * SchoolPlayerChrome. The shared Player still resolves and plays the media.
  *
  * Progress: the Player's `onProgress` prop (fired every timeupdate tick —
  * see hooks/useCommonMediaController.js) throttled to <=1 write per 10s via
@@ -31,6 +27,7 @@ import { useSchoolApi } from "../runtime/useSchoolApi.js";
 import { schoolLog } from "../schoolLog.js";
 import QuizRunner from "../quiz/QuizRunner.jsx";
 import useMediaChrome from "./useMediaChrome.js";
+import { SchoolActivityFrame } from "../portal/SchoolActivityFrame.jsx";
 import SchoolPlayerChrome from "./SchoolPlayerChrome.jsx";
 
 // Player is heavy — code-split it so the grid/detail views don't pay for it.
@@ -286,7 +283,9 @@ export default function SchoolMaterialPlayer({ material, unit, userId, onExit, o
   // Video: focused shader (Player suppresses its own overlays) filling the
   // stage, with the chrome as a TAP-SUMMONED overlay that auto-hides.
   return (
-    <div className={`school-material-player school-material-player--${isAudio ? 'audio' : 'video'}`}>
+    <SchoolActivityFrame layout="media" className={`school-material-player school-material-player--${isAudio ? 'audio' : 'video'}`}
+      actions={isAudio ? <SchoolPlayerChrome variant="audio" {...chromeProps} onExit={exitToDetail} /> : null}
+    >
       <div className="school-material-player__stage" onMouseMove={isAudio ? undefined : onStageMove}>
         <SchoolPlayerBoundary onBack={exitToDetail}>
           <Suspense fallback={<p className="school-material-player__loading">Loading player…</p>}>
@@ -297,21 +296,23 @@ export default function SchoolMaterialPlayer({ material, unit, userId, onExit, o
             three tap zones and, above them, the fading control bar. The zones
             are real <button>s — which is also what keeps a tap here from being
             read a second time as the screen framework's surface play/pause
-            gesture (its TAP_EXEMPT_SELECTOR exempts buttons). */}
+            gesture (its TAP_EXEMPT_SELECTOR exempts buttons). The transport
+            bar supplies the corresponding keyboard and screen reader actions. */}
         {!isAudio && (
           <div className={`school-material-player__overlay${chrome.visible ? ' is-visible' : ' is-hidden'}`}>
-            <div className="school-material-player__zones">
-              <SchoolButton variant="plain"
+            <div className="school-material-player__zones" aria-hidden="true"
+              onMouseDown={(event) => event.preventDefault()}>
+              <SchoolButton variant="plain" tabIndex={-1}
                 type="button" className="school-material-player__zone"
                 aria-label={`Back ${TAP_SKIP_S} seconds`}
                 onClick={zoneTap(() => chrome.skip(-TAP_SKIP_S))}
               />
-              <SchoolButton variant="plain"
+              <SchoolButton variant="plain" tabIndex={-1}
                 type="button" className="school-material-player__zone"
                 aria-label={chrome.isPlaying ? 'Pause' : 'Play'}
                 onClick={zoneTap(chrome.toggle)}
               />
-              <SchoolButton variant="plain"
+              <SchoolButton variant="plain" tabIndex={-1}
                 type="button" className="school-material-player__zone"
                 aria-label={`Forward ${TAP_SKIP_S} seconds`}
                 onClick={zoneTap(() => chrome.skip(TAP_SKIP_S))}
@@ -323,7 +324,6 @@ export default function SchoolMaterialPlayer({ material, unit, userId, onExit, o
           </div>
         )}
       </div>
-      {isAudio && <SchoolPlayerChrome variant="audio" {...chromeProps} onExit={exitToDetail} />}
-    </div>
+    </SchoolActivityFrame>
   );
 }

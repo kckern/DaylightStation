@@ -58,8 +58,8 @@ describe('TypedItem result panel', () => {
     const answer = within(panel()).getByText('가위');
     expect(answer.closest('[lang="ko"]')).not.toBeNull();
     const listen = within(panel()).getByRole('button', { name: /listen/i });
-    expect(listen.querySelector('.ds-touch__key')).toHaveTextContent('Tab');
-    fireEvent.keyDown(window, { key: 'Tab', code: 'Tab' });
+    expect(listen.querySelector('.ds-touch__key')).toHaveTextContent('F2');
+    fireEvent.keyDown(window, { key: 'F2', code: 'F2' });
     expect(playClip).toHaveBeenCalledWith('aud-gawi', 'term');
   });
 

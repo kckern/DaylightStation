@@ -17,7 +17,7 @@ export default function ShortAnswerItem({ item, onSubmit, verdict }) {
   return (
     <div className="school-item school-item--short">
       <p className="school-item__prompt">{item.prompt}</p>
-      <input className="school-item__input" type="text" value={text} disabled={!!verdict}
+      <input className="school-item__input" type="text" value={text} aria-label={item.prompt} disabled={!!verdict}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => { if (e.key === 'Enter') submit(); }} />
       {!verdict && <SchoolButton variant="plain" type="button" className="school-item__check" onClick={submit}>Check</SchoolButton>}

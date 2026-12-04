@@ -125,7 +125,7 @@ export default function ReassignPanel({ learnerId, learnerName, kids = [], initi
 
   return (
     <section className="teacher-panel">
-      <h2 className="teacher-panel__title">Attribution repair</h2>
+      <h2 className="teacher-panel__title">Move work to the right student</h2>
       <p className="teacher-panel__empty">
         Work recorded against {learnerName ?? learnerId} that belongs to a sibling — pick the day it happened.
       </p>

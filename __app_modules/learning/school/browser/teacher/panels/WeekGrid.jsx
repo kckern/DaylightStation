@@ -19,6 +19,7 @@ import { SchoolButton } from '../../portal/SchoolButton.jsx';
  *
  * On a phone the table scrolls sideways inside the panel; the page does not.
  */
+import { useLayoutEffect, useRef } from 'react';
 import { useSchoolApi } from '../../runtime/useSchoolApi.js';
 import { usePanelFetch } from "../usePanelFetch.js";
 import { weekDays, buildWeek } from "../learnerWeek.js";
@@ -113,10 +114,21 @@ export default function WeekGrid({ learnerId, endDay, selectedDay, onSelectDay }
   };
 
   const data = week.data;
+  const scroll = useRef(null);
+  useLayoutEffect(() => {
+    const viewport = scroll.current;
+    const selected = viewport?.querySelector('thead [aria-pressed="true"]');
+    if (!selected) return;
+    const bounds = viewport.getBoundingClientRect();
+    const day = selected.getBoundingClientRect();
+    const labelWidth = viewport.querySelector('thead th')?.offsetWidth ?? 0;
+    if (day.right > bounds.right) viewport.scrollLeft += day.right - bounds.right + 4;
+    else if (day.left < bounds.left + labelWidth) viewport.scrollLeft += day.left - bounds.left - labelWidth - 4;
+  }, [data, selectedDay]);
   return (
     <PanelFrame title="This week" state={week.state} retry={week.retry} unavailableCopy="The week view is unavailable.">
       {data && (
-        <div className="teacher-week__scroll">
+        <div ref={scroll} className="teacher-week__scroll">
           <table className="teacher-week">
             <thead>
               <tr>

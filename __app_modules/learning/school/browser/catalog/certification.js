@@ -26,3 +26,10 @@ export function moduleLaunchAllowed(verdictMap, moduleId) {
   if (!verdictMap || typeof verdictMap.get !== 'function') return false;
   return verdictMap.get(moduleId)?.verdict === 'render';
 }
+
+const BROWSER_MODULE_TYPES = new Set(['learning_probe', 'lecture_notes', 'examples', 'flashcards', 'quiz', 'problems']);
+
+/** Keep catalogue affordances and the School browser dispatcher in agreement. */
+export function browserModuleAvailable(module, verdictMap) {
+  return BROWSER_MODULE_TYPES.has(module?.type) && moduleLaunchAllowed(verdictMap, module.moduleId);
+}

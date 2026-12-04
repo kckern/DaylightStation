@@ -41,7 +41,21 @@ export default function OverviewDetail({
     if (!item) return;
     if (!controlled) setLocalKey(item.key);
     onSelectionChange?.(item);
-    if (focus) itemRefs.current.get(item.key)?.focus();
+    if (focus) {
+      const target = itemRefs.current.get(item.key);
+      if (!target) return;
+      const overview = target.parentElement;
+      if (overview.scrollHeight <= overview.clientHeight) {
+        target.focus();
+        return;
+      }
+      target.focus({ preventScroll: true });
+      const itemRect = target.getBoundingClientRect();
+      const overviewTop = overview.getBoundingClientRect().top;
+      const overviewBottom = overviewTop + overview.clientHeight;
+      if (itemRect.top < overviewTop) overview.scrollTop += itemRect.top - overviewTop;
+      else if (itemRect.bottom > overviewBottom) overview.scrollTop += itemRect.bottom - overviewBottom;
+    }
   };
 
   const move = (from, delta) => {
@@ -50,7 +64,10 @@ export default function OverviewDetail({
   };
 
   const onKeyDown = (event, index) => {
-    const columnCount = Math.max(1, Number(columns) || 1);
+    // The container can reduce the rendered column count. Use its resolved
+    // grid tracks so vertical movement follows the row the learner sees.
+    const tracks = getComputedStyle(event.currentTarget.parentElement).gridTemplateColumns;
+    const columnCount = tracks.match(/[\d.]+px/g)?.length || Math.max(1, Number(columns) || 1);
     const delta = {
       ArrowLeft: -1,
       ArrowRight: 1,

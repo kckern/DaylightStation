@@ -564,7 +564,10 @@ describe('engine — drill', () => {
   });
   it('yes runs the offered drill, then the day goes on', () => {
     let ctx = toOffer(start());
+    const offeredSteps = currentItem(ctx).drillStepCount;
+    expect(offeredSteps).toBeGreaterThan(0);
     ({ ctx } = step(ctx, { drill: 'yes' }));
+    expect(ctx.dayFile.drills[0].steps).toHaveLength(offeredSteps);
     expect(ctx.dayFile.drills).toEqual([expect.objectContaining({ source: 'offer', wordId: 'pul' })]);
     expect(currentItem(ctx)).toMatchObject({ type: 'drill', wordId: 'pul', step: 'look' });
     expect(ctx.dayFile.doneAt).toBeNull();

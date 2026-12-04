@@ -106,6 +106,11 @@ export const LESSON_CELEBRATE_MS = 6000;
 /** One topic per room, mirroring `reading:{location}`. */
 export const lessonTopic = (location) => `lesson:${location}`;
 
+const SESSION_ENDED_NOTICE = {
+  tone: 'warn',
+  title: 'This lesson session has ended',
+  detail: 'Start it again from your list.',
+};
 const EMPTY = Object.freeze([]);
 
 /**
@@ -258,7 +263,7 @@ export function useMediaLessonSession({
     setCheckpoints(EMPTY);               // an empty list cannot block (useCheckpointGate)
     setDueCheckpoint(null);
     setCelebration(null);
-    say({ tone: 'warn', title: 'That lesson is finished', detail: 'You can start it again from your list.' });
+    say(SESSION_ENDED_NOTICE);
     setView('done');
   }, [say]);
   // `sendPosition` is defined first (it is a dependency of the heartbeat effect
@@ -325,7 +330,7 @@ export function useMediaLessonSession({
       setView('idle');
       cue('error');
       say(res.status === 410
-        ? { tone: 'error', title: 'That lesson is finished', detail: 'You can start it again from your list.' }
+        ? SESSION_ENDED_NOTICE
         : { tone: 'error', title: "I couldn't open that lesson", detail: 'Tell a grown-up, then try again.' });
       return;
     }
@@ -395,7 +400,7 @@ export function useMediaLessonSession({
       // is nothing to resume and nothing alarming to say — but no ✓ either: this
       // hook never celebrates a lesson it could not see recorded.
       logger().info('school.lesson.completion.gone', { sessionId });
-      say({ tone: 'warn', title: 'That lesson had already finished', detail: null });
+      say(SESSION_ENDED_NOTICE);
       setView('done');
       return;
     }
@@ -503,7 +508,12 @@ export function useMediaLessonSession({
     const gen = generationRef.current;
     say(null);
 
-    const res = await schoolApi.lessonAnswer(sessionId, { checkpointId, itemId, given });
+    let res;
+    try {
+      res = await schoolApi.lessonAnswer(sessionId, { checkpointId, itemId, given });
+    } catch {
+      res = { ok: false, status: 0, data: null };
+    }
     if (!mounted.current || gen !== generationRef.current) {
       return { ok: false, status: res.status, reason: 'stale' };
     }
@@ -579,10 +589,9 @@ export function useMediaLessonSession({
    */
   const escape = useCallback(() => {
     if (!noticeRef.current) return false;
-    // A notice with no lesson behind it (an open that never resolved) has
-    // nothing to exit FROM: dismissing it is the whole action, and moving to
-    // `done` would hand the widget a terminal view for a lesson that never was.
-    if (viewRef.current === 'idle') { say(null); return true; }
+    // For an unopened or terminal lesson, dismiss the notice and uncover
+    // the host screen. An active lesson owns its own exit and teardown.
+    if (viewRef.current === 'idle' || viewRef.current === 'done') { say(null); return true; }
     exitLesson('escape');
     return true;
   }, [exitLesson, say]);

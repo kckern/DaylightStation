@@ -42,6 +42,15 @@ describe('JamoKeypad', () => {
     expect(offerJamo).toHaveBeenCalledWith('ㄱ');
   });
 
+  it('offers one jamo on native activation and does not repeat a pointer press', () => {
+    const { container } = render(<JamoKeypad open />);
+    const key = keyFor(container, 'ㄱ');
+    fireEvent.click(key, { detail: 0 });
+    fireEvent.pointerDown(key, { button: 0 });
+    fireEvent.click(key, { detail: 1 });
+    expect(offerJamo.mock.calls).toEqual([['ㄱ'], ['ㄱ']]);
+  });
+
   it('⇧ then ㄱ offers ㄲ, and Shift releases after the one key', () => {
     const { container } = render(<JamoKeypad open />);
     fireEvent.pointerDown(screen.getByLabelText('Shift'));
@@ -96,11 +105,11 @@ describe('JamoKeypad', () => {
     expect(offerJamo).toHaveBeenCalledWith('ㄱ'); // not ㄲ — Shift was released
   });
 
-  it('Enter calls onSubmit and releases a pending Shift', () => {
+  it('Check calls onSubmit and releases a pending Shift', () => {
     const onSubmit = vi.fn();
     const { container } = render(<JamoKeypad open onSubmit={onSubmit} />);
     fireEvent.pointerDown(screen.getByLabelText('Shift'));
-    fireEvent.pointerDown(screen.getByText('Enter'));
+    fireEvent.pointerDown(screen.getByText('Check'));
     expect(onSubmit).toHaveBeenCalledTimes(1);
     fireEvent.pointerDown(keyFor(container, 'ㄱ'));
     expect(offerJamo).toHaveBeenCalledWith('ㄱ');

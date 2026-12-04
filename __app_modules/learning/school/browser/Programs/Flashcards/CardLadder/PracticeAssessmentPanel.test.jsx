@@ -24,3 +24,17 @@ it.each(['quiz_ready','review','completed'])('retains academic stage %s while ac
  for (const button of screen.queryAllByRole('button')) expect(button).toBeDisabled();
  if(stage==='completed') expect(screen.getByText('Lesson complete')).toBeInTheDocument();
 });
+
+it('keeps the refresh action focused while assessment progress is checking', () => {
+ const refresh = vi.fn();
+ const view = render(<PracticeAssessmentPanel readState="failed" onRefresh={refresh} />);
+ const button = screen.getByRole('button', { name: 'Check assessment again' });
+ button.focus();
+ fireEvent.click(button);
+ view.rerender(<PracticeAssessmentPanel readState="checking" onRefresh={refresh} />);
+ expect(screen.getByRole('button', { name: 'Checking…' })).toBe(button);
+ expect(button).toHaveFocus();
+ expect(button).toHaveAttribute('aria-disabled', 'true');
+ fireEvent.click(button);
+ expect(refresh).toHaveBeenCalledTimes(1);
+});

@@ -64,6 +64,19 @@ describe('SessionInspector detail coherence', () => {
     teacherWorkspaceApi.session.mockResolvedValue({ ok: true, status: 200, data: SESSION });
   });
 
+  it('directs a finish-code correction to the existing worksheet instead of offering a retake', async () => {
+    teacherWorkspaceApi.session.mockResolvedValue({ ok: true, status: 200, data: {
+      ...SESSION,
+      state: { ...SESSION.state, outcome: { result: 'needs_remediation', reason: 'companion_code_wrong' } },
+      capabilities: { offerRetake: true, companionRecovery: true, manualSettlement: false },
+    } });
+    render(<SessionInspector learnerId="user_2" sessionId="ses_1" kids={KIDS} onBack={vi.fn()} />);
+    expect(await screen.findByText('Finish code needs correction')).toBeInTheDocument();
+    expect(screen.getByText(/rescan the same worksheet/)).toBeInTheDocument();
+    expect(screen.getByText('Help with the finish code')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Offer another try' })).toBeNull();
+  });
+
   it('presents a created session as not started and withholds impossible controls', async () => {
     teacherWorkspaceApi.session.mockResolvedValue({ ok: true, status: 200, data: {
       schema: 'school.teacher-session/v5', sessionId: 'ses_created', revision: 1,
@@ -80,7 +93,7 @@ describe('SessionInspector detail coherence', () => {
     expect(await screen.findByText('Not started')).toBeInTheDocument();
     expect(screen.getByText(/nothing has been launched or printed/i)).toBeInTheDocument();
     expect(screen.queryByText(/completed this lesson/i)).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Fix a marked answer' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Correct the score' })).not.toBeInTheDocument();
     expect(screen.queryByText('Issued materials and results')).not.toBeInTheDocument();
     expect(screen.queryByText('Read-along code')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /preview launch card/i })).toBeInTheDocument();
@@ -147,8 +160,8 @@ describe('SessionInspector detail coherence', () => {
   it('offers repair options in the teacher’s words, weighted by importance', async () => {
     teacherWorkspaceApi.session.mockResolvedValue({ ok: true, status: 200, data: SESSION });
     render(<SessionInspector learnerId="user_2" sessionId="ses_1" kids={KIDS} onBack={vi.fn()} />);
-    const fix = await screen.findByRole('button', { name: 'Fix a marked answer' });
-    expect(fix).toHaveClass('teacher-btn--primary');
+    const fix = await screen.findByRole('button', { name: 'Correct the score' });
+    expect(fix).toHaveClass('ds-touch--primary');
     const credit = screen.getByRole('link', { name: /Give credit for work completed offline/ });
     expect(credit).toHaveAttribute('href', '/school/teacher/students/user_2/operations');
     expect(credit).not.toHaveClass('teacher-back');
@@ -198,7 +211,7 @@ describe('SessionInspector detail coherence', () => {
     const { learnerId: _owner, ...ownerless } = SESSION.state;
     teacherWorkspaceApi.session.mockResolvedValue({ ok: true, status: 200, data: { ...SESSION, state: ownerless } });
     render(<SessionInspector learnerId={null} sessionId="ses_1" kids={KIDS} onBack={vi.fn()} />);
-    await screen.findByRole('button', { name: 'Fix a marked answer' });
+    await screen.findByRole('button', { name: 'Correct the score' });
     expect(screen.queryByText('More actions')).toBeNull();
   });
 
@@ -231,7 +244,7 @@ describe('SessionInspector detail coherence', () => {
     teacherWorkspaceApi.reprintArtifact.mockResolvedValueOnce({ ok: true, status: 200, data: { applied: false, artifactId: 'rcpt_1' } });
     render(<SessionInspector learnerId="user_2" sessionId="ses_1" kids={KIDS} onBack={vi.fn()} />);
     (await screen.findByRole('button', { name: /Print another copy/i })).click();
-    expect(await screen.findByText('Result receipt ready to print')).toBeInTheDocument();
+    expect(await screen.findByText('Prints one copy of the saved receipt.')).toBeInTheDocument();
     expect(teacherWorkspaceApi.reprintArtifact.mock.calls[0][0]).toBe('rcpt_1');
   });
 

@@ -228,6 +228,19 @@ describe('LearnerDayView — agenda dispatch', () => {
     randomUUID.mockRestore();
   });
 
+  it.each([
+    [true, /sent to the school printer/i],
+    [false, /didn’t print/i],
+  ])('reports the printer outcome when the dispatch receipt says printed=%s', async (printed, message) => {
+    teacherWorkspaceApi.agendaDispatchPreview.mockResolvedValue(readyPreview);
+    teacherWorkspaceApi.agendaDispatch.mockResolvedValue(ok({ printed }));
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: /Print the day.s agenda/i }));
+    expect(await screen.findByText(/to the school printer/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /^Print it now$/i }));
+    expect(await screen.findByText(message)).toHaveAttribute('role', printed ? 'status' : 'alert');
+  });
+
   it('discards the key on cancel, so a second prepare mints a different one', async () => {
     vi.spyOn(globalThis.crypto, 'randomUUID').mockReturnValueOnce('uuid-1').mockReturnValueOnce('uuid-2');
     teacherWorkspaceApi.agendaDispatchPreview.mockResolvedValue(readyPreview);
@@ -305,12 +318,12 @@ describe('LearnerDayView — past days', () => {
   it('mentions sending today\'s agenda to the printer only on today', async () => {
     const today = mount({ studyDay: '2026-08-25' });
     await screen.findByText('Tuesday, Aug 25');
-    expect(screen.getByText(/Printing sends today.s agenda/)).toBeInTheDocument();
+    expect(screen.getByText(/Review the agenda on screen or send it to the school printer/)).toBeInTheDocument();
     today.unmount();
 
     mount({ studyDay: '2026-08-24' });
     await screen.findByText('Monday, Aug 24');
     expect(screen.queryByText(/today.s agenda/)).toBeNull();
-    expect(screen.getByText(/Printing is offered for today only/)).toBeInTheDocument();
+    expect(screen.getByText(/Select Today to print/)).toBeInTheDocument();
   });
 });

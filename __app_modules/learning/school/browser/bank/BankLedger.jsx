@@ -1,9 +1,8 @@
 /**
  * BankLedger — the bank screen's History table, answering "how did the
  * balance get here": the bank's history grouped by day, newest first.
- * Five columns: time, icon (the coin or gem that moved; a conversion shows
- * both), amount (signed), description (what it was, then what it was for:
- * the day it paid for, the week's rings) and the balance after it. There is
+ * Five columns: time, description, icon (the coin or gem that moved; a conversion shows
+ * both), amount (signed), and the balance after each change. There is
  * no "not yet paid" panel: a payout lands in the bank as soon as it is
  * earned. Wording and grouping are `bankScreenModel.js`'s (`historyByDay`,
  * `ledgerEntry`); nothing here words a line itself, and a line from an older
@@ -23,12 +22,16 @@ const CURRENCY_ICON = {
 function Row({ line }) {
   const e = ledgerEntry(line);
   return (
-    <tr className="school-bank-ledger__row" data-testid="bank-ledger-row" data-source={e.source ?? undefined}>
-      <td className="school-bank-ledger__cell school-bank-ledger__cell--time">{e.time ?? ''}</td>
-      <td className="school-bank-ledger__cell school-bank-ledger__cell--icon">
+    <tr role="row" className="school-bank-ledger__row" data-testid="bank-ledger-row" data-source={e.source ?? undefined}>
+      <td role="cell" className="school-bank-ledger__cell school-bank-ledger__cell--time">{e.time ?? ''}</td>
+      <td role="cell" className="school-bank-ledger__cell school-bank-ledger__cell--what">
+        {e.label}
+        {e.detail && <span className="school-bank-ledger__detail">{` \u00b7 ${e.detail}`}</span>}
+      </td>
+      <td role="cell" className="school-bank-ledger__cell school-bank-ledger__cell--icon">
         {e.amounts.map((a) => <span key={a.currency} className="school-bank-ledger__leg">{CURRENCY_ICON[a.currency] ?? null}</span>)}
       </td>
-      <td className="school-bank-ledger__cell school-bank-ledger__cell--amount">
+      <td role="cell" className="school-bank-ledger__cell school-bank-ledger__cell--amount">
         {e.amounts.map((a) => (
           <span
             key={a.currency}
@@ -37,11 +40,9 @@ function Row({ line }) {
           >{a.figure}</span>
         ))}
       </td>
-      <td className="school-bank-ledger__cell school-bank-ledger__cell--what">
-        {e.label}
-        {e.detail && <span className="school-bank-ledger__detail">{` \u00b7 ${e.detail}`}</span>}
-      </td>
-      <td className="school-bank-ledger__cell school-bank-ledger__cell--balance">{e.balanceText ?? ''}</td>
+      <td role="cell" className="school-bank-ledger__cell school-bank-ledger__cell--balance">{e.balances.map((balance) => (
+          <span className="school-bank-ledger__leg school-bank-ledger__balance" key={balance}>{balance}</span>
+        ))}</td>
     </tr>
   );
 }
@@ -50,26 +51,26 @@ export function LedgerTable({ history, now }) {
   const days = historyByDay(history ?? [], now);
   if (!days.length) return <p className="school-bank-screen__quiet">Nothing here yet.</p>;
   return (
-    <table className="school-bank-ledger__table" data-testid="bank-ledger">
+    <table role="table" className="school-bank-ledger__table" data-testid="bank-ledger">
       <colgroup>
         <col className="school-bank-ledger__col-time" />
+        <col />
         <col className="school-bank-ledger__col-icon" />
         <col className="school-bank-ledger__col-amount" />
-        <col />
         <col className="school-bank-ledger__col-balance" />
       </colgroup>
-      <thead>
-        <tr>
-          <th scope="col">Time</th>
-          <th scope="col">Coin</th>
-          <th scope="col">Amount</th>
-          <th scope="col">Description</th>
-          <th scope="col">Balance</th>
+      <thead role="rowgroup">
+        <tr role="row">
+          <th role="columnheader" scope="col">Time</th>
+          <th role="columnheader" scope="col">Description</th>
+          <th role="columnheader" scope="col">Coin</th>
+          <th role="columnheader" scope="col">Amount</th>
+          <th role="columnheader" scope="col">Balance</th>
         </tr>
       </thead>
       {days.map((group) => (
-        <tbody key={group.key} data-testid="bank-ledger-day">
-          <tr className="school-bank-ledger__day"><th scope="colgroup" colSpan={5}>{group.label}</th></tr>
+        <tbody role="rowgroup" key={group.key} data-testid="bank-ledger-day">
+          <tr role="row" className="school-bank-ledger__day"><th role="columnheader" scope="colgroup" colSpan={5}>{group.label}</th></tr>
           {group.lines.map((line, i) => <Row key={ledgerEntry(line).key || `${group.key}:${i}`} line={line} />)}
         </tbody>
       ))}

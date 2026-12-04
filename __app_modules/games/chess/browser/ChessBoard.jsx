@@ -2,7 +2,7 @@ import { memo, useEffect, useMemo, useRef } from 'react';
 import {
   FILES, RANKS, diffPositions, fenToPosition, orderedSquares, squareColor,
 } from "../../../../__capabilities/gaming/portable/rulesets/chess/index.mjs";
-import { pieceSource } from "./pieceAssets.js";
+import { pieceSource, showPieceFallback } from "./pieceAssets.js";
 import "./ChessBoard.scss";
 
 /**
@@ -131,7 +131,7 @@ const Square = memo(function Square({
           one of them. */}
       {isHeld && <span className="chess-board__held-ants" aria-hidden="true" />}
       {piece && (
-        <img className="chess-board__piece" src={pieceSource(piece)} alt="" draggable="false" />
+        <img className="chess-board__piece" src={pieceSource(piece)} onError={({ currentTarget }) => showPieceFallback(currentTarget, piece)} alt="" draggable="false" />
       )}
       {/* After the piece, and lifted above its z-index in CSS: on a capture
           square the badge must ride the corner, not vanish under the artwork. */}
@@ -142,6 +142,7 @@ const Square = memo(function Square({
         <img
           className="chess-board__piece chess-board__piece--ghost"
           src={pieceSource(ghostPiece)}
+          onError={({ currentTarget }) => showPieceFallback(currentTarget, ghostPiece)}
           alt=""
           aria-hidden="true"
           draggable="false"
@@ -262,6 +263,7 @@ export function ChessBoard({
       if (!host) continue;
       const clone = document.createElement('img');
       clone.className = 'chess-board__piece chess-board__piece--captured';
+      clone.onerror = () => showPieceFallback(clone, operation.piece);
       clone.src = pieceSource(operation.piece);
       clone.alt = '';
       clone.setAttribute('aria-hidden', 'true');

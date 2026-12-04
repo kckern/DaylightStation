@@ -67,7 +67,10 @@ describe('QuizRunner', () => {
       .mockResolvedValueOnce({ ok: true, status: 200, data: { correct: true, expected: 'Salem', attemptId: 'att_2' } });
     render(<QuizRunner bank={bank} onExit={() => {}} />);
     await confirmChoice('Seattle'); // wrong
-    fireEvent.click(await screen.findByRole('button', { name: /next/i }));
+    const next = await screen.findByRole('button', { name: /next/i });
+    expect(next.closest('[data-layout="focus"]')).toBeInTheDocument();
+    expect(next).toHaveClass('ds-touch--secondary');
+    fireEvent.click(next);
     await confirmChoice('Salem');  // right
     fireEvent.click(await screen.findByRole('button', { name: /next/i }));
     expect(await screen.findByTestId('quiz-summary')).toHaveTextContent('1 / 2');
@@ -227,7 +230,7 @@ describe('student-advocacy wave 7', () => {
     fireEvent.click(await screen.findByRole('button', { name: /next/i }));
     await confirmChoice('Boise');
     fireEvent.click(await screen.findByRole('button', { name: /next/i }));
-    expect(await screen.findByTestId('quiz-passbar')).toHaveTextContent('0% — passing is 80%. You can try again.');
+    expect(await screen.findByTestId('quiz-passbar')).toHaveTextContent('Below passing score · 0% · Pass mark 80%');
     expect(screen.queryByRole('button', { name: /ask for a retake/i })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(onRestart).toHaveBeenCalledWith({ fresh: true });
@@ -251,8 +254,7 @@ describe('student-advocacy wave 7', () => {
     await confirmChoice('Boise');
     fireEvent.click(await screen.findByRole('button', { name: /next/i }));
     await screen.findByTestId('quiz-summary');
-    // The reflection prompt still closes the module; Try again sits beside it.
-    expect(screen.getByText('How does this feel now?')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Reflect on my work' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(onRestart).toHaveBeenCalledWith({ fresh: true });
   });
@@ -315,8 +317,8 @@ describe('student-advocacy wave 7', () => {
     fireEvent.click(await screen.findByRole('button', { name: /next/i }));
     await confirmChoice('Salem');
     fireEvent.click(await screen.findByRole('button', { name: /next/i }));
-    expect(await screen.findByTestId('quiz-passbar')).toHaveTextContent('Passed — 100%, and passing is 80%.');
-    expect(screen.getByTestId('quiz-cheer')).toHaveTextContent('Perfect! Every single one.');
+    expect(await screen.findByTestId('quiz-passbar')).toHaveTextContent('Passed · 100% · Pass mark 80%');
+    expect(screen.getByTestId('quiz-cheer')).toHaveTextContent('Perfect! Every recorded answer was correct.');
     // Summary ceremony (design wave 9): one dot per question, all right here.
     expect(screen.getByTestId('quiz-dots').querySelectorAll('.is-right')).toHaveLength(2);
   });
@@ -352,7 +354,7 @@ describe('student-advocacy wave 7', () => {
       const learning = { passingPercent: 80, unitId: 'intro' };
       render(<QuizRunner bank={bank} learning={learning} onExit={() => {}} onReview={onReview} />);
       await runToSummary();
-      expect(await screen.findByTestId('quiz-passbar')).toHaveTextContent(/passing is 80%/);
+      expect(await screen.findByTestId('quiz-passbar')).toHaveTextContent(/Pass mark 80%/);
       const link = screen.getByTestId('review-lesson');
       expect(link).toHaveTextContent(/review this lesson/i);
       fireEvent.click(link);

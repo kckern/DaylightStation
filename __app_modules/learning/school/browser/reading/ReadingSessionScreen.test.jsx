@@ -199,6 +199,7 @@ describe('ReadingSessionScreen', () => {
     render(<Ceremony tier="day" name="User_5" learner={{ id: 'user_5' }} pick={null} summary={SUMMARY} />);
     const close = screen.getByTestId('reading-celebrate');
     expect(close).toHaveAttribute('data-tier', 'day');
+    expect(within(close).getByRole('heading', { name: 'Today’s reading goal is complete' })).toBeInTheDocument();
     // The covers of what was read TODAY — the day group matching the study day.
     expect(within(close).getAllByTestId('reading-done-book')).toHaveLength(1);
     // A clock time, never a duration.
@@ -209,9 +210,12 @@ describe('ReadingSessionScreen', () => {
   });
 
   it('the book-done beat shows the one cover that landed, and no receipt', () => {
-    render(<Ceremony tier="book" name="User_5" learner={{ id: 'user_5' }} pick={{ image: '/img/frog.jpg' }} summary={SUMMARY} />);
+    render(<Ceremony tier="book" name="User_5" learner={{ id: 'user_5' }}
+      pick={{ image: '/img/frog.jpg', title: 'Frog and Toad' }} summary={SUMMARY} />);
     const beat = screen.getByTestId('reading-book-done');
     expect(beat).toHaveAttribute('data-tier', 'book');
+    expect(within(beat).getByRole('heading', { name: 'Story finished' })).toBeInTheDocument();
+    expect(within(beat).getByText('Frog and Toad')).toBeInTheDocument();
     expect(screen.queryByTestId('reading-done-books')).toBeNull();
     expect(screen.queryByTestId('reading-streak')).toBeNull();
     expect(beat.querySelector('.reading-session__book-done-cover')).toHaveAttribute('src', '/img/frog.jpg');
@@ -265,10 +269,10 @@ describe('ReadingSessionScreen', () => {
 
       expect(h.overlay.shown).toHaveLength(0);
       expect(screen.getByTestId('reading-session')).toHaveAttribute('data-view', 'picking');
-      expect(screen.getByTestId('reading-countdown')).toBeInTheDocument();
-      expect(screen.getByText('Tap another book to change your mind')).toBeInTheDocument();
+      expect(screen.getByTestId('reading-countdown')).toHaveAttribute('aria-valuetext', expect.stringMatching(/^Starts in \d+ seconds?$/));
+      expect(screen.getByText('To switch, tap another book card on the reader')).toBeInTheDocument();
       expect(screen.getByText('Frog and Toad')).toBeInTheDocument();
-      expect(screen.getByRole('img', { name: 'Frog and Toad' })).toHaveAttribute('src', '/img/frog.jpg');
+      expect(screen.getByTestId('reading-pick').querySelector('img')).toHaveAttribute('src', '/img/frog.jpg');
     });
 
     it('a different card during the countdown is refused and keeps the pick', async () => {
@@ -321,7 +325,8 @@ describe('ReadingSessionScreen', () => {
       ],
     });
     const notice = screen.getByTestId('reading-notice');
-    expect(notice).toHaveTextContent('Pick a different book!');
+    expect(notice).toHaveTextContent('Tap one of these book cards on the reader.');
+    expect(screen.queryByTestId('reading-prompt')).toBeNull();
     const cards = within(notice).getAllByTestId('reading-suggestion');
     expect(cards).toHaveLength(2);
     // Plex's own title (the /info stub's) replaces the sticker label.
@@ -366,9 +371,10 @@ describe('ReadingSessionScreen', () => {
       await deliver({ event: 'session-open', learnerId: 'user_5', location: 'livingroom' });
       await refuse([{ contentId: 'plex:suggest-timer', title: 'Moon', lastReadOn: null }]);
       await act(async () => { vi.advanceTimersByTime(8000); });
-      expect(screen.getByTestId('reading-notice')).toHaveTextContent('Pick a different book!');
+      expect(screen.getByTestId('reading-notice')).toHaveTextContent('Tap one of these book cards on the reader.');
       await act(async () => { vi.advanceTimersByTime(12500); });
       expect(screen.queryByTestId('reading-notice')).toBeNull();
+      expect(screen.getByTestId('reading-prompt')).toBeInTheDocument();
 
       await refuse([]);
       expect(screen.getByTestId('reading-notice')).toBeTruthy();

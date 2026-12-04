@@ -17,6 +17,7 @@ export function createSyllabusPdfRenderer({ theme = documentPdfTheme, fontDir = 
         size: 'letter',
         margin: theme.page.marginPt,
         autoFirstPage: false,
+        bufferPages: true,
         info: { CreationDate: PINNED_CREATION_DATE },
       });
       registerDocumentFonts(out, { theme, fontDir });
@@ -32,25 +33,48 @@ export function createSyllabusPdfRenderer({ theme = documentPdfTheme, fontDir = 
       const muted = theme.ink?.muted ?? '#666';
       out.font(theme.fonts.bold.name).fontSize(20).fillColor(ink).text('Syllabus');
       out.moveDown(0.2);
-      const label = courseLabel ?? String(courseId ?? '').split(/[-_.]/).filter(Boolean)
+      const label = courseLabel ?? units.find((unit) => unit.courseTitle)?.courseTitle ?? String(courseId ?? '').split(/[-_.]/).filter(Boolean)
         .map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
       out.font(theme.fonts.regular.name).fontSize(12).fillColor(muted).text(label);
       out.moveDown(1);
 
+      const { left, right, top, bottom } = out.page.margins;
+      const width = out.page.width - left - right;
+      const bodyHeight = out.page.height - top - bottom;
+      const remaining = () => out.page.height - bottom - out.y;
       for (const unit of units) {
-        out.font(theme.fonts.bold.name).fontSize(12).fillColor(ink)
-          .text(`${unit.sequence != null ? `${unit.sequence}. ` : ''}${unit.title ?? unit.unitId}`);
+        const title = `${unit.sequence != null ? `${unit.sequence}. ` : ''}${unit.title ?? unit.unitId}`;
         const meta = [];
-        if ((unit.grades ?? []).length) meta.push(`grades: ${unit.grades.join(', ')}`);
-        if (unit.passingPercent != null) meta.push(`pass bar: ${unit.passingPercent}%`);
-        if (meta.length) out.font(theme.fonts.regular.name).fontSize(9).fillColor(muted).text(meta.join(' · '));
-        for (const objective of unit.objectives ?? []) {
-          out.font(theme.fonts.regular.name).fontSize(10).fillColor(ink).text(`• ${objective}`, { indent: 10 });
+        if ((unit.grades ?? []).length) meta.push(`Grades ${unit.grades.join(', ')}`);
+        if (unit.passingPercent != null) meta.push(`Pass score ${unit.passingPercent}%`);
+        const metadata = meta.join(' · ');
+        const objectives = (unit.objectives ?? []).map((objective) => `• ${objective}`);
+        const headingHeight = out.font(theme.fonts.bold.name).fontSize(12).heightOfString(title, { width })
+          + (metadata ? out.font(theme.fonts.regular.name).fontSize(9).heightOfString(metadata, { width }) : 0);
+        out.font(theme.fonts.regular.name).fontSize(10);
+        const heights = objectives.map((objective) => out.heightOfString(objective, { width: width - 12 }));
+        const blockHeight = headingHeight + heights.reduce((sum, height) => sum + height, 0) + 8;
+        const openingHeight = headingHeight + (heights[0] ?? 0) + 4;
+        if ((blockHeight <= bodyHeight ? blockHeight : openingHeight) > remaining()) out.addPage();
+
+        out.font(theme.fonts.bold.name).fontSize(12).fillColor(ink).text(title, left, out.y, { width });
+        if (metadata) out.font(theme.fonts.regular.name).fontSize(9).fillColor(muted).text(metadata, left, out.y, { width });
+        for (const objective of objectives) {
+          out.font(theme.fonts.regular.name).fontSize(10).fillColor(ink)
+            .text(objective, left + 12, out.y, { width: width - 12 });
         }
-        out.moveDown(0.6);
+        out.x = left;
+        out.moveDown(0.65);
       }
       if (!units.length) {
         out.font(theme.fonts.regular.name).fontSize(11).fillColor(muted).text('No published units for this course.');
+      }
+      for (let index = 1; index < pageCount; index += 1) {
+        out.switchToPage(index);
+        const y = top - 22;
+        out.font(theme.fonts.bold.name).fontSize(9).fillColor(ink)
+          .text(`Syllabus · ${label}`, left, y, { width: width - 60, height: 14, ellipsis: true })
+          .text(`Page ${index + 1}`, left + width - 52, y, { width: 52, align: 'right', lineBreak: false });
       }
       out.end();
     });

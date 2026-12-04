@@ -16,7 +16,7 @@ import { SchoolButton } from '../../portal/SchoolButton.jsx';
  * its enrollment (syllabus, profile, managed vs. hand-authored) for the
  * enrollment editor built on top of this model.
  *
- * With `learnerId` the same grid is scoped to one child — the learner's
+ * With `learnerId` the course list is scoped to one child — the learner's
  * Courses tab, where enrolling is a step away from the courses it lists.
  * The school-wide notes go: another child's record is not an orphan, and a
  * course "nobody" takes only means "not this child", which the — cells say.
@@ -36,7 +36,8 @@ export default function SchoolMatrix({ kids, title = 'The whole school', learner
   const assignments = usePanelFetch(() => schoolApi.allAssignments(), { deps: [refreshKey], panel: 'matrix-assignments' });
   const units = usePanelFetch(() => schoolApi.curriculumUnits(), { panel: 'matrix-units', notFoundAs: 'unavailable' });
   const syllabi = usePanelFetch(() => schoolApi.syllabi(), { panel: 'matrix-syllabi', nullAs: 'empty' });
-  const [open, setOpen] = useState(null); // { learnerId, courseId }
+  const [open, setOpen] = useState(null);
+  const [search, setSearch] = useState('');
   const scoped = Boolean(learnerId);
   const shown = useMemo(() => (scoped ? (kids ?? []).filter((kid) => kid.id === learnerId) : kids), [kids, learnerId, scoped]);
 
@@ -52,45 +53,80 @@ export default function SchoolMatrix({ kids, title = 'The whole school', learner
       : assignments.state === 'ok' || units.state === 'ok' ? 'ok' : units.state;
   const titles = curriculumTitles(units.data?.units ?? (Array.isArray(units.data) ? units.data : []));
 
+  const learnerRow = scoped ? model.rows[0] : null;
+  const courses = learnerRow ? model.courseIds.map((id) => ({
+    id, course: titles.course(id), cell: learnerRow.cells[id],
+    canEnroll: (syllabi.data?.syllabi ?? []).some((syllabus) => syllabus.courseId === id),
+  })).filter(({ course }) => course.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()))
+    .sort((a, b) => Number(Boolean(b.cell)) - Number(Boolean(a.cell)) || a.course.localeCompare(b.course)) : [];
+
   // Courses are the axis that grows; students are fixed at a handful.
   // Transposed, full course titles read left-aligned and the student columns
   // stay narrow at any catalog size (UX audit C11).
   return (
     <PanelFrame title={title} state={state} retry={() => { assignments.retry(); units.retry(); }} emptyCopy="No courses published yet.">
       <div className="teacher-matrix" data-testid="school-matrix">
-        <table className="teacher-matrix__grid teacher-matrix__grid--courses-as-rows">
-          <thead>
-            <tr>
-              <th className="teacher-matrix__course-head">Course</th>
-              {model.rows.map((row) => <th key={row.learnerId}>{row.name}</th>)}
-            </tr>
-          </thead>
-          <tbody>
-            {model.courseIds.map((id) => (
-              <tr key={id} className={!scoped && model.unenrolled.includes(id) ? 'is-unenrolled' : ''}>
-                <th scope="row" className="teacher-matrix__course-title">{titles.course(id)}</th>
-                {model.rows.map((row) => {
-                  const cell = row.cells[id];
-                  return (
-                    <td key={row.learnerId} className={cell ? 'is-assigned' : ''}>
-                      <SchoolButton variant="plain"
-                        type="button"
-                        className="teacher-matrix__cell"
-                        onClick={() => setOpen({ learnerId: row.learnerId, courseId: id })}
-                        aria-label={`${row.name}, ${titles.course(id)}`}
-                      >
-                        {cell
-                          ? `${cell.syllabusTitle ?? 'Enrolled'}${cell.profile ? ` · ${cell.profile}` : ''}${(cell.hasEnrollment && !cell.managed) ? ' ⚑' : ''}`
-                          : '—'}
-                      </SchoolButton>
-                    </td>
-                  );
-                })}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        <p className="teacher-matrix__legend">⚑ hand-authored enrollment · — not enrolled</p>
+        {scoped ? (
+          <>
+            {model.courseIds.length > 0 && (
+              <label className="teacher-manage__search">
+                Find a course
+                <input type="search" value={search} onChange={(event) => setSearch(event.target.value)} />
+              </label>
+            )}
+            {courses.length === 0 && <p className="teacher-panel__empty" role="status">{search.trim() ? 'No courses match your search.' : 'No courses published yet.'}</p>}
+            <ul className="teacher-enrollment-list">
+              {courses.map(({ id, course, cell, canEnroll }) => (
+                <li key={id} className="teacher-enrollment-list__course">
+                  <div>
+                    <strong>{course}</strong>
+                    <span>{cell ? (cell.syllabusTitle ?? (cell.hasEnrollment ? 'Hand-authored enrollment' : 'Assigned')) : canEnroll ? 'Not enrolled' : 'No published syllabus'}</span>
+                  </div>
+                  <SchoolButton variant="secondary" type="button" aria-label={`${learnerRow.name}, ${course}`}
+                    onClick={(event) => setOpen({ learnerId: learnerRow.learnerId, courseId: id, trigger: event.currentTarget })}>
+                    {cell ? 'Manage' : canEnroll ? 'Enroll' : 'Details'}
+                  </SchoolButton>
+                </li>
+              ))}
+            </ul>
+          </>
+        ) : (
+          <>
+            <table className="teacher-matrix__grid teacher-matrix__grid--courses-as-rows">
+              <thead>
+                <tr>
+                  <th className="teacher-matrix__course-head">Course</th>
+                  {model.rows.map((row) => <th key={row.learnerId}>{row.name}</th>)}
+                </tr>
+              </thead>
+              <tbody>
+                {model.courseIds.map((id) => (
+                  <tr key={id} className={!scoped && model.unenrolled.includes(id) ? 'is-unenrolled' : ''}>
+                    <th scope="row" className="teacher-matrix__course-title">{titles.course(id)}</th>
+                    {model.rows.map((row) => {
+                      const cell = row.cells[id];
+                      return (
+                        <td key={row.learnerId} className={cell ? 'is-assigned' : ''}>
+                          <SchoolButton variant="plain"
+                            type="button"
+                            className="teacher-matrix__cell"
+                            onClick={(event) => setOpen({ learnerId: row.learnerId, courseId: id, trigger: event.currentTarget })}
+                            aria-label={`${row.name}, ${titles.course(id)}`}
+                          >
+                            {cell
+                              ? `${cell.syllabusTitle ?? 'Enrolled'}${cell.profile ? ` · ${cell.profile}` : ''}${(cell.hasEnrollment && !cell.managed) ? ' ⚑' : ''}`
+                              : '—'}
+                          </SchoolButton>
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <p className="teacher-matrix__legend">⚑ hand-authored enrollment · — not enrolled</p>
+          </>
+        )}
         {open && (
           <EnrollmentDrawer
             key={`${open.learnerId}:${open.courseId}`}
@@ -100,6 +136,7 @@ export default function SchoolMatrix({ kids, title = 'The whole school', learner
             cell={model.rows.find((r) => r.learnerId === open.learnerId)?.cells[open.courseId] ?? null}
             syllabi={syllabi.data?.syllabi ?? []}
             baseUpdatedAt={(assignments.data?.assignments ?? []).find((a) => a.learnerId === open.learnerId)?.updatedAt ?? null}
+            returnFocus={open.trigger}
             onClose={() => setOpen(null)}
             onChanged={() => { assignments.retry(); onChanged?.(); }}
           />
@@ -113,9 +150,6 @@ export default function SchoolMatrix({ kids, title = 'The whole school', learner
               ))}
             </ul>
           </div>
-        )}
-        {scoped && model.rows.length === 1 && model.courseIds.length > 0 && (
-          <p className="teacher-matrix__note">Tap a — to enroll {model.rows[0].name} in that course.</p>
         )}
         {!scoped && model.unenrolled.length > 0 && (
           <p className="teacher-matrix__note" data-testid="matrix-unenrolled">

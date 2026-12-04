@@ -1,3 +1,4 @@
+import { SchoolActivityFrame } from '../portal/SchoolActivityFrame.jsx';
 import { useSchoolApi } from '../runtime/useSchoolApi.js';
 import { useEffect, useState } from 'react';
 import MaterialsSection from "../materials/MaterialsSection.jsx";
@@ -93,20 +94,23 @@ export default function SubjectPage({ subjectId, shelf, guestOnly: _guestOnly, o
   // state, which reads as "stuck/broken" during a legitimate load.
   if (!anyContent && catalogLoading) {
     return (
-      <div className="school-subject school-subject--loading" aria-hidden="true">
-        <div className="school-shelf-band">
+      <SchoolActivityFrame className="school-shelf-workspace">
+        <p className="school-loading-status" role="status">Loading {subjectLabel(subjectId)}…</p>
+        <div className="school-shelf-loading" aria-hidden="true">
           {[0, 1, 2, 3].map((i) => <span key={i} className="school-skel__poster" />)}
         </div>
-      </div>
+      </SchoolActivityFrame>
     );
   }
   if (!anyContent) {
     return (
-      <EmptyState
-        icon={subjectId}
-        title="Nothing on this shelf yet."
-        hint="Courses land here as a grown-up shelves them for this subject."
-      />
+      <SchoolActivityFrame layout="focus" className="school-shelf-workspace">
+        <EmptyState
+          icon={subjectId}
+          title="Nothing on this shelf yet."
+          hint="Courses land here as a grown-up shelves them for this subject."
+        />
+      </SchoolActivityFrame>
     );
   }
 
@@ -121,29 +125,31 @@ export default function SubjectPage({ subjectId, shelf, guestOnly: _guestOnly, o
   };
 
   return (
-    <MaterialsSection
-      materials={shelf.materials}
-      initialMaterialPath={initialMaterialPath}
-      onMaterialNav={onMaterialNav}
-      sectionLabel={subjectLabel(subjectId)}
-      renderCatalog={({ onSelect }) => {
-        // One shelf per kind (ranked, progress-joined); the packer bands them.
-        const shelves = shelfKinds.map((kind) => ({
-          kindId: kind.id,
-          verb: kind.verb,
-          icon: kind.icon,
-          token: kind.token,
-          Tile: kind.Tile,
-          items: rankWithin(withProgress(grouped[kind.id]), { progress: progressList, studentGrade }),
-          onOpen: openFor(kind.id, onSelect),
-        }));
-        return (
-          <div className="school-subject">
-            {notice && <div className="school-subject__notice">{notice}</div>}
-            <SubjectShelves shelves={shelves} />
-          </div>
-        );
-      }}
-    />
+    <SchoolActivityFrame className="school-shelf-workspace">
+      <MaterialsSection
+        materials={shelf.materials}
+        initialMaterialPath={initialMaterialPath}
+        onMaterialNav={onMaterialNav}
+        sectionLabel={subjectLabel(subjectId)}
+        renderCatalog={({ onSelect }) => {
+          // One shelf per kind (ranked, progress-joined); the packer bands them.
+          const shelves = shelfKinds.map((kind) => ({
+            kindId: kind.id,
+            verb: kind.verb,
+            icon: kind.icon,
+            token: kind.token,
+            Tile: kind.Tile,
+            items: rankWithin(withProgress(grouped[kind.id]), { progress: progressList, studentGrade }),
+            onOpen: openFor(kind.id, onSelect),
+          }));
+          return (
+            <div className="school-subject">
+              {notice && <div className="school-subject__notice">{notice}</div>}
+              <SubjectShelves shelves={shelves} />
+            </div>
+          );
+        }}
+      />
+    </SchoolActivityFrame>
   );
 }

@@ -498,7 +498,13 @@ function itemForRound(ctx, round) {
     if (round.intro.step === 'say') return { id: `${round.id}:i:${wordId}:say`, type: 'say', mode: 'say-after', wordId };
     return { id: `${round.id}:i:${wordId}:copy`, type: 'copy', wordId };
   }
-  if (round.phase === 'offer') return { id: `${round.id}:offer`, type: 'drill-offer', wordId: round.offer.wordId };
+  if (round.phase === 'offer') {
+    const { wordId } = round.offer;
+    return {
+      id: `${round.id}:offer`, type: 'drill-offer', wordId,
+      drillStepCount: stepsFor(ctx, wordId, ctx.dayFile.capabilities).length,
+    };
+  }
   if (round.phase === 'match') {
     const entries = round.match.wordIds.map((id) => ctx.lexicon.entries.get(id)).filter(Boolean);
     return { id: `${round.id}:m`, type: 'match', mode: 'round', board: matchBoard(entries, ctx.media ?? {}, `${ctx.learnerId}|${ctx.day}|${round.id}:m`) };

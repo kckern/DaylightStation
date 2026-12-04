@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { useSchoolApi } from '../../runtime/useSchoolApi.js';
 import { useLanguageApi } from '../../runtime/useSchoolFeatureApi.js';
 /**
@@ -28,6 +29,8 @@ export default function CurriculumCatalog() {
   const languageCourses = usePanelFetch(() => languageApi.courses(), { panel: 'sentence-ladder-preview', nullAs: 'empty' });
   const overrideMap = overrides.data?.overrides ?? {};
 
+  const [search, setSearch] = useState('');
+  const query = search.trim().toLocaleLowerCase();
   const units = catalog.data?.units ?? [];
   const byCourse = new Map();
   const standalone = [];
@@ -38,20 +41,30 @@ export default function CurriculumCatalog() {
     } else standalone.push(unit);
   }
 
+  const courses = [...byCourse.entries()].map(([id, list]) => ({
+    id, list, title: list.find((unit) => unit.courseTitle)?.courseTitle ?? id,
+  })).filter(({ title }) => title.toLocaleLowerCase().includes(query));
+  const showStandalone = standalone.length > 0 && 'standalone lessons'.includes(query);
+
   return (
     <PanelFrame
       title="Courses"
       state={catalog.state}
       retry={catalog.retry}
-      emptyCopy="No published curriculum yet. Courses are authored as reviewed YAML under data/content/school/ (see __docs/reference/school/README.md) — the console reads what's published; it doesn't author."
+      emptyCopy="No courses have been published yet."
       unavailableCopy="The curriculum catalog isn't available on this install."
     >
+      <label className="teacher-manage__search">
+        Find a course
+        <input type="search" value={search} onChange={(event) => setSearch(event.target.value)} />
+      </label>
+      {courses.length === 0 && !showStandalone && <p className="teacher-panel__empty" role="status">No courses match “{search.trim()}”.</p>}
       <div className="teacher-course-catalog" data-testid="curriculum-catalog">
-        {[...byCourse.entries()].map(([courseId, list]) => (
+        {courses.map(({ id: courseId, list, title }) => (
           <div key={courseId} className="teacher-course-catalog__card">
             <a className="teacher-course-catalog__open" href={`${base}/curriculum/${encodeURIComponent(courseId)}`}>
               <SafeImg src={`/api/v1/school/teacher/curriculum/${encodeURIComponent(courseId)}/poster.jpg`} alt="" fallback="" />
-              <strong>{list.find((unit) => unit.courseTitle)?.courseTitle ?? courseId}</strong>
+              <strong>{title}</strong>
               <span>{list.length} lesson{list.length === 1 ? '' : 's'} · {passSummary(list, overrideMap)}</span>
             </a>
             <a
@@ -59,12 +72,13 @@ export default function CurriculumCatalog() {
               href={`/api/v1/school/syllabus?courseId=${encodeURIComponent(courseId)}&format=pdf`}
               target="_blank"
               rel="noreferrer"
+              aria-label={`Syllabus PDF for ${title}`}
             >
-              Syllabus
+              Syllabus PDF
             </a>
           </div>
         ))}
-        {standalone.length > 0 && (
+        {showStandalone && (
           <div className="teacher-course-catalog__card teacher-course-catalog__card--standalone">
             <strong>Standalone lessons</strong>
             <span>{standalone.length} lesson{standalone.length === 1 ? '' : 's'} · {passSummary(standalone, overrideMap)}</span>

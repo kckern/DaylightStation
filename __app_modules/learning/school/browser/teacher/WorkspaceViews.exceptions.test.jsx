@@ -153,7 +153,7 @@ describe('one home per repair panel (UX audit IA4)', () => {
     // 5.3) — it inspects; Operations repairs, one click away via the global
     // nav rail.
     const { unmount } = render(<CurriculumView kids={KIDS} />);
-    await screen.findByText('Courses, units, and policy');
+    await screen.findByText('Manage curriculum');
     expect(screen.queryAllByText('Curriculum exceptions')).toHaveLength(0);
     expect(screen.queryByText('Which repair do I need?')).not.toBeInTheDocument();
     unmount();
@@ -164,7 +164,7 @@ describe('one home per repair panel (UX audit IA4)', () => {
 
   it('keeps the curriculum-change form off the course drill-in too', async () => {
     render(<CurriculumView kids={KIDS} courseId="atlas" lessonId="u1" />);
-    await screen.findByText('Course curriculum');
+    await screen.findByRole('link', { name: 'All courses' });
     expect(screen.queryAllByText('Curriculum exceptions')).toHaveLength(0);
     expect(screen.queryByText('Which repair do I need?')).not.toBeInTheDocument();
   });
@@ -190,10 +190,10 @@ describe('Fix — one page, a child picker on top', () => {
   it('opens a child\'s repairs on the Fix page when that child is picked, and keeps the school tools below', async () => {
     window.history.pushState({}, '', '/school/teacher/operations');
     render(<OperationsView kids={KIDS} />);
-    const picker = screen.getByRole('group', { name: 'For which child?' });
-    expect(within(picker).getByRole('button', { name: 'the whole school' })).toHaveAttribute('aria-pressed', 'true');
+    const picker = screen.getByRole('combobox', { name: 'Student repairs' });
+    expect(picker).toHaveValue('');
     expect(screen.queryByTestId('attestation-panel')).toBeNull();
-    fireEvent.click(within(picker).getByRole('button', { name: 'User_2' }));
+    fireEvent.change(picker, { target: { value: 'user_2' } });
     expect(window.location.search).toBe('?learner=user_2');
     expect((await screen.findByTestId('attestation-panel')).textContent).toBe('user_2');
     expect(screen.getByRole('link', { name: /Give credit for work you saw/ })).toHaveAttribute('href', '/school/teacher/operations?learner=user_2');

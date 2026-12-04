@@ -37,7 +37,7 @@ describe('CurriculumCatalog', () => {
     expect(screen.queryByText('Lesson 5')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Set' })).toBeNull();
     // Card links to the drill-in route.
-    expect(screen.getByRole('link', { name: /Atlas of the US/ }).getAttribute('href')).toBe('/school/teacher/curriculum/atlas');
+    expect(screen.getByRole('link', { name: /^Atlas of the US/ }).getAttribute('href')).toBe('/school/teacher/curriculum/atlas');
   });
 
   it('passSummary reports the modal bar and override count', () => {

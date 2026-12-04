@@ -1,6 +1,6 @@
 import { useSchoolCommands } from '../../portal/useSchoolCommands.js';
 import { SchoolButton } from '../../portal/SchoolButton.jsx';
-import { useCallback, useState } from 'react';
+import { useCallback, useId, useLayoutEffect, useRef, useState } from 'react';
 
 /**
  * A menu anchored to its trigger, dismissible by tapping away.
@@ -14,38 +14,83 @@ import { useCallback, useState } from 'react';
  * Both menus in this program use it, so there is one dismissal behaviour to
  * reason about rather than one per menu.
  */
-export default function Popover({ label, ariaLabel, children, align = 'right' }) {
+export default function Popover({ label, ariaLabel, children, align = 'right', busy = false }) {
   const [open, setOpen] = useState(false);
-  const close = useCallback(() => setOpen(false), []);
+  const menuId = useId();
+  const trigger = useRef(null);
+  const panel = useRef(null);
+  const closeButton = useRef(null);
+  const close = useCallback(() => {
+    setOpen(false);
+    trigger.current?.focus({ preventScroll: true });
+  }, []);
+  const items = () => [...(panel.current?.querySelectorAll('[role^="menuitem"]:not(:disabled)') ?? [])];
 
-  // A hardware keyboard is not guaranteed here, so Escape is a convenience for
-  // the desktop case — never the primary path.
   useSchoolCommands({ escape: close }, { enabled: open, priority: 50, allowInInput: true });
+
+  useLayoutEffect(() => {
+    if (!open) return undefined;
+    const place = () => {
+      const anchor = trigger.current.getBoundingClientRect();
+      const width = panel.current.offsetWidth;
+      const left = align === 'left' ? anchor.left : anchor.right - width;
+      const available = window.visualViewport?.width ?? window.innerWidth;
+      const corrected = Math.max(12, Math.min(left, available - width - 12));
+      panel.current.style.setProperty('--lang-menu-x', `${corrected - left}px`);
+      const bottom = window.visualViewport?.height ?? window.innerHeight;
+      panel.current.style.setProperty('--lang-menu-height', `${Math.max(44, bottom - anchor.bottom - 20)}px`);
+    };
+    place();
+    const choices = items();
+    (choices.find((item) => item.getAttribute('aria-checked') === 'true') ?? choices[0])?.focus({ preventScroll: true });
+    window.addEventListener('resize', place);
+    window.addEventListener('scroll', place, true);
+    return () => {
+      window.removeEventListener('resize', place);
+      window.removeEventListener('scroll', place, true);
+    };
+  }, [open, align]);
+
+  const onMenuKey = (event) => {
+    if (event.key === 'Tab') {
+      if (!event.shiftKey && event.target !== closeButton.current) {
+        event.preventDefault();
+        closeButton.current?.focus();
+      } else close();
+      return;
+    }
+    const choices = items();
+    const index = choices.indexOf(document.activeElement);
+    const offset = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[event.key];
+    const target = event.key === 'Home' ? choices[0] : event.key === 'End' ? choices.at(-1)
+      : offset ? choices[(index + offset + choices.length) % choices.length] : null;
+    if (!target) return;
+    event.preventDefault();
+    target.focus();
+  };
 
   return (
     <div className="lang-popover">
-      <SchoolButton variant="plain"
-        type="button"
+      <SchoolButton ref={trigger} variant="plain" density="compact" type="button"
         className="lang-popover__trigger"
-        onClick={() => setOpen((o) => !o)}
-        aria-expanded={open}
-        aria-haspopup="menu"
-        aria-label={ariaLabel}
-      >
+        onClick={() => setOpen((current) => !current)}
+        aria-expanded={open} aria-controls={open ? menuId : undefined}
+        aria-haspopup="menu" aria-label={ariaLabel} busy={busy}>
         {label}
       </SchoolButton>
       {open && (
         <>
-          {/* Covers the viewport beneath the panel so any tap outside closes
-              it. Rendered before the panel so the panel stacks above. */}
-          <SchoolButton variant="plain"
-            type="button"
-            className="lang-popover__backdrop"
-            aria-label="Close menu"
-            onClick={close}
-          />
-          <div className={`lang-popover__panel lang-popover__panel--${align}`} role="menu">
-            {typeof children === 'function' ? children(close) : children}
+          <SchoolButton variant="plain" className="lang-popover__backdrop" tabIndex={-1}
+            aria-label="Close menu" onClick={close} />
+          <div ref={panel} className={`lang-popover__panel lang-popover__panel--${align}`}
+            onKeyDown={onMenuKey}>
+            <div className="lang-popover__heading">
+              <span>{ariaLabel}</span>
+              <SchoolButton ref={closeButton} variant="secondary" density="compact" onClick={close}>Close</SchoolButton>
+            </div>
+            <div id={menuId} role="menu" aria-label={ariaLabel}>
+              {typeof children === 'function' ? children(close) : children}
+            </div>
           </div>
         </>
       )}

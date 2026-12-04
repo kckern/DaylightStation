@@ -1,3 +1,4 @@
+import { SchoolActivityFrame } from '../portal/SchoolActivityFrame.jsx';
 import { useSchoolCommandListener } from '../portal/useSchoolCommands.js';
 import { SchoolButton } from '../portal/SchoolButton.jsx';
 /**
@@ -16,15 +17,9 @@ import { SchoolButton } from '../portal/SchoolButton.jsx';
  * "Try again.", which reads as "your code is wrong" rather than "you fumbled
  * a key".
  *
- * A REJECTED CODE IS ANIMATED, NOT NARRATED. "Try again." used to appear as a
- * line of text below the slots, which pushed the pad down the screen the
- * instant it arrived — a rug-pull under the finger of a child who is already
- * reaching for the next digit. The refusal now happens IN the slots: the row
- * shakes, then the six digits turn over one by one into REJECT_WORD, hold, and
- * wipe back to empty. Nothing moves, the whole thing is over in under two
- * seconds, and the status band sits under the keys, so the messages that
- * still use words (a backend outage plus its retry button, or a refusal that
- * tells the child what to do instead) do not shift the pad either.
+ * A rejected code animates the digit slots and announces the instruction
+ * below the keys. Outages use that same status area without the rejection
+ * animation. The layout keeps digits and keys in place throughout.
  *
  * THE INTERACTION OUTLASTS THE ENTRY. Auto-submit made the sixth DIGIT the
  * child's finishing gesture, and `submit` empties the pad before the round
@@ -164,6 +159,7 @@ export default function Keypad({
   screenId = null,
   screenOffTimeoutSeconds = 0,
   screenOffSuppressed = false,
+  scanNoticeRef = null,
   onActivity = null,
   onEngagedChange = null,
   onEntryStart = null,
@@ -177,6 +173,9 @@ export default function Keypad({
   const [reject, setReject] = useState(null);
   const timersRef = useRef([]);
   const tap = useTapFire();
+  const titleRef = useRef(null);
+  const retryRef = useRef(null);
+  const restoreRetryFocus = useRef(false);
 
   const turnScreenOff = useCallback(async (source) => {
     schoolLog.selfService('screen-off.requested', { source });
@@ -360,9 +359,17 @@ export default function Keypad({
   }, [isStray, reject, stopReject]);
 
   const handleRetry = useCallback(() => {
+    if (busy || !onRetry) return;
+    restoreRetryFocus.current = document.activeElement === retryRef.current;
     schoolLog.selfService('keypad.retry', {});
-    if (onRetry) onRetry();
-  }, [onRetry]);
+    onRetry();
+  }, [busy, onRetry]);
+
+  useEffect(() => {
+    if (degraded || !restoreRetryFocus.current) return;
+    restoreRetryFocus.current = false;
+    if (document.activeElement === document.body) titleRef.current?.focus({ preventScroll: true });
+  }, [degraded]);
 
   const submit = useCallback(async () => {
     if (busy || entry.length !== length) {
@@ -391,8 +398,8 @@ export default function Keypad({
   // A bonded BK-3001 is a normal Android HID keyboard: its keys reach the
   // WebView as browser keydown events. Keep this listener on the keypad, not
   // SchoolApp, so typing can never leak into a runner or an open School page.
-  // Preventing default on Enter also avoids activating whichever touch button
-  // happened to retain focus after the child last used the screen.
+  // Enter on the idle pad submits the entry. An explicit keyboard focus on a
+  // control keeps its usual Enter activation.
   useSchoolCommandListener((event) => {
 
 
@@ -410,6 +417,7 @@ export default function Keypad({
         return;
       }
       if (event.key === 'Enter' || event.key === 'NumpadEnter') {
+        if (event.target?.closest?.('button:focus-visible')) return;
         event.preventDefault();
         noteActivity();
         submit();
@@ -481,7 +489,9 @@ export default function Keypad({
   // A child-fixable refusal's sentence. The first digit of the next code is a
   // new attempt: `onEntryStart` has the hook drop the words for good, and the
   // empty-pad check covers a caller that does not wire it.
-  const refusalWords = !degraded && message && entry.length === 0 ? message : null;
+  const refusalWords = !degraded && entry.length === 0
+    ? (message || (reject ? 'That code did not work. Type it again.' : null))
+    : null;
 
   const cells = reject
     ? Array.from({ length }, (_, i) => (i < reject.shown ? letters[i] : null))
@@ -491,135 +501,72 @@ export default function Keypad({
     <section
       className="school-selfservice"
       data-testid="selfservice-keypad"
-      /* Digits. The in-page Hangul IME must never touch this pad. */
       data-ime="off"
       onPointerDownCapture={noteActivity}
       onKeyDownCapture={noteActivity}
       onClickCapture={noteActivity}
     >
-      <h1 className="school-selfservice__title">Type your code</h1>
-      <div
-        className={`school-selfservice__entry${reject ? ' is-rejected' : ''}${reject?.phase === 'shake' ? ' is-shaking' : ''}`}
-        data-testid="selfservice-entry"
-        data-state={reject ? 'rejected' : 'entry'}
-        // Off during a refusal: the letters turn over one at a time, and a live
-        // region would read "N", "NO", "NON"… The sr-only status below says it
-        // once instead.
-        aria-live={reject ? 'off' : 'polite'}
-      >
-        {cells.map((char, i) => (
-          <span
-            key={i}
-            className={`school-selfservice__slot${char ? ' is-filled' : ''}${reject && char ? ' is-reject' : ''}`}
-          >
-            {char ?? ''}
-          </span>
-        ))}
-      </div>
-      {/* The refusal is a picture; this is the same news for anyone who cannot
-          see it. Announced once, rather than letting the live region above read
-          out six letters one at a time as they turn over. */}
-      <p className="school-selfservice__sr" role="status">
-        {reject ? (refusalWords || 'That code did not work. Type it again.') : ''}
-      </p>
-
-      <div className="school-selfservice__pad">
-        {DIGITS.map((digit) => (
+      <SchoolActivityFrame
+        className="school-keypad"
+        header={<h1 className="school-selfservice__title" ref={titleRef} tabIndex={-1}>Type your code</h1>}
+        actions={scanNoticeRef ? <div className="school-keypad__scan" ref={scanNoticeRef} /> : <div className="school-keypad__power">
           <SchoolButton variant="plain"
-            key={digit}
-            type="button"
-            className="school-selfservice__key"
-            disabled={busy}
-            {...tap(() => press(digit))}
+            className={`school-selfservice__screen-off${screenOffArmed ? ' is-armed' : ''}`}
+            aria-live="polite"
+            disabled={busy || screenOffSuppressed}
+            {...tap(requestScreenOff)}
           >
-            {digit}
+            <Icon name="power" className="school-selfservice__screen-off-icon" />
+            <span>{screenOffArmed ? 'Tap again to turn off screen' : 'Turn off screen'}</span>
           </SchoolButton>
-        ))}
-        <SchoolButton variant="plain"
-          type="button"
-          className="school-selfservice__key school-selfservice__key--clear"
-          disabled={busy}
-          {...tap(clearEntry)}
-        >
-          Clear
-        </SchoolButton>
-        <SchoolButton variant="plain"
-          key="0"
-          type="button"
-          className="school-selfservice__key"
-          disabled={busy}
-          {...tap(() => press('0'))}
-        >
-          0
-        </SchoolButton>
-        <SchoolButton variant="plain"
-          type="button"
-          className="school-selfservice__key school-selfservice__key--back"
-          disabled={busy}
-          aria-label="Backspace"
-          {...tap(backspace)}
-        >
-          ⌫
-        </SchoolButton>
-      </div>
-
-      {/* The outage band sits UNDER the keys and is sized to its content, so
-          the code boxes sit directly on the pad. The keys stay put because of
-          TWO things together: nothing above the pad changes height (the title
-          and the code boxes are fixed), and the lock split anchors this column
-          at the top rather than centring it (`.school-lock-split >
-          .school-selfservice` in School.scss) — a centred column would
-          re-centre and lift the pad by half of whatever grew below it. So an
-          outage grows the column downward and moves only "Turn off screen".
-
-          WORDS FOR AN OUTAGE, AND FOR A REFUSAL A CHILD CAN ACT ON. A wrong
-          code says what it has to say in the slots above, so the hook leaves
-          `message` empty for it — "Try again." underneath would be the same
-          refusal twice. An old sheet, a spent code or a burst DOES carry
-          something to do (get today's card, ask a grown-up, wait), so its
-          sentence sits here, and goes away as soon as the next code is
-          started so it never captions the wrong attempt. */}
-      <div className="school-selfservice__status">
-        {message && degraded && (
-          <p className="school-selfservice__message is-degraded">
-            {message}
-          </p>
-        )}
-        {refusalWords && (
-          <p className="school-selfservice__message is-refusal">
-            {refusalWords}
-          </p>
-        )}
-        {degraded && onRetry && (
-          <SchoolButton variant="plain"
-            type="button"
-            className="school-selfservice__retry"
-            disabled={busy}
-            {...tap(handleRetry)}
-          >
-            Try again
-          </SchoolButton>
-        )}
-      </div>
-
-      <SchoolButton variant="plain"
-        type="button"
-        className={`school-selfservice__screen-off${screenOffArmed ? ' is-armed' : ''}`}
-        aria-live="polite"
-        // The VISIBLE label shortens when armed so both states fit one fixed
-        // width (see the stylesheet) — a button that resizes under a finger
-        // already resting on it is a different button. The spoken name does
-        // not shorten: "Tap again" on its own says nothing about what for.
-        aria-label={screenOffArmed ? 'Tap again to turn off screen' : 'Turn off screen'}
-        disabled={busy || screenOffSuppressed}
-        {...tap(requestScreenOff)}
+          <p className="school-selfservice__screen-off-status" role="status">{screenOffFailure ?? ''}</p>
+        </div>}
       >
-        <Icon name="power" className="school-selfservice__screen-off-icon" />
-        <span>{screenOffArmed ? 'Tap again' : 'Turn off screen'}</span>
-      </SchoolButton>
-      <p className="school-selfservice__screen-off-status" role="status">
-        {screenOffFailure ?? ''}
-      </p>
+        <div className="school-keypad__entry-shell">
+          <div
+            className={`school-selfservice__entry${reject ? ' is-rejected' : ''}${reject?.phase === 'shake' ? ' is-shaking' : ''}`}
+            style={{ '--keypad-slots': length }}
+            data-testid="selfservice-entry"
+            data-state={reject ? 'rejected' : 'entry'}
+            aria-live={reject ? 'off' : 'polite'}
+          >
+            {cells.map((char, i) => (
+              <span key={i}
+                className={`school-selfservice__slot${char ? ' is-filled' : ''}${reject && char ? ' is-reject' : ''}`}>
+                {char ?? ''}
+              </span>
+            ))}
+          </div>
+        </div>
+
+        <div className="school-selfservice__pad">
+          {DIGITS.map((digit) => (
+            <SchoolButton variant="plain" key={digit}
+              className="school-selfservice__key" disabled={busy} {...tap(() => press(digit))}>
+              {digit}
+            </SchoolButton>
+          ))}
+          <SchoolButton variant="plain" className="school-selfservice__key school-selfservice__key--clear"
+            disabled={busy} {...tap(clearEntry)}>Clear</SchoolButton>
+          <SchoolButton variant="plain" className="school-selfservice__key"
+            disabled={busy} {...tap(() => press('0'))}>0</SchoolButton>
+          <SchoolButton variant="plain" className="school-selfservice__key school-selfservice__key--back"
+            disabled={busy} {...tap(backspace)}>Backspace</SchoolButton>
+        </div>
+
+        {/* The anchored pad stays put as feedback grows underneath it. */}
+        <div className="school-selfservice__status">
+          <div role="status">
+            {busy ? <p className="school-keypad__checking">{degraded ? 'Checking the same code…' : 'Checking code…'}</p>
+              : message && degraded && <p className="school-selfservice__message is-degraded">{message}</p>}
+            {refusalWords && <p className="school-selfservice__message is-refusal">{refusalWords}</p>}
+          </div>
+          {degraded && onRetry && (
+            <SchoolButton ref={retryRef} variant="secondary" className="school-selfservice__retry"
+              aria-disabled={busy || undefined} {...tap(handleRetry)}>Try again</SchoolButton>
+          )}
+        </div>
+      </SchoolActivityFrame>
     </section>
   );
 }

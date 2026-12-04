@@ -1,7 +1,9 @@
+import { SubmitButton } from '#frontend/lib/ui/SubmitButton.jsx';
+import { SchoolActivityFrame } from '../../portal/SchoolActivityFrame.jsx';
 import { useSchoolCommandListener } from '../../portal/useSchoolCommands.js';
 import { useLanguageApi } from '../../runtime/useSchoolFeatureApi.js';
 import { SchoolButton } from '../../portal/SchoolButton.jsx';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 
 import { languageLog } from "./languageLog.js";
 import { useCapabilities } from "./useCapabilities.js";
@@ -90,7 +92,7 @@ function needNote(need) {
   // interpretation can be typed in English OR spoken — and a card listing both
   // as though a child had to find both would send them off for a keyboard they
   // do not need.
-  return `Needs ${names.join(' or ')} — on another device`;
+  return `Needs ${names.join(' or ')}`;
 }
 
 /**
@@ -196,10 +198,19 @@ export default function SentenceLadderProgram({
   useMemo(() => languageLog.startRun({ learnerId: userId ?? null, corpus: corpusId ?? null }), [userId, corpusId]);
 
   const [day, setDay] = useState(null);
-  const [status, setStatus] = useState('loading'); // loading | ready | error | empty
+  const [status, setStatus] = useState('loading'); // loading | retrying | ready | error | empty
+  const [loadError, setLoadError] = useState(null);
   const [activeRung, setActiveRung] = useState(null);
   const [saving, setSaving] = useState(false);
+  const saveInFlight = useRef(false);
+  const [saveFailure, setSaveFailure] = useState(null);
   const [notice, setNotice] = useState(null);
+  const [rolling, setRolling] = useState(false);
+  const [readingNewDay, setReadingNewDay] = useState(false);
+  const [pendingPace, setPendingPace] = useState(null);
+  const pacingInFlight = useRef(false);
+  const [rollIssue, setRollIssue] = useState(null);
+  const rollInFlight = useRef(false);
   const [tab, setTab] = useState('study'); // study | review
   // The sentence a child has finished but has not yet left, as {rung, seq}.
   // Repetition is the one rung with nothing to submit, so "done" used to mean
@@ -244,19 +255,28 @@ export default function SentenceLadderProgram({
       microphone: capabilities.microphone,
       textInput: capabilities.textInput,
     });
-    const { ok, status: httpStatus, data } = preview
-      ? await languageApi.previewDay(corpusId, capabilities, controller.signal)
-      : await languageApi.day(userId, corpusId, capabilities, studyGrant, controller.signal);
+    let reply;
+    try {
+      reply = preview
+        ? await languageApi.previewDay(corpusId, capabilities, controller.signal)
+        : await languageApi.day(userId, corpusId, capabilities, studyGrant, controller.signal);
+    } catch {
+      reply = { ok: false, status: 0 };
+    }
     if (generation !== loadGeneration.current) return;
-    if (!ok) {
+    const { ok, status: httpStatus, data } = reply;
+    if (!ok || !Array.isArray(data?.queue) || !data?.summary) {
       languageLog.programError('day-failed', {
         corpus: corpusId, status: httpStatus, ms: Date.now() - startedAt,
       });
+      setLoadError(httpStatus ?? 0);
       setStatus('error');
       return;
     }
     languageLog.setTraceContext({ day: data.day ?? null });
     setDay(data);
+    setLoadError(null);
+    setReadingNewDay(false);
     setStatus(data.queue.length === 0 ? 'empty' : 'ready');
     languageLog.program('day-loaded', {
       corpus: corpusId,
@@ -456,37 +476,38 @@ export default function SentenceLadderProgram({
       });
       return { ok: true, preview: true };
     }
+    if (saveInFlight.current) return { ok: false, status: 0 };
+    saveInFlight.current = true;
     setSaving(true);
     setNotice(null);
-    const result = blob
-      ? await languageApi.recording(userId, corpusId, seq, blob, capabilities, studyGrant)
-      : await languageApi.log(userId, {
-        corpus: corpusId,
-        seq,
-        rung,
-        // A REVEAL CARRIES NO ANSWER. `revealed` replaces `given` rather than
-        // joining it: the learner produced nothing, and the text they were
-        // just shown must never travel as something they wrote. Spread, so an
-        // ordinary attempt's body is exactly what it has always been.
-        //
-        // `method` rides with `given` for the same reason and no other: it
-        // describes how an answer was produced, and a reveal is not an answer.
-        ...(revealed ? { revealed: true } : { given, ...(method ? { method } : {}) }),
-      }, capabilities, studyGrant);
-    setSaving(false);
-
-    if (!result.ok) {
-      languageLog.attemptError('record-failed', { corpus: corpusId, seq, rung, status: result.status });
-      setNotice(
-        result.status === 403
-          ? 'Sign in to have your work saved.'
-          : 'That answer was not saved — check the connection and try again.',
-      );
+    try {
+      let result;
+      try {
+        result = blob
+          ? await languageApi.recording(userId, corpusId, seq, blob, capabilities, studyGrant)
+          : await languageApi.log(userId, {
+            corpus: corpusId,
+            seq,
+            rung,
+            // A revealed answer is never sent as something the learner wrote.
+            ...(revealed ? { revealed: true } : { given, ...(method ? { method } : {}) }),
+          }, capabilities, studyGrant);
+      } catch {
+        result = { ok: false, status: 0 };
+      }
+      if (!result.ok) {
+        languageLog.attemptError('record-failed', { corpus: corpusId, seq, rung, status: result.status });
+        setSaveFailure({ seq, rung, signIn: result.status === 403 });
+        return result;
+      }
+      languageLog.attempt('saved', { corpus: corpusId, seq, rung, ...(revealed ? { revealed: true } : {}) });
+      await load();
+      setSaveFailure(null);
       return result;
+    } finally {
+      saveInFlight.current = false;
+      setSaving(false);
     }
-    languageLog.attempt('saved', { corpus: corpusId, seq, rung, ...(revealed ? { revealed: true } : {}) });
-    await load();
-    return result;
   }, [userId, corpusId, capabilities, studyGrant, load, preview, languageApi]);
 
   /**
@@ -510,25 +531,34 @@ export default function SentenceLadderProgram({
     return { ok: true, transcript: data?.transcript ?? '', empty: data?.empty === true };
   }, [userId, corpusId, capabilities, studyGrant, entry, languageApi]);
 
+  useEffect(() => setRollIssue(null), [userId, corpusId, day?.day]);
+  useEffect(() => setReadingNewDay(false), [userId, corpusId]);
+
   const onRoll = useCallback(async () => {
-    const { ok, data } = await languageApi.roll(userId, corpusId, capabilities, studyGrant);
-    if (ok && data?.rolled) {
-      languageLog.pacing('rolled', { corpus: corpusId, day: data.day });
-      await load();
-    } else {
-      // The button did something; it declined. Recorded at warn because from
-      // the child's side this is indistinguishable from a dead button, and a
-      // dead button is exactly what gets reported.
-      languageLog.pacingWarn('roll-refused', {
-        corpus: corpusId, reason: data?.reason ?? (ok ? 'not-rolled' : 'request-failed'),
+    if (rollInFlight.current || saveInFlight.current) return;
+    rollInFlight.current = true;
+    setRolling(true);
+    setRollIssue(null);
+    try {
+      const { ok, data } = await languageApi.roll(userId, corpusId, capabilities, studyGrant)
+        .catch(() => ({ ok: false, data: null }));
+      if (ok && data?.rolled) {
+        setReadingNewDay(true);
+        languageLog.pacing('rolled', { corpus: corpusId, day: data.day });
+        await load();
+        return;
+      }
+      const reason = data?.reason ?? (ok ? 'not-rolled' : 'request-failed');
+      languageLog.pacingWarn('roll-refused', { corpus: corpusId, reason });
+      setRollIssue({
+        reason,
+        message: reason === 'nothing-left' ? 'There are no more sentences ready to study.'
+          : reason === 'not-started' ? 'Do one step first, then start the next day.'
+            : 'Could not start the next day. Choose Start the next day to try again.',
       });
-      // The server refuses only where there is nothing to move to: a course
-      // with every sentence finished, or a day with no step taken yet.
-      setNotice(
-        data?.reason === 'nothing-left' ? 'Every sentence in this course is finished.'
-          : data?.reason === 'not-started' ? 'Do one step first, then the next day is yours.'
-            : 'That didn’t go through — try again.',
-      );
+    } finally {
+      rollInFlight.current = false;
+      setRolling(false);
     }
   }, [userId, corpusId, capabilities, studyGrant, load, languageApi]);
 
@@ -538,14 +568,25 @@ export default function SentenceLadderProgram({
   // not tell you it used to be 25, and a limit quietly raised is the usual
   // explanation for a morning that suddenly became too long.
   const onPacing = useCallback(async (dailyLimit) => {
+    if (pacingInFlight.current) return;
+    pacingInFlight.current = true;
+    setPendingPace(dailyLimit);
+    setNotice(null);
     const from = day?.dailyLimit ?? null;
-    const { ok, status } = await languageApi.pacing(userId, corpusId, dailyLimit, studyGrant);
-    if (ok) {
-      languageLog.pacing('changed', { corpus: corpusId, dailyLimit, from });
-      await load();
-      return;
+    try {
+      const { ok, status } = await languageApi.pacing(userId, corpusId, dailyLimit, studyGrant)
+        .catch(() => ({ ok: false, status: 0 }));
+      if (ok) {
+        languageLog.pacing('changed', { corpus: corpusId, dailyLimit, from });
+        await load();
+        return;
+      }
+      languageLog.pacingWarn('change-failed', { corpus: corpusId, dailyLimit, from, status });
+      setNotice(from == null ? 'Could not save the pace.' : `Could not save the pace. It is still ${from} sentences per day.`);
+    } finally {
+      pacingInFlight.current = false;
+      setPendingPace(null);
     }
-    languageLog.pacingWarn('change-failed', { corpus: corpusId, dailyLimit, from, status });
   }, [userId, corpusId, studyGrant, load, day?.dailyLimit, languageApi]);
 
   // The shell's own keys, so the ladder can be climbed without touching the
@@ -558,19 +599,59 @@ export default function SentenceLadderProgram({
     [groups, day?.missingCreditRungs],
   );
   const stops = useMemo(() => (preview ? climbable : [...climbable, 'review']), [climbable, preview]);
-  // Mirrors the complete panel's own logic below; the panel is rendered after
-  // the early returns, and hooks cannot follow those.
-  const keySummary = day?.summary || { total: 0, done: 0 };
-  const keySettled = keySummary.done === keySummary.total;
-  const keyMissing = day?.missingCreditRungs ?? [];
-  const keyBlocked = keySettled && keyMissing.length > 0;
-  const keyExit = onExit ?? onSignIn;
-  const finishAction = keySummary.total > 0 && keySettled && !preview && !keyBlocked && !locked ? onRoll
-    : keySettled && !keyBlocked && locked && keyExit ? keyExit
-      : null;
-  // → on the complete panel is always "another round", on the kiosk too, where
-  // Enter is Done. Nothing else is on screen then, so the arrow is free.
-  const nextDayAction = keySummary.total > 0 && keySettled && !preview ? onRoll : null;
+  const summary = day?.summary || { total: 0, done: 0 };
+  const settled = summary.done === summary.total;
+  const allDone = summary.total > 0 && settled;
+  const serverCompletedCourse = day?.courseComplete === true;
+  const missingCreditRungs = settled && serverCompletedCourse ? [] : day?.missingCreditRungs ?? [];
+  const blockedByDevice = settled && missingCreditRungs.length > 0;
+  const sessionFinished = settled && !blockedByDevice;
+  const exitHandler = onExit ?? onSignIn;
+  const doneAction = sessionFinished && locked ? exitHandler : null;
+  const leaveAction = blockedByDevice && locked && !preview ? onExit : null;
+  const previewExit = preview && settled ? onExit : null;
+  const noMoreSentences = rollIssue?.reason === 'nothing-left' || day?.rollover?.reason === 'nothing-left';
+  const courseComplete = !preview && settled && !blockedByDevice
+    && (day?.courseComplete ?? noMoreSentences);
+  const hasNextDay = !preview && !noMoreSentences && !courseComplete;
+  const nextDayAction = allDone && hasNextDay ? onRoll : null;
+  const finishAction = doneAction ?? leaveAction ?? previewExit ?? nextDayAction;
+  const rungId = useId();
+  const completionRef = useRef(null);
+  const entryHeadingRef = useRef(null);
+  const dayHeadingRef = useRef(null);
+  const modesRef = useRef(null);
+  const rollTrigger = useRef(null);
+  const startNextDay = (event) => {
+    if (rollInFlight.current || saveInFlight.current) return;
+    rollTrigger.current = event.currentTarget;
+    if (!allDone) modesRef.current?.scrollIntoView?.({ block: 'nearest' });
+    onRoll();
+  };
+  const reviewHeadingRef = useRef(null);
+  const reviewButtonRef = useRef(null);
+  const returningFromReview = useRef(false);
+  useEffect(() => {
+    if (tab === 'review') reviewHeadingRef.current?.focus();
+    else if (returningFromReview.current) {
+      returningFromReview.current = false;
+      const button = reviewButtonRef.current;
+      if (button && button.ownerDocument.activeElement === button.ownerDocument.body) button.focus();
+    }
+  }, [tab]);
+  useEffect(() => {
+    if (tab === 'study' && settled && document.activeElement === document.body) {
+      completionRef.current?.focus({ preventScroll: true });
+    }
+  }, [courseComplete, settled, status, tab]);
+  useEffect(() => {
+    const button = rollTrigger.current;
+    if (rolling || !button) return;
+    rollTrigger.current = null;
+    if (!button.isConnected && document.activeElement === document.body) {
+      (entryHeadingRef.current ?? dayHeadingRef.current)?.focus();
+    }
+  }, [rolling]);
   useSchoolCommandListener((e) => {
 
 
@@ -602,72 +683,94 @@ export default function SentenceLadderProgram({
 });
 
 
-  // A guest is stopped, but never stranded: the picker lives one level up and
-  // was previously reachable only by knowing the header chip was tappable.
-  if (!preview && (!userId || !corpusId || !studyGrant)) {
-    const needsLaunch = Boolean(userId) && (!corpusId || !studyGrant);
+  const needsSignIn = !preview && (!userId || !corpusId || !studyGrant);
+  const needsSet = preview && !corpusId;
+  const retrying = status === 'retrying' && !needsSignIn && !needsSet;
+  const loading = (status === 'loading' || retrying) && !needsSignIn && !needsSet;
+  const failed = status === 'error' && !needsSignIn && !needsSet;
+  if (needsSignIn || needsSet || loading || failed) {
+    const expired = failed && !preview && [401, 403].includes(loadError);
+    const needsLaunch = needsSignIn && Boolean(userId);
+    const lessonLocked = failed && loadError === 423;
+    const signInAction = (needsSignIn || expired) ? onSignIn : null;
+    const leaveEntry = onExit && onExit !== signInAction ? onExit : null;
+    const canRetry = failed && !expired && !lessonLocked;
+    const retry = () => {
+      setStatus('retrying');
+      load();
+    };
+    const title = canRetry || retrying ? 'Today’s sentences'
+      : loading ? 'Loading Sentence Ladder…'
+      : expired ? 'Start a new Sentence Ladder session'
+        : lessonLocked ? 'This lesson is locked'
+          : needsSet ? 'Choose a course to preview'
+            : needsLaunch ? 'Open Sentence Ladder from your day' : 'Sign in to study';
+    const message = expired ? 'Type your code or scan your agenda again to continue.'
+      : lessonLocked ? 'Check your day for the work you need to finish first.'
+        : canRetry ? (readingNewDay ? 'The next day has started, but its sentences couldn’t load.' : 'Could not load today’s set.')
+          : retrying ? 'Loading today’s sentences…'
+          : needsLaunch ? 'Type your code or scan your agenda to start Sentence Ladder.'
+            : needsSignIn ? 'Sign in so your work can be saved.' : null;
     return (
-      <div className="lang-program lang-program--guest">
-        <p className="lang-program__guest-copy">
-          {needsLaunch
-            ? 'Type your code or scan your agenda to start Sentence Ladder.'
-            : 'Sign in to study — a guest\'s work isn\'t saved.'}
-        </p>
-        {onSignIn && (
-          <SchoolButton variant="plain" type="button" className="lang-btn lang-btn--primary" onClick={onSignIn}>
-            {locked ? 'Type your code again' : 'Sign in'}
-          </SchoolButton>
-        )}
-      </div>
-    );
-  }
-  if (status === 'loading') return <div className="lang-program lang-program--loading">Loading…</div>;
-  if (status === 'error') {
-    return (
-      <div className="lang-program lang-program--error">
-        <p>Could not load today&apos;s set.</p>
-        <SchoolButton variant="plain" type="button" className="lang-btn" onClick={load}>Try again</SchoolButton>
-      </div>
+      <SchoolActivityFrame layout="focus" className="lang-program lang-program--entry">
+        <section className="lang-entry" aria-label="Sentence Ladder">
+          <div className="lang-entry__copy" role={failed ? 'alert' : loading ? 'status' : undefined}>
+            <h2 ref={entryHeadingRef} tabIndex={-1}>{title}</h2>
+            {message && <p>{message}</p>}
+          </div>
+          {(leaveEntry || signInAction || canRetry || retrying) && (
+            <div className="lang-entry__actions">
+              {(canRetry || retrying) && (
+                <SubmitButton as={SchoolButton} type="button" density="compact" pending={retrying} onClick={retry}>
+                  Try again
+                </SubmitButton>
+              )}
+              {signInAction && (
+                <SchoolButton density="compact" onClick={signInAction}>
+                  {locked ? (expired ? 'Type your code again' : 'Type your code') : 'Sign in'}
+                </SchoolButton>
+              )}
+              {leaveEntry && (
+                <SchoolButton variant={lessonLocked || needsSet ? 'primary' : 'secondary'} density="compact" data-testid="selfservice-section-exit" onClick={leaveEntry}>
+                  {needsSet ? 'Back to school' : lessonLocked ? 'Back to my day' : 'Leave for now'}
+                </SchoolButton>
+              )}
+            </div>
+          )}
+        </section>
+      </SchoolActivityFrame>
     );
   }
 
-  const summary = day?.summary || { total: 0, done: 0 };
   const percent = summary.total ? Math.round((100 * summary.done) / summary.total) : 0;
+  const saveIssue = entry && saveFailure?.seq === entry.seq && saveFailure.rung === entry.rung ? saveFailure : null;
   const noSteps = status === 'empty' || summary.total === 0;
-  const settled = summary.done === summary.total;
-  const allDone = summary.total > 0 && settled;
-  const missingCreditRungs = day?.missingCreditRungs ?? [];
   const missingCreditNeeds = day?.missingCreditNeeds ?? {};
-  const blockedByDevice = settled && missingCreditRungs.length > 0;
-  const sessionFinished = settled && !blockedByDevice;
-  const exitHandler = onExit ?? onSignIn;
   const learnerName = learnerLabel(userId);
 
-  return (
-    <div className="lang-program">
-      {/* No back control and no course title here: the School shell already
-          renders both above this component, and the first pass stacked a
-          second chevron with the same destination directly beneath the
-          first. */}
+  const heading = (
+    <>
       <header className="lang-program__header">
         <div className="lang-program__identity">
-          <h2 className="lang-program__day">{preview ? `${day?.corpus?.label ?? 'Sentence Ladder'}, day ${day?.day}` : `Day ${day?.day}`}</h2>
+          <h2 className="lang-program__day" ref={dayHeadingRef} tabIndex={-1}>{preview ? `${day?.corpus?.label ?? 'Sentence Ladder'}, day ${day?.day}` : `Day ${day?.day}`}</h2>
           {/* ONE statement of the day's progress, beside its name. It used to
               be three — this line, a "15 left" on the right, and a bar between
               them — and the ladder below now carries it per rung besides. */}
-          <p
-            className="lang-program__steps"
-            role="progressbar"
-            aria-label={`${summary.done} of ${summary.total} session steps complete`}
-            aria-valuenow={percent}
-            aria-valuemin={0}
-            aria-valuemax={100}
-          >
-            {preview ? 'Guest preview, nothing is saved · ' : ''}{summary.done} of {summary.total} steps
-          </p>
+          {(!courseComplete || summary.total > 0) && (
+            <p
+              className="lang-program__steps"
+              role="progressbar"
+              aria-label={`${summary.done} of ${summary.total} session steps complete${blockedByDevice ? " on this device" : ""}`}
+              aria-valuenow={percent}
+              aria-valuemin={0}
+              aria-valuemax={100}
+            >
+              {preview ? 'Guest preview, nothing is saved · ' : ''}{summary.done} of {summary.total} {summary.total === 1 ? 'step' : 'steps'} complete{blockedByDevice ? ' on this device' : ''}
+            </p>
+          )}
         </div>
         <div className="lang-program__actions">
-          {!preview && !locked && <PacingControl value={day?.dailyLimit} onChange={onPacing} />}
+          {!preview && !locked && <PacingControl value={day?.dailyLimit} onChange={onPacing} pendingValue={pendingPace} />}
           {!locked && <DeviceSettings
             languages={languages}
             capabilities={capabilities}
@@ -679,12 +782,13 @@ export default function SentenceLadderProgram({
               complete panel walled two children for days on practice passes
               that credit nothing (2026-09-14). The complete panel carries its
               own copy, so this one steps aside there. */}
-          {!preview && summary.done > 0 && !allDone && (
-            <SchoolButton variant="plain" type="button" className="lang-btn lang-btn--quiet" onClick={onRoll}>
-              Start the next day
+          {hasNextDay && summary.done > 0 && !allDone && (
+            <SchoolButton variant="plain" type="button" className="lang-btn lang-btn--quiet lang-program__roll-action"
+              aria-disabled={rolling || undefined} aria-busy={rolling || undefined} disabled={!rolling && saving} onClick={startNextDay}>
+              {rolling ? 'Starting…' : 'Start the next day'}
             </SchoolButton>
           )}
-          {locked && onExit && !sessionFinished && (
+          {locked && onExit && !sessionFinished && !leaveAction && (
             <SchoolButton variant="plain"
               type="button"
               className="lang-btn lang-btn--quiet"
@@ -702,142 +806,170 @@ export default function SentenceLadderProgram({
         </div>
       </header>
 
-      {notice && <p className="lang-program__notice" role="alert">{notice}</p>}
+      {notice && <p className="lang-program__notice lang-program__notice--pacing" role="alert">{notice}</p>}
+      {rollIssue && (!settled || tab !== 'study') && <p className="lang-program__notice" role="alert">{rollIssue.message}</p>}
 
-      <div className="lang-program__split">
-        {/* THE LADDER. The rungs are a SEQUENCE a sentence climbs — hear it,
-            write it, say it, translate it — and the first pass drew them as a
-            row of peer tabs, which said "pick one". Drawn as a ladder they
-            read top to bottom as the order they happen in, each rung wearing
-            its own pips (one per sentence, filled as done — the same notation
-            the reading shelf and the living-room rail use), the rung in hand
-            lit. It is navigation and progress in one object; a rung this
-            device cannot climb says so in a quiet line rather than a banner.
-            The Review shelf sits below the ladder: it is not a rung. */}
-        <nav className="lang-ladder" aria-label="Session modes">
-          {/* WHOSE LADDER THIS IS, at the top of the rail. A guest preview has
-              no learner, so it gets no portrait rather than a placeholder one. */}
-          {!preview && learnerName && (
-            <div className="lang-ladder__who">
-              <ProfileAvatar id={userId} name={learnerName} size={96} />
-              <span className="lang-ladder__who-name">{learnerName}</span>
-            </div>
-          )}
-          <ol className="lang-ladder__rungs">
-            {/* Every rung the day has, in climbing order — including one this
-                device cannot climb. The server's chain omits an unsupported
-                rung, so it never has a group; drawing it anyway, dimmed, is
-                what tells a child on the Portal that the ladder has a rung
-                their device skips, rather than a banner shouting it. */}
-            {RUNG_ORDER.filter((rung) => groups.some((g) => g.rung === rung) || missingCreditRungs.includes(rung)).map((rung) => {
-              const g = groups.find((x) => x.rung === rung) ?? null;
-              const label = RUNG_LABELS[rung] || rung;
-              const blocked = missingCreditRungs.includes(rung);
-              if (!g || blocked) {
-                return (
-                  <li key={rung} className="lang-ladder__rung">
-                    <div className="lang-ladder__step is-blocked" role="button" aria-disabled="true" aria-label={label}>
-                      {/* A rung this device cannot climb keeps its mark. It is
-                          still one of the four, and dimming it is the only
-                          thing that should differ — stripping the icon would
-                          make the unreachable rung the one a child cannot
-                          recognise at all. */}
-                      <span className="lang-ladder__name">
-                        <Icon name={`rung-${rung}`} className="lang-ladder__glyph" />
-                        <span className="lang-ladder__label">{label}</span>
-                      </span>
-                      <span className="lang-ladder__note">{needNote(missingCreditNeeds[rung])}</span>
-                    </div>
-                  </li>
-                );
-              }
-              const done = g.items.filter((i) => i.done).length;
-              const active = g.rung === activeRung && tab === 'study';
-              return (
-                <li key={rung} className="lang-ladder__rung">
-                  <SchoolButton variant="plain"
-                    type="button"
-                    className={`lang-ladder__step${active ? ' is-active' : ''}${done === g.items.length ? ' is-done' : ''}`}
-                    aria-pressed={active}
-                    onClick={() => {
-                      selectTab('study');
-                      if (g.rung !== activeRung) {
-                        languageLog.rung('selected', { rung: g.rung, from: activeRung });
-                      }
-                      setActiveRung(g.rung);
-                    }}
-                  >
-                    {/* Each rung wears its own mark: the four names are four
-                        long words in the same weight, and on a panel read at
-                        arm's length a child finds "the microphone one" far
-                        faster than they read "Recording". */}
-                    <span className="lang-ladder__name">
-                      <Icon name={`rung-${rung}`} className="lang-ladder__glyph" />
-                      <span className="lang-ladder__label">{label}</span>
-                    </span>
-                    {/* The lit rung's next pip is the sentence in hand — held
-                        still: a wall panel does not pulse. */}
-                    <ReadingPips
-                      count={done}
-                      target={g.items.length}
-                      label={`${done} of ${g.items.length} ${label.toLowerCase()} sentences`}
-                      className="lang-ladder__pips"
-                      testId={`ladder-pips-${rung}`}
-                      live={active && !allDone}
-                      moving={false}
-                      maxPips={LADDER_MAX_PIPS}
-                    />
-                  </SchoolButton>
-                </li>
-              );
-            })}
-          </ol>
-          {!preview && (
-            <SchoolButton variant="plain"
-              type="button"
-              className={`lang-ladder__review${tab === 'review' ? ' is-active' : ''}`}
-              aria-pressed={tab === 'review'}
-              onClick={() => selectTab('review')}
-            >
-              Review
-            </SchoolButton>
-          )}
-        </nav>
+    </>
+  );
 
+  const navigation = (
+    <nav ref={modesRef} className="lang-ladder" aria-label="Session modes">
+      {/* WHOSE LADDER THIS IS, at the top of the rail. A guest preview has
+          no learner, so it gets no portrait rather than a placeholder one. */}
+      {!preview && learnerName && (
+        <div className="lang-ladder__who">
+          <ProfileAvatar id={userId} name={learnerName} size={96} />
+          <span className="lang-ladder__who-name">{learnerName}</span>
+        </div>
+      )}
+      <ol className="lang-ladder__rungs">
+        {/* Every rung the day has, in climbing order — including one this
+            device cannot climb. The server's chain omits an unsupported
+            rung, so it never has a group; drawing it anyway, dimmed, is
+            what tells a child on the Portal that the ladder has a rung
+            their device skips, rather than a banner shouting it. */}
+        {RUNG_ORDER.filter((rung) => groups.some((g) => g.rung === rung) || missingCreditRungs.includes(rung)).map((rung) => {
+          const g = groups.find((x) => x.rung === rung) ?? null;
+          const label = RUNG_LABELS[rung] || rung;
+          const blocked = missingCreditRungs.includes(rung);
+          if (!g || blocked) {
+            return (
+              <li key={rung} className="lang-ladder__rung">
+                <div className="lang-ladder__step is-blocked" role="button" aria-disabled="true" aria-label={label} aria-describedby={`${rungId}-${rung}`}>
+                  {/* Keep the icon recognizable when the mode is unavailable. */}
+                  <span className="lang-ladder__name">
+                    <Icon name={`rung-${rung}`} className="lang-ladder__glyph" />
+                    <span className="lang-ladder__label">{label}</span>
+                  </span>
+                  <span id={`${rungId}-${rung}`} className="lang-ladder__note">{needNote(missingCreditNeeds[rung])}</span>
+                </div>
+              </li>
+            );
+          }
+          const done = g.items.filter((i) => i.done).length;
+          const active = g.rung === activeRung && tab === 'study';
+          return (
+            <li key={rung} className="lang-ladder__rung">
+              <SchoolButton variant="plain"
+                type="button"
+                className={`lang-ladder__step${active ? ' is-active' : ''}${done === g.items.length ? ' is-done' : ''}`}
+                aria-pressed={active}
+                onClick={() => {
+                  selectTab('study');
+                  if (g.rung !== activeRung) {
+                    languageLog.rung('selected', { rung: g.rung, from: activeRung });
+                  }
+                  setActiveRung(g.rung);
+                }}
+              >
+                {/* Each rung wears its own mark: the four names are four
+                    long words in the same weight, and on a panel read at
+                    arm's length a child finds "the microphone one" far
+                    faster than they read "Recording". */}
+                <span className="lang-ladder__name">
+                  <Icon name={`rung-${rung}`} className="lang-ladder__glyph" />
+                  <span className="lang-ladder__label">{label}</span>
+                </span>
+                {/* The lit rung's next pip is the sentence in hand — held
+                    still: a wall panel does not pulse. */}
+                <ReadingPips
+                  count={done}
+                  target={g.items.length}
+                  label={`${done} of ${g.items.length} ${label.toLowerCase()} sentences`}
+                  className="lang-ladder__pips"
+                  testId={`ladder-pips-${rung}`}
+                  live={active && !allDone}
+                  moving={false}
+                  maxPips={LADDER_MAX_PIPS}
+                />
+              </SchoolButton>
+            </li>
+          );
+        })}
+      </ol>
+      {!preview && (
+        <SchoolButton ref={reviewButtonRef} variant="plain"
+          type="button"
+          className={`lang-ladder__review${tab === 'review' ? ' is-active' : ''}`}
+          aria-pressed={tab === 'review'}
+          onClick={() => selectTab('review')}
+        >
+          Review
+        </SchoolButton>
+      )}
+    </nav>
+  );
+
+  return (
+    <SchoolActivityFrame layout="split" header={heading} navigation={navigation}
+      className={tab === 'review' ? 'lang-program lang-program--review'
+        : allDone || noSteps ? 'lang-program lang-program--result'
+          : 'lang-program lang-program--compact-rung'}>
       <main className="lang-program__body">
-        {tab === 'review' && !preview && <ReviewPanel userId={userId} corpusId={corpusId} studyGrant={studyGrant} />}
+        {tab === 'review' && !preview && (
+          <section className="lang-program__review" aria-label="Review sentences">
+            <div className="lang-program__review-heading">
+              <h2 ref={reviewHeadingRef} tabIndex={-1}>Review sentences</h2>
+              <SchoolButton variant="secondary" density="compact" onClick={() => {
+                returningFromReview.current = true;
+                selectTab('study');
+              }}>Back to study</SchoolButton>
+            </div>
+            <ReviewPanel userId={userId} corpusId={corpusId} studyGrant={studyGrant} currentDay={day?.day} />
+          </section>
+        )}
 
         {tab === 'study' && (allDone || noSteps) && (
-          <div className="lang-program__complete">
+          <section className="lang-program__complete" aria-label="Session result">
             {blockedByDevice ? (
-              <p role="status">
-                Continue on a device that can complete {missingCreditRungs.map((rung) => RUNG_LABELS[rung] || rung).join(' and ')} before today can be credited.
-              </p>
+              <div className="lang-program__completion-copy">
+                <h2 ref={completionRef} tabIndex={-1}>Day {day?.day} still needs work</h2>
+                <p role="status">Finish these modes on another device to complete Day {day?.day}.</p>
+                <ul className="lang-program__remaining">
+                  {missingCreditRungs.map((rung) => (
+                    <li key={rung}>
+                      <strong>{RUNG_LABELS[rung] || rung}</strong>
+                      <span>{needNote(missingCreditNeeds[rung])}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
             ) : noSteps ? (
-              <p role="status">Nothing is due in this course today.</p>
+              <div className="lang-program__completion-copy" role="status">
+                <h2 ref={completionRef} tabIndex={-1}>{courseComplete ? 'Course complete' : 'Nothing is due in this course today.'}</h2>
+                {courseComplete && <p>Every sentence in this course is finished.</p>}
+              </div>
             ) : (
-              <p role="status">
-                {preview
-                  ? `Preview complete. These ${summary.total} steps were only tried in this browser and were not saved.`
-                  : `Day ${day?.day} complete. All ${summary.total} steps are saved and count toward today’s School progress.`}
+              <div className="lang-program__completion-copy" role="status">
+                <h2 ref={completionRef} tabIndex={-1}>{courseComplete ? 'Course complete' : preview ? 'Preview complete' : `Day ${day?.day} complete`}</h2>
+                <p>{preview
+                  ? 'Answers in this preview were only tried in this browser.'
+                  : `${summary.total === 1 ? 'Your step is saved and counts' : `All ${summary.total} steps are saved and count`} toward today’s School progress.`}</p>
+                {courseComplete && <p>Every sentence in this course is finished.</p>}
+              </div>
+            )}
+            {!courseComplete && rollIssue?.reason === 'nothing-left' && <p role="status">{rollIssue.message}</p>}
+            <div className="lang-program__completion-actions">
+              {doneAction && <SchoolButton density="compact" onClick={doneAction}>Done</SchoolButton>}
+              {previewExit && <SchoolButton density="compact" onClick={previewExit}>Back to school</SchoolButton>}
+              {leaveAction && (
+                <SchoolButton density="compact" data-testid="selfservice-section-exit" onClick={leaveAction}>Leave for now</SchoolButton>
+              )}
+              {nextDayAction && (
+                <SchoolButton variant={doneAction || leaveAction ? 'secondary' : 'primary'}
+                  density="compact" className="lang-program__roll-action" aria-disabled={rolling || undefined}
+                  aria-busy={rolling || undefined} onClick={startNextDay}>
+                  {rolling ? 'Starting…' : 'Start the next day'}
+                </SchoolButton>
+              )}
+            </div>
+            {rollIssue && rollIssue.reason !== 'nothing-left' && <p className="lang-program__roll-note" role="alert">{rollIssue.message}</p>}
+            {nextDayAction && hasHardwareKeyboard && (
+              <p className="lang-program__keys" aria-hidden="true" data-pending={rolling || undefined}>
+                {leaveAction ? 'Enter: leave for now · →: start the next day' : doneAction ? 'Enter: done · →: start the next day' : 'Enter or →: start the next day'}
               </p>
             )}
-            {sessionFinished && locked && exitHandler && (
-              <SchoolButton variant="plain" type="button" className="lang-btn lang-btn--primary" onClick={exitHandler}>Done</SchoolButton>
-            )}
-            {/* On the locked kiosk too, and on a device that cannot climb a rung.
-                Hidden in either place, a child had no way on to the next day,
-                and "complete" became a wall. Done stays the primary on the
-                kiosk, so Enter still leaves. */}
-            {allDone && !preview && (
-              <SchoolButton variant="plain" type="button" className={locked ? 'lang-btn' : 'lang-btn lang-btn--primary'} onClick={onRoll}>Start the next day</SchoolButton>
-            )}
-            {allDone && !preview && hasHardwareKeyboard && (
-              <p className="lang-program__keys" aria-hidden="true">
-                {sessionFinished && locked && exitHandler ? 'Enter: done · →: start the next day' : 'Enter or →: start the next day'}
-              </p>
-            )}
-          </div>
+          </section>
         )}
 
         {/* While the ladder is still filling up, a day is topped up with extra
@@ -850,10 +982,9 @@ export default function SentenceLadderProgram({
           <RepetitionRung
             key={`${entry.rung}-${entry.seq}`}
             entry={entry} nextEntry={nextEntry} audioUrl={audioUrl}
-            onComplete={onComplete} saving={saving}
+            onComplete={onComplete} saving={saving} saveIssue={saveIssue}
             showShortcuts={hasHardwareKeyboard}
             onHold={() => setHeld({ rung: entry.rung, seq: entry.seq })}
-            onRelease={() => setHeld(null)}
             onAdvance={() => {
               setHeld(null);
               // `nextEntry` is the head of the queue while a sentence is held —
@@ -868,7 +999,7 @@ export default function SentenceLadderProgram({
           <TypedRung
             key={`${entry.rung}-${entry.seq}`}
             entry={entry} nextEntry={nextEntry} audioUrl={audioUrl}
-            onComplete={onComplete} saving={saving}
+            onComplete={onComplete} saving={saving} saveIssue={saveIssue}
             showShortcuts={hasHardwareKeyboard}
             /* THE THREE FACTS THAT DECIDE WHETHER A MICROPHONE IS DRAWN, and
                all three live here rather than in the rung. A preview has no
@@ -892,14 +1023,14 @@ export default function SentenceLadderProgram({
             key={`${entry.rung}-${entry.seq}`}
             entry={entry} audioUrl={audioUrl}
             cueUrl={day?.cues?.includes('record') ? languageApi.cueUrl('record') : null}
-            onComplete={onComplete} saving={saving}
+            onComplete={onComplete} saving={saving} saveIssue={saveIssue}
             onDisableMicrophone={toggleMicrophone}
+            onDiscardSaveIssue={() => setSaveFailure(null)}
             showShortcuts={hasHardwareKeyboard}
             onPhase={(p) => { rungPhaseRef.current = p; }}
           />
         )}
       </main>
-      </div>
-    </div>
+    </SchoolActivityFrame>
   );
 }

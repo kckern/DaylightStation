@@ -89,6 +89,15 @@ function AddBookForLearner({ learnerId, items = [], onAdded }) {
   const teacherWorkspaceApi = useTeacherWorkspaceApi();
   const { run, busy, errors } = useTeacherWrite({ panel: PANEL });
   const [open, setOpen] = useState(false);
+  const formRef = useRef(null);
+  const isbnRef = useRef(null);
+
+  useEffect(() => {
+    if (open) {
+      formRef.current?.scrollIntoView?.({ block: 'start' });
+      isbnRef.current?.focus({ preventScroll: true });
+    }
+  }, [open]);
   const [isbn, setIsbn] = useState('');
   const [where, setWhere] = useState('starting');
   const [page, setPage] = useState('');
@@ -164,11 +173,13 @@ function AddBookForLearner({ learnerId, items = [], onAdded }) {
   const pages = Number.isInteger(facts.book?.pageCount) && facts.book.pageCount > 0 ? `${facts.book.pageCount} pages` : null;
 
   return (
-    <div className="teacher-reading__add">
+    <div className="teacher-reading__add" ref={formRef}>
+      <h3>Add a book</h3>
       <div className="teacher-reading__add-field">
         <label htmlFor="add-reading-isbn">ISBN</label>
         <input
           id="add-reading-isbn"
+          ref={isbnRef}
           inputMode="numeric"
           value={isbn}
           onChange={(event) => setIsbn(event.target.value)}
@@ -321,17 +332,17 @@ function Reading({ item, onOpen }) {
           <p className="teacher-reading__row-author" title={presentation.allAuthors}>{presentation.author}</p>
         )}
         <p className="teacher-reading__row-meta">{metaLine(item)}</p>
+        <p className="teacher-reading__row-progress">{progressLabel(item)}</p>
         {showBar && <Bar percent={projection.percent} label={`${Math.round(projection.percent)}% read`} />}
       </div>
-      <p className="teacher-reading__row-progress">{progressLabel(item)}</p>
       {onOpen && (
         <SchoolButton variant="plain"
           type="button"
           className="teacher-reading__row-open"
           aria-label={`Open ${presentation.title}`}
-          onClick={() => onOpen(item.itemId)}
+          onClick={(event) => onOpen(item.itemId, event.currentTarget)}
         >
-          ⋯
+          Record
         </SchoolButton>
       )}
     </li>
@@ -352,9 +363,11 @@ function ObligationStrip({ obligation, counts }) {
           {percent !== null && <Bar percent={percent} label={`${label} of the reading obligation`} />}
         </div>
       )}
-      <p className="teacher-reading__counts">
-        {`Reading now ${counts.reading} · Finished ${counts.finished} · Set aside ${counts['set-aside']}`}
-      </p>
+      <ul className="teacher-reading__counts" aria-label="Books by status">
+        <li>Reading now {counts.reading}</li>
+        <li>Finished {counts.finished}</li>
+        <li>Set aside {counts['set-aside']}</li>
+      </ul>
     </div>
   );
 }
@@ -437,10 +450,13 @@ export default function ReadingShelfPanel({
     teacherLog.read('reading-shelf', { learnerId, state, ...counts });
   }, [learnerId, state, counts]);
 
+  const addBook = onAdded && <AddBookForLearner learnerId={learnerId} items={items} onAdded={onAdded} />;
+
   return (
     <>
       <PanelFrame
-        title="Reading"
+        title="Reading shelf"
+        hideTitle
         state={state}
         retry={retry}
         emptyCopy="No books yet."
@@ -449,6 +465,7 @@ export default function ReadingShelfPanel({
       >
         <div className="teacher-reading">
           <ObligationStrip obligation={data?.obligation ?? null} counts={counts} />
+          {addBook}
           {GROUPS.map((group) => {
             const rows = items.filter((item) => group.statuses.includes(statusOf(item)));
             if (rows.length === 0) return null;
@@ -465,13 +482,8 @@ export default function ReadingShelfPanel({
           })}
         </div>
       </PanelFrame>
-      {/* Outside the frame on purpose: `empty` is exactly when a grown-up adds
-        * the first book (design §6), and PanelFrame renders children only in
-        * `ok`. A shelf that could not be READ still offers nothing — a damaged
-        * year of evidence gets no control that writes to it. */}
-      {onAdded && (state === 'ok' || state === 'empty') && (
-        <AddBookForLearner learnerId={learnerId} items={items} onAdded={onAdded} />
-      )}
+      {/* The empty shelf permits the first book. A failed read permits no writes. */}
+      {state === 'empty' && addBook}
     </>
   );
 }

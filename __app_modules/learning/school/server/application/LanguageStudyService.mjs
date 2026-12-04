@@ -369,6 +369,16 @@ export class SentenceLadderService {
 
     const chain = deviceChain.filter((rung) => !policy.chain || policy.chain.includes(rung));
 
+    // An empty device queue can mean missing hardware or nothing due yet.
+    // Course completion comes from credited work at the final assigned rung.
+    const requiredRungs = policy.chain ?? creditChain(null, corpus.languages);
+    const finalRung = requiredRungs.at(-1);
+    const finished = new Set(log.filter(event => event?.rung === finalRung && event.practice !== true)
+      .map(event => Number(event.seq)));
+    const assigned = policy.admission ?? [...corpus.index.keys()];
+    const courseComplete = assigned.length > 0 && assigned.every(seq => finished.has(seq));
+
+
     // The single most useful line to read when a child says "it didn't work":
     // which day they were served, how much was in it, what this device could
     // climb, and what today's credit needs that it could not. Shapes and
@@ -380,7 +390,7 @@ export class SentenceLadderService {
       dailyLimit: policy.dailyLimit,
       queueSize: queue.length,
       chain,
-      creditChain: policy.chain ?? creditChain(null, corpus.languages),
+      creditChain: requiredRungs,
       blockedRungs: missing,
       gate: gate.level,
       enrolled: !!policy.enrollment,
@@ -392,7 +402,8 @@ export class SentenceLadderService {
       day: progress.day,
       dailyLimit: policy.dailyLimit,
       chain,
-      creditChain: policy.chain ?? creditChain(null, corpus.languages),
+      creditChain: requiredRungs,
+      courseComplete,
       missingCreditRungs: missing,
       missingCreditNeeds: Object.fromEntries(needs.filter(([, need]) => need)),
       enrollment: policy.enrollment ? {

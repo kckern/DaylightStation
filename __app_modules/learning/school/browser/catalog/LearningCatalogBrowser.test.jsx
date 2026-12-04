@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import LearningCatalogBrowser from "./LearningCatalogBrowser.jsx";
-import { moduleLaunchAllowed } from "./certification.js";
 
 const learningCatalogs = vi.fn();
 const learningLesson = vi.fn();
@@ -28,6 +27,9 @@ const catalog = {
 };
 
 beforeEach(() => {
+  certification.mockReset().mockResolvedValue({ ok: true, data: [{
+    verdict: 'full', moduleVerdicts: ['check', 'gate'].map(moduleId => ({ moduleId, verdict: 'render' })),
+  }] });
   learningCatalogs.mockReset().mockResolvedValue({ ok: true, data: { schema: 'school.catalog-index/v1', catalogs: [catalog] } });
   learningLesson.mockReset().mockResolvedValue({ ok: true, data: {
     schema: 'school.learning-lesson/v1',
@@ -44,7 +46,7 @@ beforeEach(() => {
 describe('LearningCatalogBrowser', () => {
   it('walks Catalog → subject → course → unit → lesson and launches a hydrated module', async () => {
     const onLaunch = vi.fn();
-    render(<LearningCatalogBrowser onLaunch={onLaunch} />);
+    render(<LearningCatalogBrowser onLaunch={onLaunch} surfaceId="screen-test" />);
     for (const label of ['Core', 'Quantitative', 'Rates', 'Introduction', 'Unit rates']) {
       fireEvent.click(await screen.findByRole('button', { name: new RegExp(label, 'i') }));
     }
@@ -60,6 +62,38 @@ describe('LearningCatalogBrowser', () => {
       module: expect.objectContaining({ type: 'learning_probe' }),
       learning: expect.objectContaining({ courseId: 'rates', lessonId: 'unit-rate', conceptIds: ['unit-rate'] }),
     }));
+  });
+
+  it('shows the open lesson in the trail without offering it as a navigation action', async () => {
+    render(<LearningCatalogBrowser onLaunch={() => {}} />);
+    for (const label of ['Core', 'Quantitative', 'Rates', 'Introduction', 'Unit rates']) {
+      fireEvent.click(await screen.findByRole('button', { name: label }));
+    }
+    const trail = screen.getByRole('navigation', { name: 'Catalog location' });
+    expect(await screen.findByRole('heading', { name: 'Unit rates' })).toHaveAttribute('aria-current', 'page');
+    expect(trail).not.toHaveTextContent('Unit rates');
+    expect(screen.queryByRole('button', { name: 'Unit rates' })).toBeNull();
+  });
+
+  it('offers a retry when the catalog index fails to load', async () => {
+    learningCatalogs.mockResolvedValueOnce({ ok: false, status: 503, data: null });
+    render(<LearningCatalogBrowser onLaunch={() => {}} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('button', { name: 'Core' })).toBeInTheDocument();
+  });
+
+  it('retries the failed lesson in place and focuses the lesson heading on success', async () => {
+    learningLesson.mockRejectedValueOnce(new Error('Offline'));
+    render(<LearningCatalogBrowser onLaunch={() => {}} />);
+    for (const label of ['Core', 'Quantitative', 'Rates', 'Introduction', 'Unit rates']) {
+      fireEvent.click(await screen.findByRole('button', { name: label }));
+    }
+    const retry = await screen.findByRole('button', { name: 'Retry lesson' });
+    expect(retry).toHaveFocus();
+    expect(screen.getByRole('alert')).toHaveTextContent('Couldn’t open Unit rates.');
+    fireEvent.click(retry);
+    expect(await screen.findByRole('heading', { name: 'Unit rates' })).toHaveFocus();
+    expect(learningLesson.mock.calls[1]).toEqual(learningLesson.mock.calls[0]);
   });
 
   it('keeps browsing available when the Catalog is empty', async () => {
@@ -82,7 +116,7 @@ describe('LearningCatalogBrowser', () => {
       }] },
     } });
     const onLaunch = vi.fn();
-    render(<LearningCatalogBrowser onLaunch={onLaunch} />);
+    render(<LearningCatalogBrowser onLaunch={onLaunch} surfaceId="screen-test" />);
     for (const label of ['Core', 'Quantitative', 'Rates', 'Introduction', 'Unit rates']) {
       fireEvent.click(await screen.findByRole('button', { name: new RegExp(label, 'i') }));
     }
@@ -94,7 +128,7 @@ describe('LearningCatalogBrowser', () => {
 
   it('leaves passingPercent off the learning payload when the module has none', async () => {
     const onLaunch = vi.fn();
-    render(<LearningCatalogBrowser onLaunch={onLaunch} />);
+    render(<LearningCatalogBrowser onLaunch={onLaunch} surfaceId="screen-test" />);
     for (const label of ['Core', 'Quantitative', 'Rates', 'Introduction', 'Unit rates']) {
       fireEvent.click(await screen.findByRole('button', { name: new RegExp(label, 'i') }));
     }
@@ -130,6 +164,19 @@ function lessonPayload(lessonId, title) {
 }
 
 describe('LearningCatalogBrowser — certification request staleness', () => {
+  it('leaves the learner at the chosen breadcrumb when a departed lesson arrives late', async () => {
+    let resolveLesson;
+    learningLesson.mockImplementationOnce(() => new Promise((resolve) => { resolveLesson = resolve; }));
+    render(<LearningCatalogBrowser onLaunch={() => {}} />);
+    for (const label of ['Core', 'Quantitative', 'Rates', 'Introduction', 'Unit rates']) {
+      fireEvent.click(await screen.findByRole('button', { name: label }));
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Catalog' }));
+    await act(async () => resolveLesson(lessonPayload('unit-rate', 'Late lesson')));
+    expect(screen.getByRole('button', { name: 'Core' })).toBeInTheDocument();
+    expect(screen.queryByText('Late lesson')).toBeNull();
+  });
+
   it('drops a slower Lesson A certification response that resolves after Lesson B is already open', async () => {
     learningCatalogs.mockResolvedValue({ ok: true, data: { schema: 'school.catalog-index/v1', catalogs: [TWO_LESSON_CATALOG] } });
     learningLesson.mockImplementation(async (address) => (
@@ -168,8 +215,8 @@ describe('LearningCatalogBrowser — certification request staleness', () => {
     fireEvent.click(await screen.findByRole('button', { name: /^Lesson B$/ }));
     await screen.findByText('Check (Lesson B)');
     expect(certification).toHaveBeenCalledTimes(2);
-    // Lesson B's own (fast) response already landed: its badge shows Partial.
-    expect(await screen.findByText('Partial')).toBeInTheDocument();
+    // Lesson B's own (fast) response already landed: the activity stays unavailable.
+    expect(await screen.findByText('No activities can open on this screen.')).toBeInTheDocument();
 
     // NOW Lesson A's slower response resolves, well after Lesson B is open.
     // Wrapped in act + a macrotask tick so the resolved-promise chain (and,
@@ -187,12 +234,12 @@ describe('LearningCatalogBrowser — certification request staleness', () => {
 
     // Still Lesson B's own verdict — Lesson A's stale 'full'/'render' response
     // was dropped, not applied.
-    expect(screen.getByText('Partial')).toBeInTheDocument();
-    expect(screen.queryByText('Full')).toBeNull();
+    expect(screen.getByText('No activities can open on this screen.')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /Check \(Lesson B\)/ }));
-    const launch = onLaunch.mock.calls.at(-1)[0];
     // Lesson B's module is NOT launchable off Lesson A's leaked 'render' verdict.
-    expect(moduleLaunchAllowed(launch.certification, 'check')).toBe(false);
+    const unavailable = screen.getByRole('button', { name: /Check \(Lesson B\)/ });
+    expect(unavailable).toBeDisabled();
+    fireEvent.click(unavailable);
+    expect(onLaunch).not.toHaveBeenCalled();
   });
 });

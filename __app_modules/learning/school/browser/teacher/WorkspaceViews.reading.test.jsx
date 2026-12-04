@@ -81,7 +81,7 @@ describe('opening a reading from the shelf', () => {
     fireEvent.click(await screen.findByRole('button', { name: /^Open A Borrowed Title/ }));
     await waitFor(() => expect(teacherWorkspaceApi.readingDetail).toHaveBeenCalledWith('learner_a', 'rd_1', expect.anything()));
     expect(window.location.search).toBe('?reading=rd_1');
-    expect(await screen.findByRole('heading', { name: 'Identity', level: 3 })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Book details', level: 3 })).toBeTruthy();
   });
 
   it('a deep link opens the reading without a tap', async () => {
@@ -95,9 +95,9 @@ describe('opening a reading from the shelf', () => {
     window.history.replaceState({}, '', '/school/teacher/students/learner_a/reading?reading=rd_1');
     teacherWorkspaceApi.readingShelf.mockResolvedValue(ok(shelf()));
     mount();
-    fireEvent.click(await screen.findByRole('button', { name: 'Done' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Back to shelf' }));
     expect(window.location.search).toBe('');
-    expect(screen.queryByRole('heading', { name: 'Identity', level: 3 })).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Book details', level: 3 })).toBeNull();
   });
 
   it('judges a re-date on the window the DETAIL\u2019s own read carried', async () => {
@@ -130,7 +130,7 @@ describe('a shelf that cannot be read', () => {
     mount();
     await waitFor(() => expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy());
     expect(teacherWorkspaceApi.readingDetail).not.toHaveBeenCalled();
-    expect(screen.queryByRole('heading', { name: 'Danger', level: 3 })).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Move or remove', level: 3 })).toBeNull();
   });
 
   it('an empty shelf offers no detail either — there is no reading to correct', async () => {

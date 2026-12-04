@@ -50,7 +50,7 @@ export default function CardLadderHeader({
         <div className="wl-header__right">{right}</div>
         <p className="wl-header__round" aria-label="Progress">{trail.subLine}</p>
         {/* Dictation runs on separate time: no minutes bar (M8). */}
-        {!trail.dictation && <div className="wl-header__time" aria-hidden="true"><div style={{ transform: `scaleX(${timePct / 100})` }} /></div>}
+        {!trail.dictation && timePct !== null && <div className="wl-header__time" aria-hidden="true"><div style={{ transform: `scaleX(${timePct / 100})` }} /></div>}
       </header>
       <div className="wl-hint" aria-live="polite">
         {hint && <p key={hint.step} className={`wl-hint__text${hint.leaving ? ' is-leaving' : ''}`}>{hint.text}</p>}

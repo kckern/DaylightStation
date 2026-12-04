@@ -95,6 +95,7 @@ function dictationTrail(item) {
 
 export function stepTrail(progress, item = null) {
   if (item?.source === 'dictation') return dictationTrail(item);
+  if (item?.source === 'course-review' || progress?.phase === 'course-review') return { steps: [], current: null, subLine: 'Missed-skills review' };
   if (!progress) return { steps: [], current: null, subLine: '' };
   const current = currentStep(progress, item);
   const steps = [];

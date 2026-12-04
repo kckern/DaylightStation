@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import FlashcardItem from "./FlashcardItem.jsx";
 import ChoiceItem from "./ChoiceItem.jsx";
 import TypedItem from "./TypedItem.jsx";
-import SummaryItem, { MAX_CAPS, SETTLE_AFTER_MS } from "./SummaryItem.jsx";
+import SummaryItem, { MAX_CAPS } from "./SummaryItem.jsx";
 import { playClip } from "../cardLadderAudio.js";
 import { cardLadderLog } from "../cardLadderLog.js";
 import { modeForLanguage } from "../../../../ime/languages.js";
@@ -201,12 +201,23 @@ describe('TypedItem', () => {
     expect(onRespond).toHaveBeenCalledWith({ typed: '가위' });
   });
 
-  it('a copy mismatch keeps the on-screen Enter button visible for a retry', () => {
+  it('lets Enter finish IME composition before checking the answer', () => {
+    const onRespond = vi.fn();
+    render(<TypedItem item={{ id: 'compose', type: 'typed', word }} mode="copy" langs={langs} resolveAssetUrl={(id) => id} onRespond={onRespond} />);
+    const input = screen.getByRole('textbox');
+    fireEvent.change(input, { target: { value: '가위' } });
+    fireEvent.keyDown(input, { key: 'Enter', isComposing: true, keyCode: 229 });
+    expect(onRespond).not.toHaveBeenCalled();
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onRespond).toHaveBeenCalledWith({ typed: '가위' });
+  });
+
+  it('a copy mismatch keeps Check available for a retry', () => {
     const onRespond = vi.fn();
     render(<TypedItem item={{ id: 'c1', type: 'typed', word, assets: {} }} mode="copy" langs={langs} resolveAssetUrl={(x) => x} onRespond={onRespond} result={{ correct: false }} />);
     const input = screen.getByRole('textbox');
     fireEvent.change(input, { target: { value: '가위' } });
-    const button = screen.getByRole('button', { name: 'Enter' });
+    const button = screen.getByRole('button', { name: 'Check' });
     fireEvent.click(button);
     expect(onRespond).toHaveBeenCalledWith({ typed: '가위' });
   });
@@ -221,10 +232,11 @@ describe('TypedItem', () => {
 describe('TypedItem keypad toggle', () => {
   afterEach(() => { vi.useRealTimers(); });
 
-  it('shows a small icon-only keypad toggle (no text), closed by default', () => {
+  it('shows a labeled keypad toggle beside the answer field, closed by default', () => {
     render(<TypedItem item={{ id: 'k0', type: 'typed', task: '3.3', cue: { type: 'text', text: 'Scissors' }, assets: {} }} mode="graded" langs={langs} resolveAssetUrl={(x) => x} onRespond={() => {}} />);
     const toggle = screen.getByRole('button', { name: 'Show keypad' });
-    expect(toggle).toHaveTextContent(/^$/);
+    expect(toggle).toHaveTextContent('Show keypad');
+    expect(toggle.closest('.wl-typed__answer-row')).toContainElement(screen.getByRole('textbox'));
     expect(toggle.querySelector('svg, .school-icon, [class*="icon"]')).not.toBeNull();
     expect(screen.queryByTestId('jamo-keypad')).toBeNull();
   });
@@ -240,7 +252,7 @@ describe('TypedItem keypad toggle', () => {
 
   it('adds wl-typed--keypad to the item while the keypad is open, for the fit CSS (fix round 1)', () => {
     render(<TypedItem item={{ id: 'k1b', type: 'typed', task: '3.3', cue: { type: 'text', text: 'Scissors' }, assets: {} }} mode="graded" langs={langs} resolveAssetUrl={(x) => x} onRespond={() => {}} />);
-    const section = screen.getByRole('region', { name: 'Type the word' });
+    const section = screen.getByRole('region', { name: 'Type it in Korean' });
     expect(section.className).not.toMatch('wl-typed--keypad');
     fireEvent.click(screen.getByRole('button', { name: /^(show|hide) keypad$/i }));
     expect(section.className).toMatch('wl-typed--keypad');
@@ -417,14 +429,19 @@ describe('TypedItem — busy keeps the keypad, Show me', () => {
 });
 
 describe('SummaryItem', () => {
-  // Space/Enter during the cheer settles the card early; it never leaves.
-  const settle = () => act(() => { fireEvent.keyDown(window, { key: ' ' }); });
   afterEach(() => { vi.useRealTimers(); });
 
-  it('says what the child did today and leaves on Space once settled', () => {
+  it('shows the result and exit action as soon as the sitting ends', () => {
     const onExit = vi.fn();
     render(<SummaryItem item={{ quizzed: 5 }} onExit={onExit} />);
-    settle();
+    expect(screen.getByText('You practised 5 words')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Back to my day' }));
+    expect(onExit).toHaveBeenCalledOnce();
+  });
+
+  it('says what the child did today and leaves on Space', () => {
+    const onExit = vi.fn();
+    render(<SummaryItem item={{ quizzed: 5 }} onExit={onExit} />);
     expect(onExit).not.toHaveBeenCalled();
     expect(screen.getByText('You practised 5 words')).toBeInTheDocument();
     fireEvent.keyDown(window, { key: ' ' });
@@ -432,27 +449,16 @@ describe('SummaryItem', () => {
   });
   it('says one word, not one words', () => {
     render(<SummaryItem item={{ quizzed: 1 }} onExit={() => {}} />);
-    settle();
     expect(screen.getByText('You practised 1 word')).toBeInTheDocument();
   });
-  // 2026-09-30: finishing the day ended on a plain line and a Done button —
-  // "no ceremony, no celebration, no obvious call to action". The day ends on
-  // a card now: the learner's own language cheers them, then turns to English.
-  it('celebrates in the target language, and turns the card over to the anchor', () => {
-    vi.useFakeTimers();
+  it('shows the target-language cheer alongside the English acknowledgement', () => {
     render(<SummaryItem item={{ quizzed: 7 }} langs={{ target: 'ko', anchor: 'en' }} onExit={() => {}} />);
-    const card = screen.getByTestId('summary-card');
-    expect(within(card).getByText('잘했어요!')).toHaveAttribute('lang', 'ko');
-    expect(within(card).getByText('Great job!')).toBeInTheDocument();
-    expect(card).not.toHaveClass('is-flipped');
-    act(() => { vi.advanceTimersByTime(1500); });
-    expect(card).toHaveClass('is-flipped');
+    expect(screen.getByText('잘했어요!')).toHaveAttribute('lang', 'ko');
+    expect(screen.getByText('Great job!')).toHaveAttribute('lang', 'en');
   });
-  it('shows one plain English side, with no flip, for a language it has no cheer for', () => {
+  it('shows the English acknowledgement when no target-language cheer is available', () => {
     render(<SummaryItem item={{ quizzed: 7 }} langs={{ target: 'xx', anchor: 'en' }} onExit={() => {}} />);
-    const card = screen.getByTestId('summary-card');
-    expect(within(card).getByText('Great job!')).toBeInTheDocument();
-    expect(card.querySelector('.wl-card__side--down')).toBeNull();
+    expect(screen.getByTestId('summary-card')).toHaveTextContent(/^Great job!$/);
   });
   it('plays the success tone once when the day is done', () => {
     h.tones.length = 0;
@@ -461,47 +467,41 @@ describe('SummaryItem', () => {
     expect(h.tones).toEqual(['success']);
   });
   // 2026-11-30 (owner): closing by itself left the child on a blank page.
-  it('never closes by itself: after the cheer it settles into the result card and waits', () => {
+  it('keeps the result visible until the learner acts', () => {
     vi.useFakeTimers();
     const onExit = vi.fn();
     const shown = vi.spyOn(cardLadderLog, 'resultCardShown').mockImplementation(() => {});
     render(<SummaryItem item={{ quizzed: 7, learnMore: 2 }} onExit={onExit} onLearnMore={() => {}} onRespond={() => {}} />);
-    expect(screen.queryByTestId('result-card')).toBeNull();
-    act(() => { vi.advanceTimersByTime(SETTLE_AFTER_MS); });
     expect(screen.getByTestId('result-card')).toBeInTheDocument();
     act(() => { vi.advanceTimersByTime(60_000); });
     expect(onExit).not.toHaveBeenCalled();
     expect(shown).toHaveBeenCalledTimes(1);
     shown.mockRestore();
   });
-  it('the result: today counts, the time against the day, and each card that climbed as a key cap with its ticks', () => {
+  it('the result: today counts, the time against the day, and each card that climbed with its step count', () => {
     const item = { quizzed: 4, movedUp: [{ wordId: 'b', term: 'ㅂ', steps: 2 }, { wordId: 'j', term: 'ㅈ', steps: 1 }] };
     render(<SummaryItem item={item} langs={{ target: 'ko', anchor: 'en' }} progress={{ activeMs: 9 * 60000, capMs: 15 * 60000 }} onExit={() => {}} />);
-    settle();
     const card = screen.getByTestId('result-card');
     expect(within(card).getByText('Today counts')).toBeInTheDocument();
-    expect(within(card).getByLabelText('9 minutes of 15 today')).toBeInTheDocument();
+    expect(within(card).getByText(/practised$/, { selector: '.wl-dayresult__time' })).toHaveTextContent('9 min practised');
     const b = within(card).getByLabelText('ㅂ moved up 2 steps');
-    expect(b.querySelectorAll('.wl-trail__tick')).toHaveLength(2);
-    expect(within(card).getByLabelText('ㅈ moved up 1 step').querySelectorAll('.wl-trail__tick')).toHaveLength(1);
+    expect(b).toHaveTextContent('2 steps');
+    expect(within(card).getByLabelText('ㅈ moved up 1 step')).toHaveTextContent('1 step');
   });
   it('counts the caps past the row as +N, and leaves the row out when nothing climbed', () => {
     const many = Array.from({ length: MAX_CAPS + 3 }, (_, i) => ({ wordId: `w${i}`, term: `t${i}`, steps: 1 }));
     const r = render(<SummaryItem item={{ quizzed: 4, movedUp: many }} onExit={() => {}} />);
-    settle();
     // One row: MAX_CAPS - 1 caps and a cell counting the rest.
     expect(screen.getAllByText(/^t\d+$/)).toHaveLength(MAX_CAPS - 1);
     expect(screen.getByText('+4')).toBeInTheDocument();
     r.unmount();
     render(<SummaryItem item={{ quizzed: 4, movedUp: [] }} onExit={() => {}} />);
-    settle();
     expect(screen.queryByText('Moved up today')).toBeNull();
   });
   it('the one primary names the next item on the day; Practise more and Learn more words stay secondary', () => {
     const left = vi.spyOn(cardLadderLog, 'resultCardLeft').mockImplementation(() => {});
     const onExit = vi.fn();
     render(<SummaryItem item={{ quizzed: 7, learnMore: 2 }} next={{ state: 'next', label: 'Gratitude' }} onExit={onExit} onLearnMore={() => {}} onRespond={() => {}} />);
-    settle();
     const primary = screen.getByRole('button', { name: /Next: Gratitude/ });
     expect(primary).toHaveClass('ds-touch--primary');
     expect(screen.getAllByRole('button').filter((b) => b.classList.contains('ds-touch--primary'))).toHaveLength(1);
@@ -514,27 +514,23 @@ describe('SummaryItem', () => {
   });
   it('with nothing known to be next it says Back to my day, and All done when the day is done', () => {
     const r = render(<SummaryItem item={{ quizzed: 7 }} onExit={() => {}} />);
-    settle();
     expect(screen.getByRole('button', { name: /Back to my day/ })).toBeInTheDocument();
     expect(screen.queryByText('All done for today')).toBeNull();
     r.unmount();
     render(<SummaryItem item={{ quizzed: 7 }} next={{ state: 'all-done' }} onExit={() => {}} />);
-    settle();
     expect(screen.getByText('All done for today')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Back to my day/ })).toBeInTheDocument();
   });
   it('the dictation drill is a secondary choice on D; the day\'s way on stays the primary', () => {
     const onDictation = vi.fn();
     render(<SummaryItem item={{ quizzed: 7, learnMore: 2 }} onExit={() => {}} onLearnMore={() => {}} onRespond={() => {}} dictation={{ remaining: 2 }} onDictation={onDictation} />);
-    settle();
-    expect(screen.getByRole('button', { name: /Dictation: 2 words/ })).toHaveClass('ds-touch--secondary');
+    expect(screen.getByRole('button', { name: /Practise dictation · 2 words/ })).toHaveClass('ds-touch--secondary');
     expect(screen.getByRole('button', { name: /Back to my day/ })).toHaveClass('ds-touch--primary');
     fireEvent.keyDown(window, { key: 'd' });
     expect(onDictation).toHaveBeenCalledWith('summary');
   });
   it('says nothing about new words when none were held', () => {
     render(<SummaryItem item={{ quizzed: 5, newWordsHeld: false, learnMore: 2 }} onExit={() => {}} onLearnMore={() => {}} />);
-    settle();
     expect(screen.queryByText(/New words next time/)).toBeNull();
   });
 });

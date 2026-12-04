@@ -16,6 +16,7 @@ it('launches an available deck through onLaunch with drill mode + generic audien
   const onLaunch = vi.fn();
   render(<GeographyGrid onLaunch={onLaunch} />);
   const tile = await screen.findByRole('button', { name: /US State Locations/i });
+  expect(tile.closest('[data-layout=workspace]')).toBeInTheDocument();
   fireEvent.click(tile);
   expect(onLaunch).toHaveBeenCalledWith(
     { id: 'geo:us-state-locations', title: 'US State Locations', audience: 'generic' }, 'drill');
@@ -25,6 +26,7 @@ it('renders unavailable decks greyed and non-interactive', async () => {
   const onLaunch = vi.fn();
   render(<GeographyGrid onLaunch={onLaunch} />);
   const coming = await screen.findByText('Country Locations');
+  expect(screen.getByRole('region', { name: 'Coming soon' })).toContainElement(coming);
   fireEvent.click(coming);
   expect(onLaunch).not.toHaveBeenCalled();
 });

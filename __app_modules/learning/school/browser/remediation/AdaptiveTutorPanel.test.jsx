@@ -57,14 +57,21 @@ describe('AdaptiveTutorPanel', () => {
       } });
     render(<AdaptiveTutorPanel sessionId="rem-1" learnerId="kid-a" onExit={() => {}} />);
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Start tutoring' }));
+    const start = await screen.findByRole('button', { name: 'Start tutoring' });
+    expect(start.closest('[data-layout=workspace]')).toBeInTheDocument();
+    expect(start).toHaveClass('ds-touch--primary');
+    fireEvent.click(start);
     expect(await screen.findByText(/12 divided/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Stop tutoring' }).closest('footer'))
+      .toHaveTextContent('You can leave and pick up here later.');
     expect(actionMock).toHaveBeenNthCalledWith(1, 'rem-1', {
       learnerId: 'kid-a', clientSequence: 0, lastServerSequence: 0, action: 'start',
     });
 
     fireEvent.keyDown(window, { key: 'F2' });
     expect(await screen.findByText('Mastery reached')).toBeInTheDocument();
+    expect(screen.queryByText(/pick up here later/i)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Back to progress' })).toHaveClass('ds-touch--primary');
     expect(screen.getByText('Twelve divided by three is four.')).toBeInTheDocument();
     expect(actionMock).toHaveBeenNthCalledWith(2, 'rem-1', {
       learnerId: 'kid-a', clientSequence: 1, lastServerSequence: 1,
@@ -119,6 +126,6 @@ describe('AdaptiveTutorPanel', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Back to progress' }));
     expect(onExit).toHaveBeenCalledOnce();
     expect(actionMock).not.toHaveBeenCalled();
-    await waitFor(() => expect(screen.getByText(/does not discard your place/i)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/pick up here later/i)).toBeInTheDocument());
   });
 });

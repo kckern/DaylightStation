@@ -1,6 +1,5 @@
-import { TouchButton } from "../../../../../../../../frontend/src/lib/ui/index.js";
+import { SchoolButton } from "../../../../portal/SchoolButton.jsx";
 import Icon from "../../../../home/icons/Icon.jsx";
-import { FitText } from "../FitText.jsx";
 import { playClip } from "../cardLadderAudio.js";
 
 const CHEERS = ['Got it!', 'Nice!', 'Yes!'];
@@ -30,7 +29,7 @@ function kidReadable(reason) {
  *           test): YELLOW, "So close!", You typed <theirs>, It's spelled <the
  *           word>, Listen. Encouraging, but not credit.
  *   wrong   "Not quite" (red since 2026-11-20: a real miss), You typed <theirs, muted>, The answer
- *           <the correct word, large, in its own lang>, Listen (Tab).
+ *           <the correct word, large, in its own lang>, Listen (F2).
  *   right   a short cheer (Got it! / Nice! / Yes!), the word large, Listen;
  *           a near miss (score < 10) adds "Close! It's spelled:" so a typo is
  *           still corrected.
@@ -47,7 +46,7 @@ function kidReadable(reason) {
  * only, on the shared DS keyframes and motion tokens; reduced motion: none.
  */
 export default function ResultPanel({
-  itemId, correct, score = null, answer, answerLang, typed = null, reason = null, audio = null, audioKind = 'term', gaveUp = false, match = null, near = false,
+  itemId, correct, score = null, answer, answerLang, typed = null, chosen = null, reason = null, audio = null, audioKind = 'term', gaveUp = false, match = null, near = false,
 }) {
   const close = !correct && !gaveUp && near;
   const heading = correct ? cheerFor(itemId) : gaveUp ? "Here's the answer" : close ? 'So close!' : 'Not quite';
@@ -56,28 +55,33 @@ export default function ResultPanel({
     ? (OTHER_WORDING.has(match) ? 'Same meaning! This card says:' : match === 'other-form' ? 'Right word! This card has:' : nearMiss ? "Close! It's spelled:" : null)
     : gaveUp ? null : close ? "It's spelled:" : 'The answer';
   const note = kidReadable(reason);
+  const submitted = !correct && !gaveUp ? typed ?? chosen : null;
   const listen = audio
-    ? <TouchButton variant="secondary" keyHint="Tab" className="wl-result__listen" onClick={() => playClip(audio, audioKind)}><Icon name="volume" /> Listen</TouchButton>
+    ? <SchoolButton variant="secondary" density="compact" keyHint="F2" className="wl-result__listen" onClick={() => playClip(audio, audioKind)}><Icon name="volume" /> Listen</SchoolButton>
     : null;
   return (
     <section
-      className={`wl-result ${correct ? 'wl-result--right' : close ? 'wl-result--near' : 'wl-result--wrong'}`}
+      className={`wl-result ${correct ? 'wl-result--right' : gaveUp ? 'wl-result--revealed' : close ? 'wl-result--near' : 'wl-result--wrong'}`}
       data-testid="wl-result"
       role="status"
       aria-live="polite"
       aria-label={heading}
     >
-      <h3 className="wl-result__heading">{heading}</h3>
-      {!correct && !gaveUp && typed && (
-        <p className="wl-result__row">
-          <span className="wl-result__label">You typed</span>
-          <span className="wl-result__typed" lang={answerLang}>{typed}</span>
-        </p>
-      )}
-      <div className="wl-result__row wl-result__row--answer">
-        {label && <span className="wl-result__label">{label}</span>}
-        <div className="wl-result__answer" lang={answerLang}><FitText role="term" text={answer ?? ''} lang={answerLang} /></div>
+      <div className="wl-result__head">
+        <h3 className="wl-result__heading">{heading}</h3>
         {listen}
+      </div>
+      <div className="wl-result__comparison" data-paired={Boolean(submitted)}>
+        {submitted && (
+          <div className="wl-result__row">
+            <span className="wl-result__label">{typed ? 'You typed' : 'You chose'}</span>
+            <span className="wl-result__typed" lang={answerLang}>{submitted}</span>
+          </div>
+        )}
+        <div className="wl-result__row wl-result__row--answer">
+          {label && <span className="wl-result__label">{label}</span>}
+          <span className="wl-result__answer" lang={answerLang}>{answer ?? ''}</span>
+        </div>
       </div>
       {note && <p className="wl-result__note">{note}</p>}
     </section>

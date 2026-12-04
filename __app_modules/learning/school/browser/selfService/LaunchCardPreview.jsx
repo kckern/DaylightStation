@@ -26,24 +26,33 @@ import LaunchCard from "./LaunchCard.jsx";
 
 import { schoolLog } from "../schoolLog.js";
 
-const UNREACHABLE = 'The school computer is not answering the preview. Try again in a minute.';
+const UNREACHABLE = 'The school computer could not load this preview.';
+const EMPTY_CARD = { ok: false, preview: true, actions: [] };
 
 export default function LaunchCardPreview({ link, onExit }) {
   const schoolApi = useSchoolApi();
-  const [state, setState] = useState({ status: 'loading', card: null, sentence: null });
+  const [attempt, setAttempt] = useState(0);
+  const [result, setResult] = useState(null);
+  const state = result?.link === link && result.attempt === attempt ? result : { status: 'loading' };
 
   useEffect(() => {
-    let live = true;
-    setState({ status: 'loading', card: null, sentence: null });
+    const controller = new AbortController();
+    const commit = (next) => {
+      if (!controller.signal.aborted) setResult({ link, attempt, ...next });
+    };
+    const failed = (httpStatus) => {
+      if (controller.signal.aborted) return;
+      schoolLog.selfService('preview.unreachable', { httpStatus });
+      commit({ status: 'error', sentence: UNREACHABLE });
+    };
     (async () => {
-      const { ok, status, data } = await schoolApi.selfServicePreview(link);
-      if (!live) return;
+      const { ok, status, data } = await schoolApi.selfServicePreview(link, { signal: controller.signal });
+      if (controller.signal.aborted) return;
       // A non-2xx here is the BACKEND being unwell — an unreadable payload is a
       // 200 carrying its own sentence, exactly as a bad panel code is. The two
       // must not be shown with the same words.
       if (!ok || !data) {
-        schoolLog.selfService('preview.unreachable', { httpStatus: status });
-        setState({ status: 'error', card: null, sentence: UNREACHABLE });
+        failed(status);
         return;
       }
       schoolLog.selfService('preview.resolved', {
@@ -51,34 +60,26 @@ export default function LaunchCardPreview({ link, onExit }) {
         reason: data.reason ?? null,
         actions: Array.isArray(data.actions) ? data.actions.map((a) => a.kind) : [],
       });
-      setState({
+      commit({
         status: data.ok === true ? 'ready' : 'refused',
         card: data,
         sentence: data.sentence ?? null,
       });
-    })();
-    return () => { live = false; };
-  }, [link, schoolApi]);
-
-  if (state.status === 'loading') {
-    return (
-      <section className="school-selfservice-card is-loading" data-testid="selfservice-preview-loading">
-        <p role="status">Loading the preview…</p>
-      </section>
-    );
-  }
+    })().catch(() => failed(null));
+    return () => controller.abort();
+  }, [link, schoolApi, attempt]);
 
   // `view="sentence"` is the card's own never-dead-end shape: the message plus
   // a single Done. Reused rather than reinvented so a refused preview reads the
   // way a refused code reads.
   return (
     <LaunchCard
-      card={state.card ?? { ok: false, preview: true, actions: [] }}
+      card={state.card ?? EMPTY_CARD}
       preview
+      busy={state.status === 'loading'}
       view={state.status === 'ready' ? 'card' : 'sentence'}
       sentence={state.sentence}
-      onAction={() => {}}
-      onConfirm={() => {}}
+      onRetryPreview={state.status === 'error' ? () => setAttempt((value) => value + 1) : null}
       onExit={onExit}
     />
   );

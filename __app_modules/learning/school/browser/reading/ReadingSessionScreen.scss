@@ -20,36 +20,56 @@
 .reading-session {
   position: absolute;
   inset: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 2vh;
-  padding: 4vh 4vw;
-  box-sizing: border-box;
+  container: story-time / inline-size;
   font-family: 'Roboto Condensed', 'Helvetica Neue', sans-serif;
-  color: #f6f2e8;
-  background: radial-gradient(circle at 50% 35%, #24303f 0%, #131a24 70%);
-  text-align: center;
 
-  h1, h2, p, ul {
-    margin: 0;
-  }
+  h1, h2, p, ul { margin: 0; }
 }
-
-/* THE OPEN VIEW'S OWN COLUMN. It had no rule at all — a plain block div whose
-   spacing came entirely from its children's margins, which is why removing the
-   pips left the 7vh question resting directly on the lit case. The gap on
-   `.reading-session` belongs to the SCREEN's children, and this is one of them;
-   the prompt's own children were never gapped by anything.
-
-   It also pins the case's centring, which until now worked only as a side
-   effect of `align-items: center` two levels up. */
+.reading-session .reading-session__frame {
+  color: var(--ds-text-high);
+  background: var(--ds-background);
+}
+.reading-session .reading-session__frame > .school-activity__content {
+  gap: clamp(0.65rem, 2vmin, 1.25rem);
+}
+.reading-session-layer--notice {
+  pointer-events: none;
+  :is(.school-surface-theme, .school-surface) { background: transparent; }
+}
+.reading-session--idle .reading-session__frame {
+  background: transparent;
+  > .school-activity__content { justify-content: flex-start; align-items: flex-end; }
+}
+/* Keep the reader instruction visible while the history shelf scrolls. */
 .reading-session__prompt {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: minmax(0, min(28%, 10rem)) minmax(0, 1fr);
   align-items: center;
-  gap: 2vh;
+  gap: clamp(0.65rem, 3cqi, 2rem);
+  align-self: center;
+  padding: clamp(0.7rem, 2cqi, 1.4rem);
+  border: 1px solid var(--ds-border);
+  border-radius: 12px;
+  background: var(--ds-surface);
+
+  .reading-session__who { gap: 0.25rem; text-align: center; overflow-wrap: anywhere; }
+}
+.reading-session__prompt-copy { display: grid; gap: 0.4rem; }
+.reading-session__prompt-instruction {
+  color: var(--ds-text-high);
+  font-size: clamp(1rem, 3.6vmin, 1.6rem);
+  text-wrap: pretty;
+}
+.reading-session--open .reading-session__frame > .school-activity__content {
+  justify-content: flex-start;
+  scrollbar-gutter: stable both-edges;
+
+  &::-webkit-scrollbar { width: 0.5rem; }
+  &::-webkit-scrollbar-thumb {
+    border-radius: 999px;
+    background: var(--ds-text-mid);
+  }
+  @supports not selector(::-webkit-scrollbar) { scrollbar-color: var(--ds-text-mid) transparent; }
 }
 
 .reading-session__who {
@@ -92,7 +112,7 @@
    they are here. Read from a sofa, so: large. */
 /* Sized for this screen; the component itself carries no dimensions. */
 .reading-session__streak {
-  --streak-cell: 2.9vh;
+  --streak-cell: clamp(1.3rem, 4vmin, 1.9rem);
   --streak-gap: 0.5vh;
   margin-top: 1.4vh;
 }
@@ -131,106 +151,34 @@
    never reflow the shelf under a finger. */
 
 .reading-session__recent {
-  position: relative;
-  /* FIT THE BOOKS. At a fixed `min(80vw, 124vh)` the case was ~1339px on a
-     1920x1080 panel while three capped cards occupied ~620px centred in it —
-     over half the lit case empty. A case wider than the books standing in it
-     reads as a half-empty shelf, which is the opposite of what the shelf is
-     there to say; `fit-content` makes the case the width of its contents and
-     keeps the old figure as the ceiling for a long day. */
+  --story-tile: clamp(4.2rem, 16vmin, 7.5rem);
   width: fit-content;
-  max-width: min(80vw, 124vh);
-  /* A real bottom: with `0` a two-line title sat flush on the panel's edge. */
-  padding: 2vh 3vw 1.6vh;
-  border-radius: 1.5vh 1.5vh 0.6vh 0.6vh;
-  /* The case: a soft pool of light at the back, so the books sit IN something
-     rather than on top of a flat panel. */
-  background:
-    radial-gradient(120% 90% at 50% 8%, rgba(255, 212, 121, 0.10) 0%, rgba(255, 212, 121, 0) 60%),
-    linear-gradient(180deg, rgba(246, 242, 232, 0.09) 0%, rgba(246, 242, 232, 0.04) 100%);
-  color: rgba(246, 242, 232, 0.82);
-  text-align: left;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 0.85rem;
+  border: 1px solid var(--ds-border);
+  border-radius: 12px;
+  background: var(--ds-surface);
+  color: var(--ds-text-high);
 }
-
-.reading-session__recent-label {
-  display: block;
-  margin: 0 0 1.6vh;
-  font-size: 2.4vh;
-  text-transform: uppercase;
-  letter-spacing: 0.12em;
-  color: #ffd479;
-}
-
 .reading-session__recent-list {
   display: flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   justify-content: center;
   align-items: flex-start;
-  gap: 1.6vw;
+  gap: 0.55rem;
+  width: max-content;
+  max-width: 100%;
   list-style: none;
-  padding: 0 0 1vh;
+  padding: 0;
   margin: 0;
-  position: relative;
-
-  /* The caption zone under the plank, as a FIXED height. Every card reserves
-     exactly this much, which is what lets the plank be positioned off the
-     bottom edge with one number instead of measuring anything. Cards are all
-     one width and one aspect ratio, so the covers are all one height, so the
-     plank lands flush under every one of them. A title free to be one line or
-     three would put the shelf line at a different height under each book.
-
-     TITLE ONLY now: the day moved out of the card and became the group's
-     heading, so the zone lost a row. Left at the old 9.2vh the plank floated a
-     third of the way UP the covers — a stick through the middle of the shelf.
-
-     Stated as PARTS rather than one number, because the plank is positioned
-     off the same parts and the two drifted apart the first time this moved:
-     the title's own height, and the band above it the plank stands in. */
-  --title-h: 5.06vh;   /* 2 x 2.2vh x 1.15, matching the clamp below */
-  --plank-h: 2.2vh;
-  --plank-band: 3.8vh; /* the gap the plank occupies, with clearance either side */
-  --caption-h: calc(var(--title-h) + var(--plank-band));
-
-  /* THE PLANK. A lit front edge over a darker body reads as a board seen
-     slightly from above — the same trick the contact shadows below rely on.
-     `::after` rather than a real element so the markup stays a plain list. */
-  &::after {
-    content: '';
-    position: absolute;
-    /* The overhang stays INSIDE the day group now. At -3vw the plank ran past
-       its own group and straight through the divider into the next day. */
-    left: -0.9vw;
-    right: -0.9vw;
-    /* Centred in the band between the covers' bottom edge and the titles. Both
-       ends are derived, so a change to either part cannot leave the plank
-       lying across the words. */
-    bottom: calc(var(--title-h) + (var(--plank-band) - var(--plank-h)) / 2);
-    height: var(--plank-h);
-    border-radius: 0.3vh;
-    background:
-      linear-gradient(180deg,
-        rgba(255, 224, 168, 0.55) 0%,
-        rgba(146, 106, 62, 0.85) 22%,
-        rgba(74, 52, 30, 0.95) 100%);
-    box-shadow: 0 1.2vh 2.4vh rgba(0, 0, 0, 0.5);
-  }
 }
-
-/* THE CARD IS CAPPED, NOT STRETCHED.
-   A grid of `1fr` columns divides the shelf among however many books there are,
-   so three books each took a THIRD of a 1431px shelf — a 426px-wide, 639px-tall
-   card that pushed the shelf's bottom edge to y=1138 on a 1080 screen and
-   clipped it off the bottom. (Invisibly: `.reading-session` is `inset: 0`, so
-   there is no scrollbar to notice.)
-   A capped flex item can only ever shrink from the six-up size, so a short
-   shelf is a short shelf — centred, same-sized covers — and never a set of
-   posters. `1fr` here means "at most", never "at least". */
 .reading-session__recent-card {
-  flex: 0 1 clamp(9vh, 14vw, 19vh);
+  flex: 0 0 var(--story-tile);
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 0.8vh;
+  gap: 0.35rem;
   min-width: 0;
   text-align: center;
   position: relative;
@@ -292,25 +240,6 @@
   }
 }
 
-/* THE CONTACT SHADOW — the thing that actually sells "standing on a shelf".
-   A tight dark ellipse where the book meets the plank; without it the books
-   float and every other trick above is wasted. Sits between the book and the
-   plank, and is never interactive. */
-.reading-session__recent-cover::after {
-  content: '';
-  position: absolute;
-  left: 4%;
-  right: 4%;
-  /* Overlapping the plank's lit top edge, not floating above it. A contact
-     shadow that does not touch the surface sells nothing — it was the one
-     detail un-selling the shelf. */
-  bottom: calc(-1 * (var(--plank-band) - var(--plank-h)) / 2 - 0.3vh);
-  height: 0.9vh;
-  border-radius: 50%;
-  background: radial-gradient(50% 100% at 50% 0%, rgba(0, 0, 0, 0.7) 0%, rgba(0, 0, 0, 0) 75%);
-  pointer-events: none;
-}
-
 /* Standing in for a cover we do not have: a plain cloth-bound board, not a
    spinner. It is the resting state for a book with no artwork, so it must look
    like a book rather than like something still loading. */
@@ -352,7 +281,21 @@
    it glows from BEHIND the opening rather than pulsing the shape itself: a
    throb on the outline would read as a button demanding a press, which is the
    one thing this must never say. */
+.reading-session__slot-icon {
+  position: absolute;
+  inset: 0 0 auto;
+  height: var(--story-tile);
+  display: grid;
+  place-items: center;
+  color: var(--ds-text-high);
+  pointer-events: none;
+  .school-icon { display: flex; width: 45%; height: 45%; }
+  svg { width: 100%; height: 100%; }
+}
+
 .reading-session__slot--live .reading-session__slot-well {
+  outline: 1px dashed var(--ds-warning);
+  outline-offset: -2px;
   animation: reading-slot-breathe 2.4s ease-in-out infinite;
 }
 
@@ -436,21 +379,11 @@
   }
 }
 
-/* The caption floats BELOW the plank, so nothing overlaps the artwork and the
-   shelf line stays unbroken across the whole row. */
 .reading-session__recent-title {
   width: 100%;
-  margin-top: var(--plank-band);  /* clears the plank the books stand on */
-  font-size: 2.2vh;
-  line-height: 1.15;
-  /* EXACTLY two lines, always — clamped for long titles and reserved for short
-     ones. Unbounded lines made every card a different height, which moved the
-     shelf line under each book. */
-  height: var(--title-h);
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
+  font-size: clamp(0.85rem, 2.5vmin, 1.1rem);
+  line-height: 1.2;
+  overflow-wrap: anywhere;
 }
 
 /* ── The day partitions ────────────────────────────────────────────────────
@@ -461,7 +394,8 @@
   display: flex;
   align-items: flex-start;
   justify-content: center;
-  gap: 2.4vw;
+  gap: 0.85rem;
+  flex-wrap: wrap;
 }
 
 .reading-session__recent-day-group {
@@ -474,19 +408,18 @@
   /* The divider belongs BETWEEN groups, so the first one does not wear a rule
      with nothing on the other side of it. */
   & + & {
-    padding-left: 2.4vw;
+    padding-inline-start: 0.85rem;
     border-left: 1px solid rgba(246, 242, 232, 0.12);
   }
 }
 
 .reading-session__recent-day {
   margin: 0;
-  font-size: 1.9vh;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  font-size: clamp(0.9rem, 2.8vmin, 1.3rem);
   font-weight: 700;
-  color: rgba(246, 242, 232, 0.62);
+  color: var(--ds-text-mid);
 }
+.reading-session__recent-day-group[data-today='true'] .reading-session__recent-day { color: var(--ds-text-high); }
 
 /* "read it four times" — a favourite, in the sheet's one accent colour so it
    reads as a small badge of honour rather than as metadata. */
@@ -542,44 +475,56 @@
 /* ── The pick: cover, title, and the change-your-mind clock ─────────────── */
 
 .reading-session__pick {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   align-items: center;
-  gap: 2vh;
-  width: 100%;
+  gap: clamp(1rem, 4cqi, 3rem);
+  width: min(100%, 64rem);
+
+  &:has(.reading-session__cover) { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
+  &:not(:has(.reading-session__cover)) { max-width: 42rem; }
 }
 
 .reading-session__cover {
-  width: 34vh;
-  height: 34vh;
+  width: min(100%, clamp(8rem, 52vh, 24rem));
+  aspect-ratio: 1;
+  justify-self: center;
 
   img {
     width: 100%;
     height: 100%;
     object-fit: contain;
-    border-radius: 1vh;
-    box-shadow: 0 1.4vh 3vh rgba(0, 0, 0, 0.55);
+    border-radius: var(--ds-control-compact-radius);
   }
 }
 
-.reading-session__cover-blank {
-  width: 100%;
-  height: 100%;
-  border-radius: 1vh;
-  background: rgba(246, 242, 232, 0.12);
+.reading-session__pick-details {
+  display: grid;
+  gap: clamp(0.75rem, 3vmin, 1.75rem);
+  min-width: 0;
+  text-align: start;
+}
+
+.reading-session__pick-timing { display: grid; gap: 0.45rem; }
+.reading-session__start-label {
+  font-size: clamp(1rem, 3.5vmin, 1.55rem);
+  font-weight: 700;
+}
+.reading-session__pick-instruction {
+  color: var(--ds-text-high);
+  font-size: clamp(0.95rem, 3.3vmin, 1.5rem);
+  text-wrap: pretty;
 }
 
 .reading-session__title {
-  font-size: 6vh;
   font-weight: 700;
-  max-width: 80vw;
 }
 
 .reading-session__countdown {
-  width: 60vw;
-  height: 2.2vh;
-  border-radius: 1.1vh;
-  background: rgba(246, 242, 232, 0.18);
+  width: min(100%, 24rem);
+  height: clamp(0.35rem, 1.5vmin, 0.75rem);
+  border-radius: 999px;
+  background: var(--ds-surface-alt);
   overflow: hidden;
 }
 
@@ -588,7 +533,7 @@
   height: 100%;
   transform-origin: left center;
   border-radius: inherit;
-  background: #ffd479;
+  background: var(--ds-warning);
 }
 
 .reading-session__hint {
@@ -596,131 +541,146 @@
   color: rgba(246, 242, 232, 0.7);
 }
 
-/* ── Acknowledgements: a refusal, a fault, a read that did not save ─────── */
+/* Reader notices stay within the session frame and leave idle playback visible. */
+.reading-session .reading-session__notice {
+  display: grid;
+  gap: clamp(0.45rem, 1.8vmin, 1rem);
+  width: min(100%, 42rem);
+  padding: clamp(0.7rem, 2.6vmin, 1.2rem);
+  box-sizing: border-box;
+  border: 1px solid var(--ds-border);
+  border-inline-start: 4px solid var(--ds-text-mid);
+  border-radius: 12px;
+  background: var(--ds-surface);
+  color: var(--ds-text-high);
+  text-align: start;
 
-.reading-session__notice {
-  position: absolute;
-  top: 3vh;
-  left: 50%;
-  transform: translateX(-50%);
-  display: flex;
-  flex-direction: column;
-  gap: 0.4vh;
-  padding: 1.6vh 3vw;
-  border-radius: 1.2vh;
-  font-size: 3vh;
-  max-width: 80vw;
-
-  strong {
-    font-size: 3.6vh;
-  }
+  &--warn { border-inline-start-color: var(--ds-warning); }
+  &--error { border-inline-start-color: var(--ds-danger); }
 }
+.reading-session--open[data-notice='true'] {
+  .reading-session__frame > .school-activity__content { justify-content: safe center; }
+  .reading-session__recent { position: absolute; visibility: hidden; }
+}
+.reading-session__notice-copy {
+  display: grid;
+  gap: 0.3rem;
+  overflow-wrap: anywhere;
 
-/* A refusal's "try one of these" row: kid-sized covers, picked off a shelf by picture. */
-.reading-session__suggestions {
+  :is(h1, h2) { font-size: clamp(1.15rem, 4.5vmin, 2.15rem); line-height: 1.15; }
+  p { font-size: clamp(0.95rem, 3.5vmin, 1.45rem); }
+}
+.reading-session__notice .reading-session__suggestions {
   display: flex;
-  justify-content: center;
-  gap: 2.4vw;
-  margin: 1.6vh 0 0;
+  flex-wrap: wrap;
+  gap: clamp(0.5rem, 1.8vmin, 1rem);
   padding: 0;
   list-style: none;
 }
-
 .reading-session__suggestion {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 0.8vh;
-  width: 24vh;
+  display: grid;
+  align-content: start;
+  gap: 0.4rem;
+  flex: 0 1 clamp(4.6rem, 22vmin, 10rem);
+  min-width: 0;
 }
-
 .reading-session__suggestion-cover {
   position: relative;
-  width: 24vh;
-  height: 24vh;
-  border-radius: 1vh;
+  width: 100%;
+  aspect-ratio: 1;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-control-compact-radius);
+  box-sizing: border-box;
   overflow: hidden;
-  background: rgba(0, 0, 0, 0.25);
+  background: var(--ds-surface-alt);
 
-  img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    display: block;
-  }
+  img { display: block; width: 100%; height: 100%; object-fit: contain; }
 }
-
 .reading-session__suggestion-title {
-  font-size: 2.6vh;
-  line-height: 1.15;
-  text-align: center;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
+  font-size: clamp(0.85rem, 2.8vmin, 1.2rem);
+  line-height: 1.2;
+  overflow-wrap: anywhere;
 }
-
-/* Over playing content (the idle frame): half-size, so the story stays visible. */
-.reading-session__suggestions--compact {
-  gap: 1.4vw;
-  margin-top: 1vh;
-
-  .reading-session__suggestion {
-    width: 12vh;
-  }
-
-  .reading-session__suggestion-cover {
-    width: 12vh;
-    height: 12vh;
-  }
-
-  .reading-session__suggestion-title {
-    font-size: 1.8vh;
-  }
+.reading-session__suggestions--compact .reading-session__suggestion {
+  flex-basis: clamp(3.5rem, 11vmin, 5rem);
 }
-
-.reading-session__notice--warn {
-  background: #6b4d12;
-  color: #ffeec2;
+.reading-session--idle .reading-session__notice {
+  width: fit-content;
+  max-width: min(100%, 28rem);
+  gap: 0.45rem;
+  padding: 0.65rem 0.75rem;
 }
-
-.reading-session__notice--error {
-  background: #6b1f1f;
-  color: #ffdede;
-}
-
-.reading-session__celebrate .reading-session__ask {
-  font-size: 8vh;
-  color: #9ff2b0;
-}
-
-/**
- * D2 — the refusal that renders with NO session behind it, over content that is
- * still playing. The base rule paints an opaque full-screen ground, which here
- * would black out the very movie the refusal promises to leave alone. So the
- * idle shell is a transparent, click-through frame around one notice: the
- * child's tap is answered, and nobody else's film is interrupted to do it.
- */
-.reading-session--idle {
-  background: none;
-  pointer-events: none;
-}
+.reading-session--idle .reading-session__notice-copy h2 { font-size: clamp(1rem, 3.6vmin, 1.6rem); }
 
 /* ── The ceremony ──────────────────────────────────────────────────────────
    Both tiers, one layout. `book` is a beat and shows the cover that landed;
    `day` is the close and shows everything today, with the times. */
 
 .reading-session__ceremony {
+  display: grid;
+  justify-items: center;
+  gap: clamp(0.8rem, 2vmin, 1.25rem);
+}
+.reading-session__ceremony--day:has(.reading-session__completed-books):has(.reading-session__streak-section) {
+  grid-template-columns: minmax(0, auto) minmax(0, auto);
+  justify-content: center;
+  align-items: stretch;
+
+  > .reading-session__completion { grid-column: 1 / -1; }
+}
+.reading-session__completion {
   display: flex;
-  flex-direction: column;
   align-items: center;
-  gap: 1.4vh;
+  justify-content: center;
+  gap: clamp(0.75rem, 3cqi, 2rem);
+  text-align: start;
+  width: 100%;
+
+  .reading-session__who, .reading-session__book-done-cover { flex: none; }
+  .reading-session__who .piano-avatar { max-width: 5rem; max-height: 5rem; }
+}
+.reading-session__completion-copy {
+  display: grid;
+  justify-items: start;
+  gap: 0.35rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+
+  .reading-session__pips {
+    --pip-size: clamp(0.85rem, 3.4vmin, 1.6rem);
+    --pip-gap: clamp(0.25rem, 1vmin, 0.55rem);
+    --pip-ink: var(--ds-warning);
+    --pip-label-size: clamp(0.95rem, 3.2vmin, 1.35rem);
+    justify-content: start;
+    flex-wrap: wrap;
+  }
+  .reading-pip-extra { display: none; }
+}
+.reading-session__completion-name {
+  color: var(--ds-text-mid);
+  font-size: clamp(0.95rem, 3vmin, 1.3rem);
+  font-weight: 700;
+}
+.reading-session__completion-title { font-size: clamp(1rem, 3.7vmin, 1.75rem); }
+.reading-session__completed-books, .reading-session__streak-section {
+  display: grid;
+  justify-items: center;
+  gap: 0.65rem;
+  max-width: 100%;
+  padding: 0.65rem 0.85rem;
+  box-sizing: border-box;
+  border-radius: 12px;
+  border: 1px solid var(--ds-border);
+  background: var(--ds-surface);
+
+  h2 { font-size: clamp(1rem, 3vmin, 1.35rem); }
 }
 
 /* TODAY'S RECEIPT. Square sleeves again — the same objects the child picked —
    with the clock time each one finished beneath it. */
 .reading-session__done-books {
   display: flex;
+  flex-wrap: wrap;
   justify-content: center;
   align-items: flex-start;
   gap: 1.8vw;
@@ -754,52 +714,80 @@
 
 /* The clock times, in the pips' amber so they read as the same currency as
    everything else on this screen that counts. */
+.reading-session__done-title { font-size: clamp(0.8rem, 2.4vmin, 1rem); overflow-wrap: anywhere; }
+.reading-session__streak-section {
+  align-content: start;
+
+  .reading-session__streak { margin-top: 0; }
+}
 .reading-session__done-times {
-  font-size: 1.8vh;
+  font-size: clamp(0.8rem, 2.6vmin, 1.1rem);
   font-weight: 700;
   letter-spacing: 0.02em;
-  color: #ffd479;
+  color: var(--ds-warning);
   font-variant-numeric: tabular-nums;
 }
 
-/* ── Winding down ──────────────────────────────────────────────────────────
-   The day is done, nothing is queued, and the room is about to turn itself
-   off. It is a resting state, not an alert: the same countdown notation the
-   pick screen uses, because it means the same thing — you have a moment. */
+.reading-session__closing {
+  width: min(100%, 54rem);
+  box-sizing: border-box;
 
-.reading-session__winding-down {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2vh;
+  .reading-session__pick-timing { justify-self: stretch; width: 100%; margin-block-start: 0.3rem; }
+  .reading-session__countdown { width: 100%; }
+}
+.reading-session__closing-time {
+  color: var(--ds-text-mid);
+  font-size: clamp(0.95rem, 3.2vmin, 1.35rem);
+  font-variant-numeric: tabular-nums;
 }
 
-/* Twenty seconds, drawn. In CSS rather than driven from React: this bar has no
-   state anyone reads back, and a 20s rAF loop to animate a decoration would be
-   the one thing running on a screen that is about to switch off. */
-.reading-session__wind-bar {
-  width: min(46vw, 62vh);
-  height: 1.1vh;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.12);
-  overflow: hidden;
+.reading-session :is(.reading-session__ask, .reading-session__title, .reading-session__book-done-headline) {
+  font-size: clamp(1.55rem, 5.9vmin, 3.1rem);
+  line-height: 1.12;
+  overflow-wrap: anywhere;
 }
-
-.reading-session__wind-fill {
-  width: 100%;
-  height: 100%;
-  border-radius: inherit;
-  background: #ffd479;
-  transform-origin: 0 50%;
-  animation: reading-wind-down 20s linear forwards;
+.reading-session__prompt, .reading-session__ceremony {
+  width: min(100%, 68rem);
+  box-sizing: border-box;
 }
-
-@keyframes reading-wind-down {
-  from { transform: scaleX(1); }
-  to { transform: scaleX(0); }
+.reading-session .reading-session__who .piano-avatar {
+  width: clamp(3.5rem, 18vmin, 8rem);
+  height: clamp(3.5rem, 18vmin, 8rem);
 }
+.reading-session .reading-session__who .piano-avatar--fallback { font-size: clamp(1.2rem, 5vmin, 2.5rem); color: var(--ds-text-high); }
+.reading-session .reading-session__prompt .reading-session__who .piano-avatar {
+  width: clamp(2.6rem, 12vmin, 6rem);
+  height: clamp(2.6rem, 12vmin, 6rem);
+}
+.reading-session .reading-session__name { font-size: clamp(1.1rem, 3.8vmin, 1.75rem); }
+.reading-session .reading-session__hint { color: var(--ds-text-mid); font-size: clamp(0.9rem, 3.2vmin, 1.35rem); }
+.reading-session__book-done-cover { width: min(26vmin, 12rem, 100%); height: auto; aspect-ratio: 1; }
 
-/* A panel set to reduce motion still gets the state, just not the sweep. */
-@media (prefers-reduced-motion: reduce) {
-  .reading-session__wind-fill { animation: none; transform: scaleX(0.5); }
+@container story-time (max-width: 38rem) {
+  .reading-session__ceremony--day:has(.reading-session__completed-books):has(.reading-session__streak-section) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .reading-session__ceremony--day { gap: 0.6rem; }
+  .reading-session__streak-section .reading-session__streak { --streak-cell: 1.15rem; }
+  .reading-session__prompt .reading-session__who .piano-avatar {
+    width: clamp(2.6rem, 12cqi, 4rem);
+    height: clamp(2.6rem, 12cqi, 4rem);
+  }
+  .reading-session__prompt .reading-session__name { font-size: 0.9rem; text-align: center; }
+  .reading-session__prompt .reading-session__ask { font-size: clamp(1.1rem, 5cqi, 1.65rem); }
+  .reading-session__pick:has(.reading-session__cover) { grid-template-columns: minmax(0, 1fr); }
+  .reading-session__pick-details { justify-items: center; text-align: center; }
+  .reading-session__cover { width: min(100%, 40vmin); }
+  .reading-session__pick-timing { width: min(100%, 20rem); }
+  .reading-session__recent { width: 100%; max-width: 100%; box-sizing: border-box; padding: 0.7rem; }
+  .reading-session__recent-days { display: grid; gap: 0.6rem; }
+  .reading-session__recent-day-group + .reading-session__recent-day-group {
+    padding: 0.65rem 0 0;
+    border-inline-start: 0;
+    border-top: 1px solid var(--ds-border);
+  }
+  .reading-session__recent-list { width: 100%; }
+  .reading-session__recent-day { font-size: 0.85rem; }
+  .reading-session__done-book { width: min(17cqi, 5.25rem); }
+  .reading-session__done-times { font-size: 0.85rem; }
 }

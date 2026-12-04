@@ -32,8 +32,9 @@ import QRCode from 'qrcode';
 import { placeFragments } from "./layout.mjs";
 import {
   measureDocumentFragments, createMeasurementDocument, registerDocumentFonts,
-  MissingChoicesError, UnresolvedAssetError, curlyQuotes,
+  MissingChoicesError, UnresolvedAssetError, curlyQuotes, withScriptFont,
 } from "./measure.mjs";
+import { resolveVendorFont } from "./vendorFonts.mjs";
 import { documentPdfTheme } from "./documentPdfTheme.mjs";
 import { texToSvg as mathJaxTexToSvg } from "./mathSvg.mjs";
 import { drawFurniture, contentBox } from "./furniture.mjs";
@@ -195,6 +196,15 @@ export function createDocumentPdfRenderer({
     .font((theme.fonts[fontKey] ?? theme.fonts.regular).name)
     .fontSize(sizePt)
     .fillColor(theme.ink[inkKey]);
+
+  function setIdentityFont(out, text, font, sizePt, ink) {
+    const { font: preferred } = withScriptFont({ text, font });
+    const face = theme.fonts[preferred];
+    // Banner identity has historically been optional. Keep the sheet
+    // available in an installation missing its supplemental font assets.
+    const usePreferred = face && (face.root !== 'vendor' || !resolveVendorFont(face.file, vendorFontDir).missing);
+    return setFont(out, usePreferred ? preferred : font, sizePt, ink);
+  }
 
   /**
    * A cloze inline blank atom (spec §6.3): a superscript number at the
@@ -734,19 +744,26 @@ export function createDocumentPdfRenderer({
       if (!(node.showName || node.showDate)) return;
       const blank = BLANK_RULE.repeat(24);
       const drawField = (label, value, fieldXPt, width, align = 'left') => {
+        const text = String(value).replace(/\s+/g, ' ').trim();
         setFont(out, 'bold', metaSizePt, 'muted');
         const labelWidthPt = out.widthOfString(`${label} `);
-        setFont(out, 'regular', metaSizePt, 'muted');
-        const valueWidthPt = out.widthOfString(value);
-        const startXPt = align === 'right' && width
-          ? fieldXPt + width - labelWidthPt - valueWidthPt
-          : fieldXPt;
+        setIdentityFont(out, text, 'regular', metaSizePt, 'muted');
+        const valueWidthPt = out.widthOfString(text);
+        const valueLimitPt = width - labelWidthPt;
+        if (valueLimitPt <= 0) return;
+        const startXPt = align === 'right' ? fieldXPt + valueLimitPt - Math.min(valueWidthPt, valueLimitPt) : fieldXPt;
         setFont(out, 'bold', metaSizePt, 'muted');
         out.text(label, startXPt, metaY, { lineBreak: false });
-        setFont(out, 'regular', metaSizePt, 'muted');
-        out.text(value, startXPt + labelWidthPt, metaY, { lineBreak: false });
+        setIdentityFont(out, text, 'regular', metaSizePt, 'muted');
+        const options = valueWidthPt > valueLimitPt
+          ? { width: valueLimitPt, height: metaLeadingPt, ellipsis: true }
+          : { lineBreak: false };
+        out.text(text, startXPt + labelWidthPt, metaY, options);
       };
-      if (node.showName) drawField('Name:', node.studentName ?? blank, xPt);
+      if (node.showName) {
+        const nameWidthPt = node.widthPt - (node.showDate ? blankFieldPt + 12 : 0);
+        drawField('Name:', node.studentName ?? blank, xPt, nameWidthPt);
+      }
       if (node.showDate) {
         drawField('Date:', node.date ?? blank, xPt + node.widthPt - blankFieldPt, blankFieldPt, 'right');
       }
@@ -775,8 +792,17 @@ export function createDocumentPdfRenderer({
     const contentWidth = node.frame === 'double' ? node.widthPt - node.framePaddingPt * 2 : node.widthPt;
     if (node.frame === 'double') cursorY += node.framePaddingPt;
     if (node.showTitle) {
-      setFont(out, 'bold', titleSizePt);
-      out.text(node.title, contentX, cursorY, { width: contentWidth, align: 'center', lineBreak: false });
+      setIdentityFont(out, node.title, 'bold', titleSizePt);
+      const titleWidthPt = out.widthOfString(node.title);
+      const titleLine = { width: contentWidth, align: 'center' };
+      if (titleWidthPt > contentWidth) {
+        // The title's height is fixed in measurement. Fit it within that
+        // line so a long title cannot paint over the identity row or rule.
+        out.fontSize(titleSizePt * Math.max(0.8, contentWidth / titleWidthPt));
+        out.text(node.title, contentX, cursorY, { ...titleLine, height: titleLeadingPt, ellipsis: true });
+      } else {
+        out.text(node.title, contentX, cursorY, { ...titleLine, lineBreak: false });
+      }
       cursorY += titleLeadingPt;
     }
 
@@ -1021,6 +1047,25 @@ export function createDocumentPdfRenderer({
     );
   }
 
+  // Paint above the existing content margin so reprints keep the coordinates
+  // assigned by layout.mjs, including bubbles and QR codes.
+  function drawOmrContinuation(out, { title, studentName, xPt, widthPt }) {
+    const yPt = theme.page.marginPt - 28;
+    const line = { width: widthPt, height: 12, ellipsis: true };
+    const caption = title.replace(/\s+/g, ' ').trim();
+    const label = 'Continued';
+    setFont(out, 'regular', 9, 'muted');
+    const labelWidthPt = out.widthOfString(label);
+    out.text(label, xPt + widthPt - labelWidthPt, yPt, { lineBreak: false });
+    setIdentityFont(out, caption, 'bold', 10);
+    out.text(caption, xPt, yPt, { ...line, width: widthPt - labelWidthPt - 12 });
+    if (studentName) {
+      const name = studentName.replace(/\s+/g, ' ').trim();
+      setIdentityFont(out, name, 'regular', 9, 'muted');
+      out.text(name, xPt, yPt + 13, line);
+    }
+  }
+
   // ── answer key ────────────────────────────────────────────────────────
   function keyItemsFor(document, answers) {
     return collectQuestions(document.blocks)
@@ -1213,6 +1258,8 @@ export function createDocumentPdfRenderer({
 
       const marks = [];
       const codes = [];
+      const omrContinuation = !isAnswerKey && card === null && pages.length > 1
+        && fragments.some(fragment => fragment.nodes?.some(node => node.kind === 'omr' && node.layout !== 'compact'));
       pages.forEach((page, index) => {
         out.addPage();
         // Pagination belongs to layout.mjs alone. pdfkit otherwise spawns a
@@ -1227,6 +1274,14 @@ export function createDocumentPdfRenderer({
         // which side it's reserved from, which is exactly what `pageIndex`
         // resolves here.
         const pageLeftPt = furniture ? contentBox(theme, { ...furniture, pageIndex: index }).xPt : contentLeftPt;
+        if (index > 0 && omrContinuation) {
+          drawOmrContinuation(out, {
+            title: document.title || document.id,
+            studentName: document.header?.name === false ? null : studentName,
+            xPt: pageLeftPt,
+            widthPt: box?.widthPt ?? contentRightPt - contentLeftPt,
+          });
+        }
         for (const fragment of page.fragments) {
           drawFragment(out, fragment, {
             page: index + 1, marks, codes, leftPt: pageLeftPt, cardBacked: card !== null,

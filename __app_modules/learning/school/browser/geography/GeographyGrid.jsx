@@ -1,3 +1,4 @@
+import { SchoolActivityFrame } from '../portal/SchoolActivityFrame.jsx';
 import { useSchoolApi } from '../runtime/useSchoolApi.js';
 import { SchoolButton } from '../portal/SchoolButton.jsx';
 /** Topic grid for the geography section. Tiles come from GET /geography/decks;
@@ -18,9 +19,9 @@ const iconFor = (deckId) => {
 
 export default function GeographyGrid({ onLaunch }) {
   const schoolApi = useSchoolApi();
-  const { surfaceId, deviceId, resourceStore } = useSchoolSurface();
+  const { surfaceId, deviceId, resourceStore, provided } = useSchoolSurface();
   const resource = useSchoolResource({
-    key: [surfaceId, deviceId, 'geography', 'decks'], store: resourceStore,
+    key: [surfaceId, deviceId, 'geography', 'decks'], store: provided ? resourceStore : undefined,
     load: async () => {
       const result = await schoolApi.geoDecks();
       return result?.ok && !Array.isArray(result.data?.decks)
@@ -29,24 +30,36 @@ export default function GeographyGrid({ onLaunch }) {
     isEmpty: data => !data.decks.length,
   });
   const decks = resource.data?.decks ?? [];
-  if (resource.state === 'loading') return <div className="school-geo-grid" data-testid="geo-grid-loading">Loading…</div>;
-  if (resource.error) return <div className="school-geo-grid"><p role="alert">Couldn’t load geography decks.</p><SchoolButton onClick={resource.retry}>Try again</SchoolButton></div>;
+  const available = decks.filter(deck => deck.available);
+  const upcoming = decks.filter(deck => !deck.available);
 
   return (
-    <div className="school-geo-grid">
-      {decks.map((d) => (d.available ? (
-        <SchoolButton variant="plain" key={d.deckId} type="button" className="school-geo-tile"
-          onClick={() => onLaunch({ id: d.bankId, title: d.title, audience: 'generic' }, 'drill')}>
-          <Icon name={iconFor(d.deckId)} className="school-geo-tile__icon" />
-          <span className="school-geo-tile__label">{d.title}</span>
-        </SchoolButton>
-      ) : (
-        <div key={d.deckId} className="school-geo-tile school-geo-tile--soon" aria-disabled="true">
-          <Icon name={iconFor(d.deckId)} className="school-geo-tile__icon" />
-          <span className="school-geo-tile__label">{d.title}</span>
-          <span className="school-geo-tile__soon">Coming soon</span>
+    <SchoolActivityFrame className="school-geo-workspace" title="Geography practice">
+      {resource.state === 'loading' && <p role="status" data-testid="geo-grid-loading">Loading geography…</p>}
+      {resource.error && (
+        <div className="school-browse__inline-status">
+          <p role="alert">Couldn’t load geography decks.</p>
+          <SchoolButton variant="secondary" density="compact" onClick={resource.retry}>Try again</SchoolButton>
         </div>
-      )))}
-    </div>
+      )}
+      {resource.state === 'empty' && <p>No geography decks yet.</p>}
+      {available.length > 0 && (
+        <section className="school-geo-grid" aria-label="Available decks">
+          {available.map(deck => (
+            <SchoolButton variant="secondary" key={deck.deckId} className="school-geo-tile"
+              onClick={() => onLaunch({ id: deck.bankId, title: deck.title, audience: 'generic' }, 'drill')}>
+              <Icon name={iconFor(deck.deckId)} className="school-geo-tile__icon" />
+              <span>{deck.title}</span>
+            </SchoolButton>
+          ))}
+        </section>
+      )}
+      {upcoming.length > 0 && (
+        <section className="school-geo-upcoming" aria-label="Coming soon">
+          <h2>Coming soon</h2>
+          <ul>{upcoming.map(deck => <li key={deck.deckId}>{deck.title}</li>)}</ul>
+        </section>
+      )}
+    </SchoolActivityFrame>
   );
 }

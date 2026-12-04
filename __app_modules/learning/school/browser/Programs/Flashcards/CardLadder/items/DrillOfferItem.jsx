@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { TouchButton } from "../../../../../../../../frontend/src/lib/ui/index.js";
+import { SchoolButton } from "../../../../portal/SchoolButton.jsx";
 import Icon from "../../../../home/icons/Icon.jsx";
 import { FitText } from "../FitText.jsx";
 import { playClip } from "../cardLadderAudio.js";
@@ -20,17 +20,20 @@ export default function DrillOfferItem({ item, langs, resolveAssetUrl, onRespond
     onRespond({ drill: accepted ? 'yes' : 'no' });
   };
   const hear = () => audio && playClip(audio, 'term');
-  useCardLadderKeys({ 1: () => answer(true), 2: () => answer(false), tab: hear, h: hear });
+  useCardLadderKeys({ 1: () => answer(true), 2: () => answer(false), f2: hear, h: hear });
   return (
     <section className="wl-item wl-offer" aria-label="Tricky word">
-      <h2 className="wl-offer__title">This one&apos;s tricky — want to practise it?</h2>
+      <h2 className="wl-offer__title">Practise this word?</h2>
+      {item.drillStepCount > 0 && (
+        <p className="wl-offer__steps">{item.drillStepCount} practice {item.drillStepCount === 1 ? 'step' : 'steps'} for this word</p>
+      )}
       <div className="wl-prompt">
         <FitText role="term" text={word.term ?? ''} lang={langs.target} onFit={onLayout} />
       </div>
+      {audio && <SchoolButton variant="plain" density="compact" keyHint="F2" onClick={hear}><Icon name="volume" /> Hear it</SchoolButton>}
       <div className="wl-controls">
-        {audio && <TouchButton variant="secondary" keyHint="Tab" onClick={hear}><Icon name="volume" /> Hear it</TouchButton>}
-        <TouchButton variant="primary" keyHint="1" disabled={busy} onClick={() => answer(true)}>Practise</TouchButton>
-        <TouchButton variant="secondary" keyHint="2" disabled={busy} onClick={() => answer(false)}>Not now</TouchButton>
+        <SchoolButton className="wl-drill__forward" density="compact" keyHint="1" disabled={busy} onClick={() => answer(true)}>Practise</SchoolButton>
+        <SchoolButton variant="secondary" density="compact" keyHint="2" disabled={busy} onClick={() => answer(false)}>Not now</SchoolButton>
       </div>
     </section>
   );

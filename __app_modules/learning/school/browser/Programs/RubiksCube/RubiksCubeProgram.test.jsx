@@ -10,7 +10,7 @@ import { COLORS, FACES } from "../../../../../../__capabilities/gaming/portable/
 import { schoolApi } from "../../schoolApi.js";
 
 vi.mock("../../schoolApi.js", () => ({ schoolApi: {
-  rubiksCubePreview: vi.fn(), rubiksCubeOpen: vi.fn(), rubiksCubeTurn: vi.fn(), rubiksCubeRestart: vi.fn(), rubiksCubeDemo: vi.fn(), rubiksCubeHint: vi.fn(), rubiksCubeAnswer: vi.fn(),
+  rubiksCubePreview: vi.fn(), rubiksCubeOpen: vi.fn(), rubiksCubeTurn: vi.fn(), rubiksCubeRestart: vi.fn(), rubiksCubeDemo: vi.fn(), rubiksCubeHint: vi.fn(), rubiksCubeAnswer: vi.fn(), rubiksCubePhysicalImport: vi.fn(),
 } }));
 
 const cube = Object.fromEntries(FACES.map((face) => [face, Array(9).fill(COLORS[face])]));
@@ -44,7 +44,7 @@ describe('RubiksCubeProgram', () => {
   });
 
   it('sends a revision-guarded turn and exposes a reset for assigned work', async () => {
-    const lesson = { ...demo, id: 'turn-practice', title: 'Turn practice', kind: 'lesson', moves: undefined };
+    const lesson = { ...demo, id: 'turn-practice', title: 'Turn practice', kind: 'solve', moves: undefined };
     const assigned = { course: { title: 'Rubik’s Cube Foundations', units: [{ id: 'u', title: 'Know the cube', lessons: [{ id: lesson.id, title: lesson.title, kind: lesson.kind, unlocked: true, completed: false }] }] }, lesson, active: { ...active, lessonId: lesson.id }, progress: { completed: 0, total: 1, score: 0 } };
     schoolApi.rubiksCubeOpen.mockResolvedValue({ ok: true, data: assigned });
     schoolApi.rubiksCubeTurn.mockResolvedValue({ ok: true, data: assigned });
@@ -56,4 +56,15 @@ describe('RubiksCubeProgram', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Start over' }));
     await waitFor(() => expect(schoolApi.rubiksCubeRestart).toHaveBeenCalledWith(expect.objectContaining({ lessonId: 'turn-practice' })));
   });
+  it('keeps the lesson and shows entry confirmation after a physical import', async () => {
+    schoolApi.rubiksCubeOpen.mockResolvedValue({ ok: true, data: { course: { title: 'Rubik’s Cube Foundations', units: [] }, lesson: demo, active } });
+    schoolApi.rubiksCubePhysicalImport.mockResolvedValue({ ok: true, data: { ok: true, physical: { entered: true }, cube } });
+    render(<RubiksCubeProgram userId="learner3" cubeGrant="grant" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'My physical cube' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Check my cube' }));
+    expect(await screen.findByRole('button', { name: 'Make my paper plan' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Back to lesson' }));
+    expect(screen.getByRole('heading', { name: demo.title })).toBeInTheDocument();
+  });
+
 });

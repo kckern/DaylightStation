@@ -342,18 +342,16 @@ function buildCeremony(payload) {
       // Name the sheet: a card carries several, and "row 33" alone does not
       // say which paper to pick up.
       if (typeof payload.title === 'string' && payload.title.trim()) parts.push(`${payload.title.trim()}:`);
-      if (blanks) parts.push(`${blanks} ${blanks.startsWith('Rows') ? 'are' : 'is'} still empty.`);
-      if (doubles) {
-        parts.push(`${doubles} ${doubles.startsWith('Rows') ? 'have' : 'has'} more than one answer marked — erase the extra.`);
-      }
+      if (blanks) parts.push(`Fill in ${blanks.toLowerCase()}.`);
+      if (doubles) parts.push(`Erase extra marks in ${doubles.toLowerCase()}.`);
       // A payload with neither list must still speak. Silence is the exact
       // failure this case was added to end, so the generic sentence stands in
       // rather than the ceremony dropping out.
-      parts.push('Then scan again.');
       return {
         tone: 'error',
         title: 'Not finished yet',
         detail: parts.join(' '),
+        nextStep: 'Then scan again.',
         at,
       };
     }
@@ -494,7 +492,7 @@ function receiptPrinted(payload) {
  * @param {number} [opts.autoClearMs] - how long a ceremony stays on screen
  *   before it self-clears (~12s, per the brief). A new scan always replaces
  *   whatever is currently showing and restarts the clock.
- * @returns {{ current: {tone,title,detail,at,code?}|null, clear: () => void }}
+ * @returns {{ current: {tone,title,detail,at,code?,nextStep?}|null, clear: () => void }}
  */
 export function useScanCeremony({ autoClearMs = AUTO_CLEAR_MS, rosterIds = null, today = localStudyDay } = {}) {
   const [current, setCurrent] = useState(null);

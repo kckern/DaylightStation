@@ -297,10 +297,10 @@ describe('BankScreen tabs', () => {
 describe('BankScreen history table', () => {
   const rowsOf = (day) => within(day).getAllByTestId('bank-ledger-row');
 
-  it('has the four column headers, once', async () => {
+  it('has the five column headers, once', async () => {
     await renderScreen();
     const table = screen.getByTestId('bank-ledger');
-    expect([...table.querySelectorAll('thead th')].map((th) => th.textContent)).toEqual(['Time', 'Coin', 'Amount', 'Description', 'Balance']);
+    expect([...table.querySelectorAll('thead th')].map((th) => th.textContent)).toEqual(['Time', 'Description', 'Coin', 'Amount', 'Balance']);
     expect(table.querySelectorAll('thead')).toHaveLength(1);
   });
 
@@ -314,28 +314,28 @@ describe('BankScreen history table', () => {
     expect(rowsOf(days[2])).toHaveLength(1);
   });
 
-  it('each row: time, icon, signed amount, label, balance after', async () => {
+  it('each row: time, label, icon, signed amount, balance after', async () => {
     await renderScreen();
     const [today, yesterday, sunday] = screen.getAllByTestId('bank-ledger-day');
     const [earned, spent] = rowsOf(today);
-    expect(earned.querySelectorAll('td')[1].querySelector('svg.coin-icon')).toHaveAttribute('data-metal', 'silver');
-    expect(earned.querySelectorAll('td')[2]).toHaveTextContent('+2');
-    expect(earned.querySelectorAll('td')[2].querySelector('.is-plus')).not.toBeNull();
+    expect(earned.querySelectorAll('td')[2].querySelector('svg.coin-icon')).toHaveAttribute('data-metal', 'silver');
+    expect(earned.querySelectorAll('td')[3]).toHaveTextContent('+2');
+    expect(earned.querySelectorAll('td')[3].querySelector('.is-plus')).not.toBeNull();
     expect(earned.querySelectorAll('td')[0].textContent).toMatch(/\d:\d\d/);
-    expect(earned.querySelectorAll('td')[3].textContent).toBe('Math 4-02 passed');
+    expect(earned.querySelectorAll('td')[1].textContent).toBe('Math 4-02 passed');
     expect(earned.querySelectorAll('td')[4]).toHaveTextContent('7 silver');
-    expect(spent.querySelectorAll('td')[2]).toHaveTextContent('\u22123');
-    expect(spent.querySelectorAll('td')[2].querySelector('.is-minus')).not.toBeNull();
-    expect(spent.querySelectorAll('td')[3]).toHaveTextContent('early pass');
+    expect(spent.querySelectorAll('td')[3]).toHaveTextContent('\u22123');
+    expect(spent.querySelectorAll('td')[3].querySelector('.is-minus')).not.toBeNull();
+    expect(spent.querySelectorAll('td')[1]).toHaveTextContent('early pass');
     expect(spent.querySelectorAll('td')[4]).toHaveTextContent('5 silver');
     // A conversion shows both coins and both signed amounts.
     const [convert] = rowsOf(sunday);
     const cells = convert.querySelectorAll('td');
-    expect(cells[1].querySelector('svg[data-metal="silver"]')).not.toBeNull();
-    expect(cells[1].querySelector('svg[data-metal="gold"]')).not.toBeNull();
-    expect(cells[2]).toHaveTextContent('\u221212');
-    expect(cells[2]).toHaveTextContent('+12');
-    expect(cells[4]).toHaveTextContent('7 silver \u00b7 12 gold');
+    expect(cells[2].querySelector('svg[data-metal="silver"]')).not.toBeNull();
+    expect(cells[2].querySelector('svg[data-metal="gold"]')).not.toBeNull();
+    expect(cells[3]).toHaveTextContent('\u221212');
+    expect(cells[3]).toHaveTextContent('+12');
+    expect([...cells[4].children].map((balance) => balance.textContent)).toEqual(['7 silver', '12 gold']);
     expect(yesterday).toBeTruthy();
   });
 
@@ -345,7 +345,7 @@ describe('BankScreen history table', () => {
     const [row] = rowsOf(yesterday);
     expect(row).toHaveTextContent('Green day');
     expect(row.textContent).not.toMatch(/mystery-ref/);
-    expect(row.querySelectorAll('td')[3].textContent).toBe('Green day');
+    expect(row.querySelectorAll('td')[1].textContent).toBe('Green day');
   });
 
   it('shows no "not yet paid" panel and does not read the earnings roster: payouts land as they are earned', async () => {
@@ -362,7 +362,7 @@ describe('BankScreen history table', () => {
     }] })));
     await renderScreen();
     const [row] = rowsOf(screen.getAllByTestId('bank-ledger-day')[0]);
-    expect(row.querySelectorAll('td')[3].textContent).toBe('Korean \u00b7 Tuesday');
+    expect(row.querySelectorAll('td')[1].textContent).toBe('Korean \u00b7 Tuesday');
     expect(row.querySelector('.school-bank-ledger__detail')).toHaveTextContent('Tuesday');
   });
 

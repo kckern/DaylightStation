@@ -13,7 +13,7 @@ import { SchoolButton } from '../../portal/SchoolButton.jsx';
  * because the form itself is the empty-state affordance.
  */
 export default function PanelFrame({
-  title, state, retry, children,
+  title, state, retry, children, feedback, hideTitle = false,
   emptyCopy = 'Nothing here yet.',
   // The server's own sentence, where a panel has one. Default stays the
   // generic line: most reads cannot say more than that they failed.
@@ -24,7 +24,8 @@ export default function PanelFrame({
 }) {
   return (
     <section className="teacher-panel" data-state={state}>
-      <h2 className="teacher-panel__title">{title}</h2>
+      <h2 className={hideTitle ? 'teacher-visually-hidden' : 'teacher-panel__title'}>{title}</h2>
+      {feedback}
       {state === 'loading' && <LoadingState label={title} className="teacher-panel__skeleton" />}
       {state === 'error' && (
         <StateMessage state="error" role="alert" className="teacher-panel__error" title={errorCopy ?? <>Couldn&rsquo;t load {title}.</>}>

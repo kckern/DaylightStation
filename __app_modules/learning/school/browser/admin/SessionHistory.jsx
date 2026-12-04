@@ -1,5 +1,5 @@
 import { useSchoolAdminApi } from '../runtime/useSchoolFeatureApi.js';
-import { SchoolSurfaceProvider } from '../portal/SchoolSurface.jsx';
+import SchoolAdminFrame from './SchoolAdminFrame.jsx';
 /**
  * SessionHistory — what a learner has actually done, per unit, as threads.
  *
@@ -21,13 +21,12 @@ import { SchoolSurfaceProvider } from '../portal/SchoolSurface.jsx';
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Alert, Badge, Button, Card, Code, Divider, Group, Loader, Select, Stack, Text, Title,
+  Alert, Badge, Card, Code, Divider, Group, Loader, Select, Stack, Text,
 } from '@mantine/core';
 import getLogger from "../../../../../frontend/src/lib/logging/Logger.js";
 
 import { useRoster } from "./useRoster.js";
 import { deriveSession, buildThreads } from "./sessionLineage.js";
-import "./SchoolAdmin.scss";
 
 /** The session state machine, in words, with the colour a parent reads at a glance. */
 const STATES = {
@@ -59,6 +58,7 @@ export default function SessionHistory() {
   const { roster, error: rosterError, nameFor } = useRoster();
   const [learnerId, setLearnerId] = useState(null);
   const [threads, setThreads] = useState([]);
+  const [unitTitles, setUnitTitles] = useState({});
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [eventErrors, setEventErrors] = useState([]);
@@ -117,25 +117,21 @@ export default function SessionHistory() {
   }, [logger, schoolAdminApi]);
 
   useEffect(() => {
+    let live = true;
     logger.info('mounted', {});
-    return () => logger.info('unmounted', {});
-  }, [logger]);
+    schoolAdminApi.curriculumUnits().then((data) => {
+      if (live && Array.isArray(data?.units)) {
+        setUnitTitles(Object.fromEntries(data.units.filter((unit) => unit.title).map((unit) => [unit.unitId, unit.title])));
+      }
+    }).catch((err) => { if (live) logger.warn('curriculum-failed', { error: err.message }); });
+    return () => { live = false; logger.info('unmounted', {}); };
+  }, [logger, schoolAdminApi]);
 
   useEffect(() => { load(learnerId); }, [learnerId, load]);
 
   return (
-    <SchoolSurfaceProvider surfaceId="admin-history" density="compact"><Stack gap="md" p="md" className="school-admin">
-      <Group justify="space-between" align="flex-start" wrap="wrap">
-        <Stack gap={2}>
-          <Title order={3}>Work sessions</Title>
-          <Text size="sm" c="dimmed">
-            Every unit a learner has started. A unit that had to be done twice reads as one
-            thread.
-          </Text>
-        </Stack>
-        <Button variant="subtle" size="xs" onClick={() => load(learnerId)}>Refresh</Button>
-      </Group>
-
+    <SchoolAdminFrame section="sessions" title="Work sessions"
+      description="See what a learner did, including earlier attempts and retries." onRefresh={() => load(learnerId)} refreshing={loading}>
       {rosterError && (
         <Alert color="red" title="Could not load the household roster">{rosterError}</Alert>
       )}
@@ -147,7 +143,7 @@ export default function SessionHistory() {
         value={learnerId}
         onChange={setLearnerId}
         allowDeselect={false}
-        w={240}
+        w="min(100%, 280px)"
       />
 
       {error && (
@@ -179,7 +175,7 @@ export default function SessionHistory() {
         </Card>
       )}
 
-      <Stack gap="md">
+      <Stack gap="md" aria-label="Session history">
         {threads.map((chain) => {
           const head = chain[0];
           const last = chain[chain.length - 1];
@@ -187,7 +183,7 @@ export default function SessionHistory() {
             <Card withBorder padding="md" key={head.sessionId} data-testid="session-thread">
               <Group justify="space-between" align="flex-start" wrap="wrap">
                 <Group gap="xs" wrap="wrap">
-                  <Text fw={600}>{head.unitId || 'unknown unit'}</Text>
+                  <Text fw={600}>{unitTitles[head.unitId] ?? (head.unitId || 'Unknown lesson')}</Text>
                   {chain.length > 1 && (
                     <Badge color="orange" variant="light">
                       {chain.length} attempts
@@ -214,40 +210,46 @@ export default function SessionHistory() {
                         {stateOf(session.state).label}
                       </Badge>
                       {session.terminal && <Badge size="sm" color="gray" variant="outline">closed</Badge>}
+
+                    </Group>
+
+                    <Text size="sm" fw={700} mt={4}>
+                      {session.gradedPercent === null ? 'Awaiting a score' : `Score ${session.gradedPercent}%`}
+                    </Text>
+                    <details className="school-admin__session-details">
+                      <summary>Session details</summary>
                       <Code>{session.sessionId}</Code>
-                    </Group>
+                      <Group gap="sm" mt={4} wrap="wrap">
+                        <Text size="sm" c="dimmed">
+                          Issued:{' '}
+                          {session.issuedArtifacts.length
+                            ? session.issuedArtifacts.join(', ')
+                            : 'nothing yet'}
+                          {session.reprints > 0 && ` (reprinted ${session.reprints}×, same sheet)`}
+                        </Text>
+                        {session.attemptIds.length > 0 && (
+                          <Text size="sm" c="dimmed">Submission records: {session.attemptIds.length}</Text>
+                        )}
+                        {session.transport && (
+                          <Text size="sm" c="dimmed">Handed in: {session.transport}</Text>
+                        )}
+                      </Group>
 
-                    <Group gap="lg" mt={4} wrap="wrap">
-                      <Text size="sm" c="dimmed">
-                        Issued:{' '}
-                        {session.issuedArtifacts.length
-                          ? session.issuedArtifacts.join(', ')
-                          : 'nothing yet'}
-                        {session.reprints > 0 && ` (reprinted ${session.reprints}×, same sheet)`}
-                      </Text>
-                      <Text size="sm" c="dimmed">
-                        Attempts recorded: {session.attemptIds.length}
-                      </Text>
-                      <Text size="sm" c="dimmed">
-                        Score: {session.gradedPercent === null ? 'not graded' : `${session.gradedPercent}%`}
-                      </Text>
-                      {session.transport && (
-                        <Text size="sm" c="dimmed">Handed in: {session.transport}</Text>
+                      {session.remediationOf && (
+                        <Text size="sm" c="dimmed" mt={2}>
+                          Retry of {chain.some((prior) => prior.sessionId === session.remediationOf)
+                            ? `attempt ${chain.findIndex((prior) => prior.sessionId === session.remediationOf) + 1}`
+                            : <Code>{session.remediationOf}</Code>}
+                        </Text>
                       )}
-                    </Group>
-
-                    {session.remediationOf && (
-                      <Text size="sm" c="dimmed" mt={2}>
-                        Retry of <Code>{session.remediationOf}</Code>
-                      </Text>
-                    )}
-                    {session.remediationNewSessionId
-                      && !chain.some((s) => s.sessionId === session.remediationNewSessionId) && (
-                      <Text size="sm" c="orange" mt={2}>
-                        Opened a retry, <Code>{session.remediationNewSessionId}</Code>, which is not
-                        in this learner&apos;s list.
-                      </Text>
-                    )}
+                      {session.remediationNewSessionId
+                        && !chain.some((s) => s.sessionId === session.remediationNewSessionId) && (
+                        <Text size="sm" c="orange" mt={2}>
+                          Opened a retry, <Code>{session.remediationNewSessionId}</Code>, which is not
+                          in this learner&apos;s list.
+                        </Text>
+                      )}
+                    </details>
                     {session.lastFailure && (
                       <Text size="sm" c="red" mt={2}>
                         Failed at {session.lastFailure.stage}: {session.lastFailure.reason}
@@ -260,6 +262,6 @@ export default function SessionHistory() {
           );
         })}
       </Stack>
-    </Stack></SchoolSurfaceProvider>
+    </SchoolAdminFrame>
   );
 }

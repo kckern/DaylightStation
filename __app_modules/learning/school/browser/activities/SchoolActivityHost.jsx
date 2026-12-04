@@ -1,5 +1,6 @@
 import { SchoolActivityFrame } from '../portal/SchoolActivityFrame.jsx';
 import { SchoolButton } from '../portal/SchoolButton.jsx';
+import { useEffect, useRef } from 'react';
 import { activityFor } from './activityManifest.js';
 import QuizRunner from "../quiz/QuizRunner.jsx";
 import FlashcardRunner from "../flashcards/FlashcardRunner.jsx";
@@ -25,7 +26,7 @@ import LearningCatalogBrowser from "../catalog/LearningCatalogBrowser.jsx";
 import LearningContentReader from "../catalog/LearningContentReader.jsx";
 import LearningProbeRunner from "../probes/LearningProbeRunner.jsx";
 import BankScreen from "../bank/BankScreen.jsx";
-import { ReadalongPlaylistPlayer } from "../../../../../__capabilities/playback/browser/readalong.mjs";
+import SchoolReadalong from "../lesson/SchoolReadalong.jsx";
 
 export const ACTIVITY_RENDERERS = Object.freeze({
   'home': SchoolHome,
@@ -52,11 +53,27 @@ export const ACTIVITY_RENDERERS = Object.freeze({
   'economy-bank': BankScreen,
   'sentence-ladder': SentenceLadderProgram,
   'language-reels': LanguageReelsProgram,
-  'lesson-companion': ReadalongPlaylistPlayer
+  'lesson-companion': SchoolReadalong
 });
+
+export function UnavailableActivity({ title = 'Activity unavailable', returnLabel = 'Back', onReturn }) {
+  const headingRef = useRef(null);
+  useEffect(() => { headingRef.current?.focus(); }, []);
+  return (
+    <SchoolActivityFrame layout="focus">
+      <div className="school-unavailable-activity">
+        <h2 ref={headingRef} tabIndex={-1}>{title}</h2>
+        <p>This activity can’t open on this screen.</p>
+        {onReturn && <SchoolButton variant="secondary" density="compact" onClick={onReturn}>{returnLabel}</SchoolButton>}
+      </div>
+    </SchoolActivityFrame>
+  );
+}
+
 /** Frames compose existing learning adapters; they do not mint authority or credit. */
 export default function SchoolActivityHost({activityId,renderProps={}}) {
   const entry=activityFor(activityId), Renderer=ACTIVITY_RENDERERS[activityId];
-  if(!entry || !Renderer) return <section role="alert"><p>This activity is unavailable on this screen.</p>{renderProps.onExit && <SchoolButton onClick={renderProps.onExit}>Back</SchoolButton>}</section>;
+  if (!entry || !Renderer) return <UnavailableActivity title={entry?.label} onReturn={renderProps.onExit} />;
+  if (entry.ownsFrame) return <Renderer {...renderProps}/>;
   return <SchoolActivityFrame layout={entry.layout} className="school-activity--adapter"><Renderer {...renderProps}/></SchoolActivityFrame>;
 }

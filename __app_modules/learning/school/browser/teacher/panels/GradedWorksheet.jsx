@@ -60,7 +60,7 @@ function rowsFor(assignment, assessment) {
   }));
 }
 
-export default function GradedWorksheet({ assignment, assessment }) {
+export default function GradedWorksheet({ assignment, assessment, recorded = false }) {
   const rows = rowsFor(assignment, assessment);
   if (!rows.length) return null;
   // When nothing is graded the fact belongs to the worksheet, not to each of
@@ -95,7 +95,9 @@ export default function GradedWorksheet({ assignment, assessment }) {
             <div className="teacher-graded-q__result">
               {item ? <>
                 <span className="teacher-graded-q__given">{given ?? 'No recorded answer'}</span>
-                {verdict && <span className={`teacher-verdict teacher-verdict--${verdict}`}>{labelize(verdict)}</span>}
+                {verdict && <span className={`teacher-verdict teacher-verdict--${verdict}`}>
+                  {recorded ? `Recorded as ${labelize(verdict).toLowerCase()}` : labelize(verdict)}
+                </span>}
                 {wrong && expected && (
                   <small className="teacher-graded-q__expected">Correct answer: {expected}</small>
                 )}

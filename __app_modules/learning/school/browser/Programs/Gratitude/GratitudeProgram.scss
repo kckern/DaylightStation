@@ -1,10 +1,39 @@
-.gratitude-program { min-height: 100%; padding: 1.5rem 2.5rem; background: var(--ds-background); color: var(--ds-text-high); }
-.gratitude-program__header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
-.gratitude-program__learner { display: inline-flex; align-items: center; gap: 0.75rem; margin-inline-start: auto; font-size: 1.5rem; font-weight: 600; }
-.gratitude-program__learner .piano-avatar { inline-size: 3.5rem; block-size: 3.5rem; }
-.gratitude-program__message { max-width: 52rem; margin: 3rem auto; font-size: 1.6rem; line-height: 1.5; }
-.gratitude-program__first { color: var(--ds-text-mid); font-style: italic; margin: 0; }
-.gratitude-program__subject { font-size: 2.5rem; color: var(--ds-accent); }
-// Three classes so the round 56px shape wins over the house touch button's
-// min-height and padding in either density.
-.gratitude-program .gratitude-program__header .gratitude-program__close { display: inline-grid; place-items: center; inline-size: 3.5rem; block-size: 3.5rem; min-height: 0; padding: 0; border-radius: 999px; font-size: 1.75rem; color: var(--ds-text-high); }
+.gratitude-workspace { container: gratitude / inline-size; }
+
+.gratitude-workspace > :is(.school-activity__header, .school-activity__actions),
+.gratitude-program {
+  width: min(100%, 48rem);
+  margin-inline: auto;
+}
+
+.gratitude-workspace > .school-activity__content { flex: 0 1 auto; }
+.gratitude-program { display: grid; gap: 0.75rem; padding-block: 0.75rem; }
+.gratitude-program p { margin: 0; overflow-wrap: anywhere; }
+.gratitude-program__learner { display: inline-flex; align-items: center; gap: 0.5rem; font-weight: 700; }
+.gratitude-program__learner .piano-avatar { inline-size: 2.5rem; block-size: 2.5rem; }
+.gratitude-program__message { display: grid; justify-items: start; gap: 0.65rem; font-size: clamp(1rem, 2.5cqi, 1.35rem); line-height: 1.5; }
+.gratitude-program__message h2 { margin: 0; }
+.gratitude-program__first { color: var(--ds-text-high); font-style: italic; }
+.gratitude-program__subject { font-weight: 750; color: var(--ds-accent); }
+
+.gratitude-program .reflection-response { margin-top: 0; gap: 0.85rem; }
+.gratitude-program .reflection-response__prompt { font-size: clamp(1.35rem, 4cqi, 2rem); }
+.gratitude-program .reflection-response__field { box-sizing: border-box; min-width: 0; font-size: clamp(1rem, 3cqi, 1.45rem); }
+.gratitude-program .reflection-response:not([data-recording]) .lang-voice { display: none; }
+.gratitude-program .reflection-controls { flex-wrap: wrap; justify-content: flex-start; gap: 0.65rem; }
+@media (pointer: coarse) and (hover: none) {
+  .gratitude-program .ds-touch__key { display: none; }
+}
+
+.school-activity.gratitude-preschool-workspace { padding: 0; container: preschool-gratitude / inline-size; }
+@container preschool-gratitude (max-width: 36rem) {
+  .preschool-gratitude { padding: 0.85rem; }
+  .preschool-gratitude h2 { font-size: clamp(1.5rem, 6cqi, 2.25rem); }
+  .preschool-gratitude p { font-size: clamp(1rem, 4.5cqi, 1.5rem); }
+  .preschool-gratitude .preschool-gratitude__learner { font-size: 1.35rem; min-width: 0; overflow-wrap: anywhere; }
+  .preschool-gratitude .preschool-gratitude__learner .piano-avatar { inline-size: 3rem; block-size: 3rem; }
+  .preschool-gratitude__body { gap: 1rem; }
+  .preschool-gratitude__picture { font-size: 4rem; }
+  .preschool-gratitude .preschool-gratitude__mic { inline-size: 7rem; block-size: 7rem; font-size: 3.5rem; }
+  .preschool-gratitude .preschool-gratitude__choice { min-block-size: 4rem; padding: 0.65rem 1rem; font-size: 1.3rem; }
+}

@@ -8,8 +8,8 @@
  * from (subject › course) and nothing else, the unit leads the copy column, and
  * the lesson is named exactly once — as the heading a child came to read.
  */
-import { render, screen, within } from '@testing-library/react';
-import { describe, it, expect } from 'vitest';
+import { fireEvent, render, screen, within } from '@testing-library/react';
+import { describe, it, expect, vi } from 'vitest';
 import LaunchCard from "./LaunchCard.jsx";
 
 const noop = () => {};
@@ -247,11 +247,19 @@ describe('LaunchCard actions', () => {
   it('marks exactly one action primary so there is one obvious thing to press', () => {
     const { container } = renderCard(FULL_CARD);
 
-    const primaries = container.querySelectorAll('.school-selfservice-card__action.is-primary');
+    const primaries = container.querySelectorAll('.school-selfservice-card__action.ds-touch--primary');
     expect(primaries).toHaveLength(1);
     expect(primaries[0]).toHaveTextContent('Print my worksheet');
-    expect(container.querySelector('.school-selfservice-card__action.is-secondary'))
+    expect(container.querySelector('.school-selfservice-card__action.ds-touch--secondary'))
       .toHaveTextContent('Go back');
+  });
+
+  it('keeps the lesson action outside the scrolling progress detail', () => {
+    const { container } = renderCard(FULL_CARD);
+    const primary = screen.getByTestId('selfservice-action-print');
+    const progress = container.querySelector('.school-selfservice-card__progress');
+    expect(primary.closest('.school-activity__actions')).toBeInTheDocument();
+    expect(progress.closest('.school-activity__content')).toBeInTheDocument();
   });
 
   it('gives every action a mark, drawn as inline SVG rather than a glyph', () => {
@@ -340,4 +348,57 @@ it('shows the invalid worksheet reason on the tablet with a way back and no work
   expect(screen.getByText(message)).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Go back' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: /print|answer on/i })).toBeNull();
+});
+
+it('keeps the worksheet title and gives print confirmation explicit actions', () => {
+  const confirm = vi.fn();
+  render(<LaunchCard card={{ title: 'Fractions worksheet' }} view="confirm" onConfirm={confirm} />);
+  expect(screen.getByRole('heading', { name: 'Did it print?' })).toHaveFocus();
+  expect(screen.getByText('Fractions worksheet')).toBeInTheDocument();
+  expect(screen.queryByLabelText('School artwork')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'I have the page' }));
+  fireEvent.click(screen.getByRole('button', { name: 'No page came out' }));
+  expect(confirm.mock.calls).toEqual([[true], [false]]);
+});
+
+it('shows the time remaining and replaces the timer while checking print options', () => {
+  const card = { title: 'Fractions worksheet' };
+  const { rerender } = render(
+    <LaunchCard card={card} view="confirm" confirmRemainingMs={1000} confirmTotalMs={10000} />
+  );
+  expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuetext', 'Back to keypad in 1 second');
+  expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '10');
+
+  const confirm = vi.fn();
+  const noPage = screen.getByRole('button', { name: 'No page came out' });
+  noPage.focus();
+  rerender(<LaunchCard card={card} view="confirm" busy onConfirm={confirm} confirmRemainingMs={1000} confirmTotalMs={10000} />);
+  expect(screen.getByRole('status')).toHaveTextContent('Checking if you can print again…');
+  expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'I have the page' })).toHaveAttribute('aria-disabled', 'true');
+  expect(noPage).toHaveAttribute('aria-disabled', 'true');
+  expect(noPage).toHaveFocus();
+  fireEvent.click(noPage);
+  expect(confirm).not.toHaveBeenCalled();
+});
+
+it('shows every batch print disposition without calling queued worksheets printed', () => {
+  render(<LaunchCard card={{ bulk: true }} view="sentence" printResults={[
+    { subject: 'Math', title: 'Fractions', status: 'issued' },
+    { subject: 'Science', title: 'Observations', status: 'print_failed' },
+    { subject: 'History', status: 'debounced' },
+    { subject: 'Reading', status: 'already_done' },
+    { subject: 'Art', status: 'render_failed' },
+    { subject: 'Music', status: 'unavailable' },
+  ]} />);
+
+  expect(screen.getByRole('heading', { name: '3 worksheets couldn’t print' })).toHaveFocus();
+  expect(screen.getByText('Ask a grown-up for help.')).toBeInTheDocument();
+  expect(screen.getByText('Fractions').closest('li')).toHaveTextContent('Sent to printer');
+  expect(screen.getByText('Observations').closest('li')).toHaveTextContent('Could not print');
+  expect(screen.getByText('History').closest('li')).toHaveTextContent('Recently sent');
+  expect(screen.getByText('Reading').closest('li')).toHaveTextContent('Already finished');
+  expect(screen.getByText('Art').closest('li')).toHaveTextContent('Couldn’t prepare worksheet');
+  expect(screen.getByText('Music').closest('li')).toHaveTextContent('Worksheet unavailable');
+  expect(screen.getByRole('button', { name: 'Done' })).toBeEnabled();
 });

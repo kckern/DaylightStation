@@ -1,3 +1,4 @@
+import { SchoolActivityFrame } from '../../portal/SchoolActivityFrame.jsx';
 import { SchoolButton } from '../../portal/SchoolButton.jsx';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import useTakeRecorder from "../shared/useTakeRecorder.js";
@@ -12,7 +13,9 @@ const asList = (value) => Array.isArray(value) ? value : [];
 const source = (reel, key) => asList(reel?.authoring?.[key] ?? reel?.[key]);
 
 function Media({ src, video = false, onEnded, mediaRef, muted = false }) {
-  return <video ref={mediaRef} className={video ? 'language-reels__video' : 'language-reels__audio'} src={src} controls playsInline muted={muted} onEnded={onEnded} />;
+  return video
+    ? <video ref={mediaRef} className="language-reels__video" src={src} controls playsInline preload="metadata" muted={muted} onEnded={onEnded} aria-label="Reel video" />
+    : <audio ref={mediaRef} className="language-reels__audio" src={src} controls preload="metadata" onEnded={onEnded} aria-label="Reel audio" />;
 }
 
 function Assessment({ reel, mediaUrl, type, onDone, onAttempt, disabled = false }) {
@@ -43,12 +46,12 @@ function Assessment({ reel, mediaUrl, type, onDone, onAttempt, disabled = false 
   const line = asList(reel.transcript).find((cue) => cue.id === item.lineId);
   return <section className="language-reels__stage" aria-busy={pending}>
     <p className="language-reels__counter">{type === 'cloze' ? 'Line' : 'Question'} {index + 1} of {items.length}</p>
-    <h3 className="language-reels__prompt">{item.prompt ?? item.question}</h3>
+    <h2 className="language-reels__prompt">{item.prompt ?? item.question}</h2>
     {type === 'cloze' && line && <Media src={`${mediaUrl}#t=${line.startMs / 1000},${line.endMs / 1000}`} />}
-    <div className="language-reels__choices">{choices.map((choice) => <SchoolButton variant="plain" type="button" key={choice} disabled={pending || disabled || accepted || Boolean(failure)} className={`language-reels__choice ${answer === choice && !failure && !pending ? (wrong ? 'is-wrong' : 'is-right') : ''}`} onClick={() => select(choice)}>{choice}</SchoolButton>)}</div>
+    <div className="language-reels__choices">{choices.map((choice) => <SchoolButton variant="secondary" type="button" key={choice} disabled={pending || disabled || accepted || Boolean(failure)} className={`language-reels__choice ${answer === choice && !failure && !pending ? (wrong ? 'is-wrong' : 'is-right') : ''}`} onClick={() => select(choice)}>{choice}</SchoolButton>)}</div>
     {pending && <p role="status">Saving answer…</p>}
-    {failure && <div role="alert"><p>{failure}</p><SchoolButton variant="plain" type="button" className="lang-btn" disabled={pending || disabled} onClick={() => select(answer)}>Retry answer</SchoolButton></div>}
-    {wrong && !failure && <p className="language-reels__feedback">Not quite — listen again and try another answer.</p>}
+    {failure && <div role="alert"><p>{failure}</p><SchoolButton variant="plain" type="button" disabled={pending || disabled} onClick={() => select(answer)}>Retry answer</SchoolButton></div>}
+    {wrong && !failure && <p className="language-reels__feedback" role="status">{type === 'cloze' ? 'Not quite. Listen again and try another answer.' : 'Not quite. Try another answer.'}</p>}
   </section>;
 }
 
@@ -97,13 +100,46 @@ function Speaking({ reel, mediaUrl, onDone }) {
     };
     player.play().catch(() => setError('Playback needs a tap to start. Try again.'));
   };
-  return <section className="language-reels__stage"><p className="language-reels__prompt">{segment.prompt ?? segment.text}</p><p className="language-reels__hint">You may take up to {duration.toFixed(1)} seconds. This is participation, not pronunciation grading.</p><Media src={`${mediaUrl}#t=${segment.startMs / 1000},${segment.endMs / 1000}`} />
-    {!take && <SchoolButton variant="plain" type="button" className="lang-btn lang-btn--primary" disabled={opening || capture.phase === 'saving'} onClick={recording ? stop : begin}>{opening ? 'Opening microphone…' : recording ? 'Stop recording' : 'Record my line'}</SchoolButton>}
-    {recording && <p className="language-reels__recording">Recording…</p>}{take && <><audio ref={preview} controls src={take} /><video ref={scene} className="language-reels__video" src={mediaUrl} controls playsInline /><div className="language-reels__actions"><SchoolButton variant="plain" type="button" className="lang-btn" onClick={hearInScene}>Hear it in the scene</SchoolButton><SchoolButton variant="plain" type="button" className="lang-btn" onClick={() => { setTake(null); }}>Record again</SchoolButton><SchoolButton variant="plain" type="button" className="lang-btn lang-btn--primary" onClick={accept}>Use this take</SchoolButton></div></>}
-    {(error || capture.unavailable) && <p className="language-reels__feedback">{error ?? 'Microphone permission was not available. You can skip this optional step.'}</p>}<SchoolButton variant="plain" type="button" className="lang-btn" onClick={onDone}>Skip speaking for this reel</SchoolButton></section>;
+  return (
+    <section className="language-reels__stage">
+      <p className="language-reels__counter">Line {index + 1} of {segments.length}</p>
+      <h2 className="language-reels__prompt">{segment.prompt ?? segment.text}</h2>
+      {take ? <>
+        <div className="language-reels__recording-label">
+          Your recording
+          <audio ref={preview} className="language-reels__audio" controls src={take} aria-label="Your recording" />
+        </div>
+        <div className="language-reels__actions">
+          <SchoolButton variant="primary" onClick={accept}>Use this take</SchoolButton>
+          <SchoolButton variant="secondary" onClick={() => setTake(null)}>Record again</SchoolButton>
+        </div>
+        <details className="language-reels__scene-preview">
+          <summary>Scene preview</summary>
+          <video ref={scene} className="language-reels__video language-reels__video--preview" src={mediaUrl} controls playsInline aria-label="Original scene" />
+          <SchoolButton variant="secondary" onClick={hearInScene}>Hear it in the scene</SchoolButton>
+        </details>
+      </> : <>
+        <p className="language-reels__hint">Aim for {duration.toFixed(1)} seconds or less. Speaking practice is optional.</p>
+        <Media src={`${mediaUrl}#t=${segment.startMs / 1000},${segment.endMs / 1000}`} />
+        <SchoolButton variant="primary" disabled={opening || capture.phase === 'saving'} onClick={recording ? stop : begin}>
+          {opening ? 'Opening microphone…' : recording ? 'Stop recording' : 'Record my line'}
+        </SchoolButton>
+      </>}
+      {recording && <p className="language-reels__recording" role="status">Recording…</p>}
+      {(error || capture.unavailable) && <p className="language-reels__feedback" role="status">
+        {error ?? 'Microphone permission was not available. You can skip this optional step.'}
+      </p>}
+      <SchoolButton variant="plain" onClick={onDone}>Skip speaking</SchoolButton>
+    </section>
+  );
 }
 
-function StageNotice({ text, onDone }) { return <section className="language-reels__stage"><p>{text}</p><SchoolButton variant="plain" type="button" className="lang-btn lang-btn--primary" onClick={onDone}>Continue</SchoolButton></section>; }
+function StageNotice({ text, onDone }) {
+  return <section className="language-reels__stage">
+    <p>{text}</p>
+    <SchoolButton variant="primary" onClick={onDone}>Continue</SchoolButton>
+  </section>;
+}
 
 /** Standalone reel sequence; its session/grant never shares Sentence Ladder state. */
 export default function LanguageReelsProgram({ userId, reelId, reelGrant, onExit }) {
@@ -136,8 +172,17 @@ export default function LanguageReelsProgram({ userId, reelId, reelGrant, onExit
     } catch { if (run === generation.current) setError({ message: 'That step did not save. Try again.', operation: 'stage' }); }
     finally { if (run === generation.current) { stageBusy.current = false; setSaving(false); } }
   };
-  const exit = <SchoolButton variant="plain" type="button" className="lang-btn" onClick={onExit}>Exit reel</SchoolButton>;
-  if (!activity) return <div className={`lang-program ${error ? 'lang-program--error' : 'lang-program--loading'}`}>{error ? <><p role="alert">{error.message}</p>{!error.terminal && <SchoolButton variant="plain" type="button" className="lang-btn" onClick={load}>Try again</SchoolButton>}</> : <p role="status">Loading reel…</p>}{exit}</div>;
+  const exit = onExit && <SchoolButton variant="plain" onClick={onExit}>Exit reel</SchoolButton>;
+  if (!activity) return (
+    <SchoolActivityFrame title="Language Reels" className="language-reels-program" identity={exit}>
+      <section className="language-reels__stage">
+        {error ? <>
+          <p role="alert">{error.message}</p>
+          {!error.terminal && <SchoolButton variant="secondary" onClick={load}>Try again</SchoolButton>}
+        </> : <p role="status">Loading reel…</p>}
+      </section>
+    </SchoolActivityFrame>
+  );
   const reel = activity.reel; const cards = asList(reel.vocabulary);
   const recordAttempt = async (attempt) => {
     const run = generation.current;
@@ -148,12 +193,69 @@ export default function LanguageReelsProgram({ userId, reelId, reelGrant, onExit
     if (!result.ok || !saved || saved.type !== attempt.type || String(saved.itemId) !== String(attempt.itemId) || saved.answer !== attempt.answer || typeof saved.correct !== 'boolean') { schoolLog.answerError('reel-attempt-unrecorded', { reelId, type: attempt.type, itemId: attempt.itemId, status: result.status }); throw new Error('Answer was not acknowledged'); }
     return saved;
   };
+  const step = ORDER.indexOf(current) + 1;
   let body;
-  if (current === 'flashcards') { const item = cards[card]; body = <section className="language-reels__stage"><p className="language-reels__counter">Card {card + 1} of {cards.length}</p><h3 className="language-reels__term">{item.term}</h3>{revealed && <><p>{item.definition}</p><p className="language-reels__example">{item.example_ko}</p><p className="language-reels__hint">{item.example_en}</p></>}{!revealed ? <SchoolButton variant="plain" type="button" className="lang-btn lang-btn--primary" onClick={() => setRevealed(true)}>Reveal</SchoolButton> : <SchoolButton variant="plain" type="button" className="lang-btn lang-btn--primary" onClick={() => card + 1 === cards.length ? advance() : (setCard((n) => n + 1), setRevealed(false))}>{card + 1 === cards.length ? 'Start listening' : 'Next card'}</SchoolButton>}</section>; }
-  else if (current === 'listen' || current === 'watch') body = <section className="language-reels__stage"><p>{current === 'listen' ? 'Listen all the way through without looking at the video or transcript.' : 'Now watch the full scene.'}</p><Media src={activity.mediaUrl} video={current === 'watch'} onEnded={() => setMediaComplete(true)} /><SchoolButton variant="plain" type="button" className="lang-btn lang-btn--primary" disabled={!mediaComplete || saving} onClick={advance}>{mediaComplete ? 'Continue' : 'Finish the reel to continue'}</SchoolButton></section>;
-  else if (current === 'cloze') body = <Assessment key={current} type="cloze" reel={reel} mediaUrl={activity.mediaUrl} onDone={advance} onAttempt={recordAttempt} disabled={saving || error?.terminal} />;
-  else if (current === 'comprehension') body = <Assessment key={current} type="comprehension" reel={reel} onDone={advance} onAttempt={recordAttempt} disabled={saving || error?.terminal} />;
-  else if (current === 'speaking') body = <Speaking reel={reel} mediaUrl={activity.mediaUrl} onDone={advance} />;
-  else body = <section className="language-reels__stage"><p>Reel complete.</p><SchoolButton variant="plain" type="button" className="lang-btn lang-btn--primary" onClick={onExit}>Done</SchoolButton></section>;
-  return <div className="lang-program language-reels-program"><header className="lang-program__header"><div><span className="lang-program__eyebrow">Language Reel · {LABELS[current] ?? 'Complete'}</span><h2 className="lang-program__day">{reel.title}</h2></div>{exit}</header>{error && <div role="alert"><p>{error.message}</p>{!error.terminal && error.operation === 'stage' && <SchoolButton variant="plain" type="button" className="lang-btn" disabled={saving} onClick={advance}>Retry step</SchoolButton>}</div>}{saving && <p role="status">Saving step…</p>}{body}</div>;
+  let action;
+  if (current === 'flashcards') {
+    const item = cards[card];
+    if (!item) {
+      body = <StageNotice text="There are no preparation cards for this reel." onDone={advance} />;
+    } else {
+      body = <section className="language-reels__stage">
+        <p className="language-reels__counter">Card {card + 1} of {cards.length}</p>
+        <div className="language-reels__card">
+          <h2 className="language-reels__term">{item.term}</h2>
+          {revealed && <>
+            <p>{item.definition}</p>
+            {item.example_ko && <p className="language-reels__example">{item.example_ko}</p>}
+            {item.example_en && <p className="language-reels__hint">{item.example_en}</p>}
+          </>}
+        </div>
+      </section>;
+      action = !revealed
+        ? <SchoolButton variant="primary" onClick={() => setRevealed(true)}>Reveal meaning</SchoolButton>
+        : <SchoolButton variant="primary" disabled={saving} onClick={() => {
+          if (card + 1 === cards.length) advance();
+          else { setCard((n) => n + 1); setRevealed(false); }
+        }}>{card + 1 === cards.length ? 'Start listening' : 'Next card'}</SchoolButton>;
+    }
+  } else if (current === 'listen' || current === 'watch') {
+    const watch = current === 'watch';
+    body = <section className="language-reels__stage">
+      {!mediaComplete && <p>{watch ? 'Now watch the full scene.' : 'Press Play to listen to the full scene.'}</p>}
+      <Media key={current} src={activity.mediaUrl} video={watch} onEnded={() => setMediaComplete(true)} />
+      {!mediaComplete && <p className="language-reels__hint">Play to the end to continue.</p>}
+    </section>;
+    action = <SchoolButton variant={mediaComplete ? 'primary' : 'secondary'} disabled={!mediaComplete || saving} onClick={advance}>Continue</SchoolButton>;
+  } else if (current === 'cloze') {
+    body = <Assessment key={current} type="cloze" reel={reel} mediaUrl={activity.mediaUrl} onDone={advance} onAttempt={recordAttempt} disabled={saving || error?.terminal} />;
+  } else if (current === 'comprehension') {
+    body = <Assessment key={current} type="comprehension" reel={reel} onDone={advance} onAttempt={recordAttempt} disabled={saving || error?.terminal} />;
+  } else if (current === 'speaking') {
+    body = <Speaking reel={reel} mediaUrl={activity.mediaUrl} onDone={advance} />;
+  } else {
+    body = <section className="language-reels__stage"><h2>Reel complete</h2></section>;
+    action = onExit && <SchoolButton variant="primary" onClick={onExit}>Done</SchoolButton>;
+  }
+  return (
+    <SchoolActivityFrame
+      className="language-reels-program"
+      title={reel.title}
+      identity={current ? exit : null}
+      progress={current && (
+        <div className="language-reels__progress">
+          <span>Step {step} of {ORDER.length}</span>
+          <h2>{LABELS[current]}</h2>
+        </div>
+      )}
+      actions={error?.operation === 'stage' ? null : action}
+      feedback={saving ? 'Saving step…' : null}
+    >
+      {error && <div className="language-reels__error" role="alert">
+        <p>{error.message}</p>
+        {!error.terminal && error.operation === 'stage' && <SchoolButton variant="primary" disabled={saving} onClick={advance}>Retry step</SchoolButton>}
+      </div>}
+      {body}
+    </SchoolActivityFrame>
+  );
 }

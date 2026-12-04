@@ -1,44 +1,106 @@
-// Layout only — everything else is Mantine's. The capture pane is the one
-// place that needs real sizing: a worksheet PDF has to be readable inline, and
-// a receipt transcript has to keep its monospace column width.
 .school-virtual-console {
+  &__section-picker {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-inline-size: 0;
+    font-size: 0.875rem;
+    font-weight: 700;
+    select { min-inline-size: 0; min-block-size: 44px; }
+  }
+  &__question {
+    border: 1px solid var(--ds-border);
+    border-radius: 8px;
+    padding: 6px 8px;
+  }
+  &__choice .mantine-Chip-label {
+    min-block-size: var(--ds-control-compact-height);
+    min-inline-size: 38px;
+    justify-content: center;
+  }
+
+  &__submitted {
+    margin-block: 0;
+    padding-inline-start: 1.25rem;
+    font-size: 0.875rem;
+  }
+
+  &__question-heading, &__advance { flex-basis: 100%; }
+
+  .ds-touch[aria-pressed='true'] {
+    border-color: var(--ds-text-mid);
+    background: var(--ds-surface-alt);
+  }
+
+  &__scan-token {
+    max-inline-size: 100%;
+    overflow-wrap: anywhere;
+    text-align: start;
+  }
+
   &__scan-input {
-    min-width: 280px;
+    flex: 1 1 13rem;
+    min-inline-size: min(100%, 11rem);
   }
 
-  &__captures {
-    align-items: stretch;
-  }
+  &__capture-picker {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+    max-inline-size: 32rem;
+    font-size: 0.875rem;
+    font-weight: 700;
 
-  &__capture-list {
-    flex: 0 0 240px;
-    min-width: 240px;
+    select {
+      min-inline-size: 0;
+      min-block-size: 44px;
+      padding-inline-end: 24px;
+      text-overflow: ellipsis;
+    }
   }
 
   &__capture-preview {
-    flex: 1 1 auto;
-    min-width: 0;
+    display: grid;
+    gap: 8px;
+    min-inline-size: 0;
+    margin-block-start: 10px;
 
+    a {
+      width: fit-content;
+      color: var(--ds-text-high);
+      text-underline-offset: 0.2em;
+    }
     iframe {
       width: 100%;
-      height: 320px;
-      border: 1px solid var(--mantine-color-default-border);
-      border-radius: var(--mantine-radius-sm);
+      height: clamp(240px, 48vh, 510px);
+      border: 1px solid var(--ds-border);
+      border-radius: 8px;
       background: #fff;
     }
   }
 
   &__transcript {
     margin: 0;
-    max-height: 320px;
+    max-height: 340px;
     overflow: auto;
-    padding: 0.75rem;
-    border: 1px solid var(--mantine-color-default-border);
-    border-radius: var(--mantine-radius-sm);
+    padding: 10px 12px;
+    border: 1px solid var(--ds-border);
+    border-radius: 8px;
     font-family: var(--mantine-font-family-monospace);
-    font-size: 0.8rem;
+    font-size: 0.85rem;
     line-height: 1.4;
     white-space: pre-wrap;
-    word-break: break-word;
+    overflow-wrap: anywhere;
   }
+
+  &__dispatch {
+    padding: 8px 0;
+    border-block-end: 1px solid var(--ds-border);
+  }
+}
+
+.school-admin [id^='virtual-'] {
+  scroll-margin-block-start: 8px;
+  overflow-wrap: anywhere;
+  &:target { outline: 2px solid var(--ds-accent); outline-offset: -2px; }
 }

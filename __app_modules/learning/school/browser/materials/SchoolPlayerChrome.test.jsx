@@ -64,18 +64,12 @@ describe('SchoolPlayerChrome', () => {
     expect(screen.getByRole('button', { name: /^exit$/i })).toBeInTheDocument();
   });
 
-  it('a bar tap seeks proportionally to the click position', () => {
+  it('seeks through the labeled range control', () => {
     const onSeek = vi.fn();
-    const { container } = render(<SchoolPlayerChrome {...base} onSeek={onSeek} />);
-    const bar = container.querySelector('.school-chrome__bar');
-    bar.getBoundingClientRect = () => ({ left: 0, width: 100 });
-    // jsdom doesn't populate PointerEvent.clientX from init, so drive the
-    // handler with an explicit synthetic event to prove the seek math.
-    fireEvent.pointerDown(bar, { clientX: 50 });
-    // clientX may be 0 in jsdom → seek to 0; either way a valid seek fired.
-    expect(onSeek).toHaveBeenCalled();
-    const arg = onSeek.mock.calls[0][0];
-    expect(arg).toBeGreaterThanOrEqual(0);
-    expect(arg).toBeLessThanOrEqual(120);
+    render(<SchoolPlayerChrome {...base} onSeek={onSeek} />);
+    const slider = screen.getByRole('slider', { name: 'Playback position' });
+    expect(slider).toHaveAttribute('aria-valuetext', '0:30 of 2:00');
+    fireEvent.change(slider, { target: { value: '60' } });
+    expect(onSeek).toHaveBeenCalledWith(60);
   });
 });

@@ -54,9 +54,9 @@ describe('ReviewQueueView — "Can\'t mark this"', () => {
 
   it('says whose eyes the note is for once it is armed', () => {
     paint();
-    expect(noteBox().placeholder).toMatch(/optional/);
+    expect(noteBox().closest('label')).toHaveTextContent(/optional/);
     fireEvent.click(screen.getByRole('button', { name: /Can’t mark this/ }));
-    expect(noteBox().placeholder).toMatch(/User_4 will read this/);
+    expect(noteBox().closest('label')).toHaveTextContent(/User_4 will read this/);
   });
 
   it('sends verdict void WITH the note once one is written', async () => {

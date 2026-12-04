@@ -1,4 +1,6 @@
 import { useTeacherWorkspaceApi } from '../../runtime/useSchoolFeatureApi.js';
+import { SchoolDialog } from '../../portal/SchoolDialogFrame.jsx';
+import { SchoolActivityFrame } from '../../portal/SchoolActivityFrame.jsx';
 import { SchoolButton } from '../../portal/SchoolButton.jsx';
 /**
  * LogBookSheet — "this book, these kids, today" (quick-log design, 2026-10-20).
@@ -34,7 +36,7 @@ import { SchoolButton } from '../../portal/SchoolButton.jsx';
  *   finished (✓, nothing sent) or changed under us (said, nothing sent).
  * - a child already ✓ is never sent again.
  */
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useBarcodeScanner } from "../../../../../../frontend/src/lib/camera/useBarcodeScanner.js";
 import ProfileAvatar from "../../../../../../frontend/src/lib/identity/ProfileAvatar.jsx";
 
@@ -97,6 +99,16 @@ const isUnknown = (outcome) => !outcome.ok && !outcome.skipped
 /** Step 1: the camera, with the typed number always one tap away. */
 function ScanStep({ onNumber }) {
   const videoRef = useRef(null);
+  const isbnRef = useRef(null);
+  const typeButtonRef = useRef(null);
+  const changingInput = useRef(false);
+  const setTypeButton = useCallback((button) => {
+    const previous = typeButtonRef.current;
+    if (!button && previous && previous === previous.ownerDocument.activeElement) {
+      changingInput.current = true;
+    }
+    typeButtonRef.current = button;
+  }, []);
   const [typing, setTyping] = useState(false);
   const [typed, setTyped] = useState('');
   const [hint, setHint] = useState(null);
@@ -120,43 +132,61 @@ function ScanStep({ onNumber }) {
   });
   const denied = cameraState === 'denied';
   const manual = typing || denied;
+  useEffect(() => {
+    if (!changingInput.current) return;
+    changingInput.current = false;
+    (manual ? isbnRef : typeButtonRef).current?.focus();
+  }, [manual]);
+
+  const switchInput = (type) => {
+    changingInput.current = true;
+    setTyping(type);
+    setHint(null);
+  };
+
   const live = checkIsbn(typed);
   const final = checkIsbn(typed, { submit: true });
 
   return (
     <section className="teacher-logbook__scan" aria-label="Scan the book">
-      {!manual && <video ref={videoRef} className="teacher-logbook__video" muted playsInline aria-label="Camera" />}
-      {denied && (
-        <p className="teacher-logbook__note">The camera isn’t available. Type the number under the barcode.</p>
+      {!typing && (
+        <p className="teacher-logbook__note" role="status">
+          {denied ? 'The camera isn’t available. Type the number under the barcode.'
+            : cameraState === 'live' ? 'Hold the book barcode in view.' : 'Opening the camera…'}
+        </p>
       )}
+      {!manual && <>
+        <SchoolButton ref={setTypeButton} variant="secondary" density="compact" type="button"
+          className="teacher-logbook__manual-toggle" onClick={() => switchInput(true)}>
+          Type the number
+        </SchoolButton>
+        <video ref={videoRef} className="teacher-logbook__video" muted playsInline aria-label="Camera" />
+      </>}
       {hint && <p className="teacher-logbook__note" role="alert">{hint}</p>}
       {manual ? (
         <>
           <div className="teacher-logbook__field">
             <label htmlFor="log-book-isbn">ISBN</label>
             <input
+              ref={isbnRef}
               id="log-book-isbn"
               inputMode="numeric"
               autoComplete="off"
               value={typed}
               onChange={(event) => { setTyped(event.target.value); setHint(null); }}
             />
-            <SchoolButton variant="plain" type="button" disabled={final.state !== 'valid'} onClick={() => accept(typed, 'typed')}>
+            <SchoolButton variant="primary" type="button" disabled={final.state !== 'valid'} onClick={() => accept(typed, 'typed')}>
               Use this number
             </SchoolButton>
           </div>
           {hintFor(live) && <p className="teacher-logbook__note">{hintFor(live)}</p>}
           {!denied && (
-            <SchoolButton variant="plain" type="button" className="teacher-logbook__link" onClick={() => { setTyping(false); setHint(null); }}>
+            <SchoolButton variant="plain" type="button" className="teacher-logbook__link" onClick={() => switchInput(false)}>
               Use the camera
             </SchoolButton>
           )}
         </>
-      ) : (
-        <SchoolButton variant="plain" type="button" className="teacher-logbook__link" onClick={() => { setTyping(true); setHint(null); }}>
-          Type the number
-        </SchoolButton>
-      )}
+      ) : null}
     </section>
   );
 }
@@ -190,15 +220,17 @@ function BookCard({ isbn, facts }) {
       <div>
         <strong>{shown.title}</strong>
         {shown.author && <span>{shown.author}</span>}
-        {pages && <span>{pages}</span>}
-        <small>ISBN {isbn}</small>
+        <small>
+          {pages && <>{pages} <span aria-hidden="true">·</span>{' '}</>}
+          <span className="teacher-logbook__isbn">ISBN {isbn}</span>
+        </small>
       </div>
     </div>
   );
 }
 
 /** Steps 2 and 3 for one book. Remounted per book (see the module note). */
-function BookStep({ isbn, onAnother, onSaving }) {
+function BookStep({ isbn, onAnother, onSaving, renderFrame }) {
   const teacherWorkspaceApi = useTeacherWorkspaceApi();
   const { currentTeacher, openPicker } = useTeacherProfile();
   const { run, errors } = useTeacherWrite({ panel: PANEL });
@@ -368,9 +400,53 @@ function BookStep({ isbn, onAnother, onSaving }) {
     results[reader.learnerId] && RESULT[results[reader.learnerId].state]?.word,
   ].filter(Boolean).join(', ');
 
-  return (
+  const anotherRef = useRef(null);
+  const resultRef = useRef(null);
+  useEffect(() => {
+    if (allSaved && !saving) {
+      resultRef.current?.parentElement?.scrollTo?.({ top: 0 });
+      anotherRef.current?.focus();
+    }
+  }, [allSaved, saving]);
+
+  const actions = facts.readersStatus === 'ok' && (
+    <>
+      {!allSaved && (
+        <>
+          {chosen.length > 0 && (
+            <p className="teacher-logbook__target">{chosen.length === 1 ? chosen[0].name : `${chosen.length} selected readers`}</p>
+          )}
+          <SchoolButton variant="primary" type="button" disabled={!canSave}
+            onClick={() => save(chosen.map((reader) => reader.learnerId))}>Save</SchoolButton>
+        </>
+      )}
+      {anyResult && (
+        <SchoolButton ref={anotherRef} variant={allSaved ? 'primary' : 'secondary'} type="button" disabled={saving} onClick={onAnother}>Log another book</SchoolButton>
+      )}
+    </>
+  );
+
+  const resultSummary = anyResult && (
+    <p ref={resultRef} className="teacher-logbook__summary" data-complete={allSaved} role="status" aria-label="Reading log results">
+      {allSaved && 'Logged for '}
+      {listed.map((reader, index) => {
+        const shown = RESULT[results[reader.learnerId]?.state];
+        return (
+          <span key={reader.learnerId}>
+            {index > 0 && ' · '}
+            {reader.name}{' '}
+            <span aria-hidden="true" className={allSaved ? 'teacher-visually-hidden' : undefined}>{shown?.glyph ?? '…'}</span>
+            <span className="teacher-visually-hidden">{` ${shown?.word ?? 'saving'}`}</span>
+          </span>
+        );
+      })}
+    </p>
+  );
+
+  return renderFrame(
     <>
       <BookCard isbn={isbn} facts={facts} />
+      {allSaved && resultSummary}
       {!anyResult && (
         <SchoolButton variant="plain" type="button" className="teacher-logbook__link" disabled={saving} onClick={onAnother}>Scan a different book</SchoolButton>
       )}
@@ -393,6 +469,7 @@ function BookStep({ isbn, onAnother, onSaving }) {
 
       {facts.readersStatus === 'ok' && (
         <>
+          <h3 className="teacher-logbook__section-title">{allSaved ? 'Add another reader' : 'Who read it?'}</h3>
           <div className="teacher-logbook__faces" role="group" aria-label="Who read it">
             {readers.map((reader) => {
               const result = results[reader.learnerId];
@@ -413,7 +490,7 @@ function BookStep({ isbn, onAnother, onSaving }) {
                     {reader.today && <b className="teacher-logbook__badge">Logged today</b>}
                     {reader.openReadingId && <b className="teacher-logbook__badge teacher-logbook__badge--open">Reading now</b>}
                     {reader.unreadable && <b className="teacher-logbook__badge teacher-logbook__badge--warn">Shelf unreadable</b>}
-                    {shown && <i aria-hidden="true">{shown.glyph}</i>}
+                    {(shown || pressed) && <i aria-hidden="true">{shown?.glyph ?? '✓'}</i>}
                   </SchoolButton>
                   {pressed && reader.today && !result && (
                     <p className="teacher-logbook__note">Already logged today. Saving logs it again.</p>
@@ -441,6 +518,7 @@ function BookStep({ isbn, onAnother, onSaving }) {
 
           {!allSaved && (
             <>
+              <h3 className="teacher-logbook__section-title">What happened?</h3>
               <div className="teacher-logbook__happened" role="group" aria-label="What happened">
                 <SchoolButton variant="plain" type="button" aria-pressed={happened === HAPPENED.FINISHED} onClick={() => setHappened(HAPPENED.FINISHED)}>Finished today</SchoolButton>
                 <SchoolButton variant="plain" type="button" aria-pressed={happened === HAPPENED.STARTED} onClick={() => setHappened(HAPPENED.STARTED)}>Started today</SchoolButton>
@@ -462,51 +540,26 @@ function BookStep({ isbn, onAnother, onSaving }) {
               {chosen.some((reader) => reader.openReadingId) && (
                 <p className="teacher-logbook__note">A book someone is reading now keeps its own tracking.</p>
               )}
-              <div className="teacher-logbook__actions">
-                <SchoolButton variant="plain" type="button" className="teacher-primary" disabled={!canSave}
-                  onClick={() => save(chosen.map((reader) => reader.learnerId))}>Save</SchoolButton>
-              </div>
             </>
           )}
 
           {errors[WRITE_KEY] && <p className="teacher-panel__error">{errors[WRITE_KEY]}</p>}
-          {anyResult && (
-            <>
-              <p className="teacher-logbook__summary" role="status">
-                {listed.map((reader, index) => {
-                  const shown = RESULT[results[reader.learnerId]?.state];
-                  return (
-                    <span key={reader.learnerId}>
-                      {index > 0 && ' · '}
-                      {reader.name}{' '}
-                      <span aria-hidden="true">{shown?.glyph ?? '…'}</span>
-                      <span className="teacher-visually-hidden">{` ${shown?.word ?? 'saving'}`}</span>
-                    </span>
-                  );
-                })}
-              </p>
-              <div className="teacher-logbook__actions">
-                <SchoolButton variant="plain" type="button" disabled={saving} onClick={onAnother}>Log another book</SchoolButton>
-              </div>
-            </>
-          )}
+          {!allSaved && resultSummary}
         </>
       )}
-    </>
+    </>, actions
   );
 }
 
-const FOCUSABLE = 'button, select, input, [tabindex]:not([tabindex="-1"])';
-
 export default function LogBookSheet({ open, onClose, returnFocusRef = null }) {
-  const { pickerOpen } = useTeacherProfile();
+  const { pickerOpen, currentTeacher } = useTeacherProfile();
   const [isbn, setIsbn] = useState(null);
   const [generation, setGeneration] = useState(0);
   const [saving, setSaving] = useState(false);
-  const sheetRef = useRef(null);
+  const savingId = useId();
+  const showSaving = saving && currentTeacher && !pickerOpen;
   const closeRef = useRef(null);
   const headingRef = useRef(null);
-  const returnRef = useRef(null);
   const stepRef = useRef(null);
   const pickerWasOpenRef = useRef(false);
 
@@ -515,23 +568,6 @@ export default function LogBookSheet({ open, onClose, returnFocusRef = null }) {
     setGeneration((n) => n + 1);
   };
   useEffect(() => { if (!open) reset(); }, [open]);
-
-  // A real dialog (EnrollmentDrawer's pattern): focus lands
-  // inside on open, Tab wraps, Escape closes, and focus goes back on close.
-  useEffect(() => {
-    if (!open) return undefined;
-    returnRef.current = document.activeElement;
-    closeRef.current?.focus();
-    return () => {
-      // The control that opened the sheet, when the caller names it: a tap
-      // does not focus a button on every browser, so activeElement may be the
-      // page itself.
-      const back = returnFocusRef?.current ?? returnRef.current;
-      returnRef.current = null;
-      if (back?.isConnected && typeof back.focus === 'function') back.focus();
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- the caller's ref is stable
-  }, [open]);
 
   // A step change unmounts whatever held focus (the ISBN field, a face):
   // put it on the heading rather than leaving it on the page.
@@ -547,7 +583,10 @@ export default function LogBookSheet({ open, onClose, returnFocusRef = null }) {
   useEffect(() => {
     const closed = pickerWasOpenRef.current && !pickerOpen;
     pickerWasOpenRef.current = Boolean(pickerOpen);
-    if (open && closed && !sheetRef.current?.contains(document.activeElement)) headingRef.current?.focus();
+    if (open && closed) {
+      const dialog = headingRef.current?.closest('[role="dialog"]');
+      if (!dialog?.contains(document.activeElement) || document.activeElement === dialog) headingRef.current?.focus();
+    }
   }, [open, pickerOpen]);
 
   if (!open) return null;
@@ -557,27 +596,23 @@ export default function LogBookSheet({ open, onClose, returnFocusRef = null }) {
     reset();
     onClose?.();
   };
-  const onKeyDown = (event) => {
-    if (event.key === 'Escape') { close(); return; }
-    if (event.key !== 'Tab') return;
-    const focusables = [...(sheetRef.current?.querySelectorAll(FOCUSABLE) ?? [])].filter((el) => !el.disabled);
-    if (!focusables.length) return;
-    const first = focusables[0];
-    const last = focusables.at(-1);
-    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); } else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
-  };
+  const renderFrame = (content, actions) => (
+    <SchoolActivityFrame className="school-dialog-frame__panel teacher-logbook__card" actions={actions}
+      feedback={showSaving ? <span id={savingId}>Saving reading activity…</span> : undefined} header={
+      <header className="school-activity__header teacher-logbook__head">
+        <h2 className="school-activity__title" ref={headingRef} tabIndex={-1}>Log a book</h2>
+        <SchoolButton variant="secondary" density="compact" type="button" ref={closeRef} disabled={saving} onClick={close}>Close</SchoolButton>
+      </header>
+    }>{content}</SchoolActivityFrame>
+  );
 
   return (
-    <div className="teacher-logbook" role="dialog" aria-modal="true" aria-label="Log a book" ref={sheetRef} onKeyDown={onKeyDown}>
-      <div className="teacher-logbook__card">
-        <header className="teacher-logbook__head">
-          <h2 ref={headingRef} tabIndex={-1}>Log a book</h2>
-          <SchoolButton variant="plain" type="button" className="teacher-logbook__close" ref={closeRef} disabled={saving} onClick={close}>Close</SchoolButton>
-        </header>
-        {isbn
-          ? <BookStep key={generation} isbn={isbn} onAnother={reset} onSaving={setSaving} />
-          : <ScanStep key={generation} onNumber={setIsbn} />}
-      </div>
-    </div>
+    <SchoolDialog className="teacher-logbook" label="Log a book" onClose={close}
+      returnFocusRef={returnFocusRef} initialFocusRef={closeRef} closeDisabled={saving} active={!pickerOpen}
+      describedBy={showSaving ? savingId : undefined}>
+      {isbn
+        ? <BookStep key={generation} isbn={isbn} onAnother={reset} onSaving={setSaving} renderFrame={renderFrame} />
+        : renderFrame(<ScanStep key={generation} onNumber={setIsbn} />)}
+    </SchoolDialog>
   );
 }

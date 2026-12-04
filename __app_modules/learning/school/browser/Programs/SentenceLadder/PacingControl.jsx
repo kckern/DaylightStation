@@ -14,11 +14,13 @@ import Popover from "./Popover.jsx";
  */
 const STEPS = [2, 3, 5, 10, 15, 20, 25, 30, 40, 50, 75, 100];
 
-export default function PacingControl({ value, onChange }) {
+export default function PacingControl({ value, onChange, pendingValue = null }) {
   return (
-    <Popover label={`${value ?? '—'} / day`} ariaLabel="New sentences per day">
+    <Popover label={pendingValue != null ? `Saving ${pendingValue} / day…` : `${value ?? '—'} / day`}
+      ariaLabel="New sentences per day" busy={pendingValue != null}>
       {(close) => (
-        <ul className="lang-menu" role="none">
+        <div className="lang-pacing" role="none">
+          <ul className="lang-menu" role="none">
           {STEPS.map((step) => (
             <li key={step} role="none">
               <SchoolButton variant="plain"
@@ -32,7 +34,8 @@ export default function PacingControl({ value, onChange }) {
               </SchoolButton>
             </li>
           ))}
-        </ul>
+          </ul>
+        </div>
       )}
     </Popover>
   );

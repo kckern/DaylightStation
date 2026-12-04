@@ -43,6 +43,7 @@ export class SchoolRetentionSweep {
       const pending = this.#ds.readPrintPending();
       const keep = pending.filter((r) => {
         if (r.status === 'denied') return !(r.deniedAt && r.deniedAt < iso(deniedDays));
+        if (r.status === 'sent') return !(r.sentAt && r.sentAt < iso(fulfilledDays));
         if (r.status === 'pending') return !(r.at && r.at < iso(pendingDays));
         return true;
       });

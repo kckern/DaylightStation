@@ -70,16 +70,15 @@ describe('SchoolMatrix — switching the open cell without a key remount (regres
     // Open the drawer on course-x.
     fireEvent.click(screen.getByRole('button', { name: 'User_4, Course X' }));
     await waitFor(() => expect(screen.getByTestId('enrollment-drawer')).toBeInTheDocument());
-    expect(screen.getByRole('option', { name: 'Syllabus X' })).toBeInTheDocument();
+    expect(screen.getByText('Syllabus X', { exact: true })).toBeInTheDocument();
 
-    // Without touching the select, click a DIFFERENT cell — the matrix table
-    // has no backdrop, so this is reachable while the drawer is still open.
+    // Switch the target programmatically while the enrollment editor is open.
     fireEvent.click(screen.getByRole('button', { name: 'User_4, Course Y' }));
-    await waitFor(() => expect(screen.getByRole('option', { name: 'Syllabus Y' })).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('Syllabus Y', { exact: true })).toBeInTheDocument());
 
     // Submit immediately (through the arm→confirm added by the UX wave).
     fireEvent.click(screen.getByRole('button', { name: 'Enroll' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm enrollment' }));
 
     await waitFor(() => expect(schoolApi.enroll).toHaveBeenCalled());
     const [, body] = schoolApi.enroll.mock.calls[0];

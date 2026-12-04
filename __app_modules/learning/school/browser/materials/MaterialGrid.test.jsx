@@ -12,7 +12,7 @@ describe('MaterialGrid', () => {
     expect(img).toHaveAttribute('src', '/api/v1/display/plex/1');
   });
 
-  it('renders a text placeholder instead of an <img> when poster is null', () => {
+  it('renders a text-only tile when the poster is missing', () => {
     render(<MaterialGrid materials={[noPoster]} onSelect={() => {}} />);
     expect(screen.queryByRole('img')).toBeNull();
     expect(screen.getAllByText('Cosmos').length).toBeGreaterThan(0);

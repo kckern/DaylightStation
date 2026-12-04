@@ -115,7 +115,7 @@ export function makeupListBlock(items, { deadline = null, today = null } = {}) {
   return {
     type: 'done_summary',
     mark: 'none',
-    label: `Makeup work · ${owed} to do · ${makeupDueLine(deadline, today).toLowerCase()}`,
+    label: `Makeup work · ${owed} ${owed === 1 ? 'lesson' : 'lessons'} · ${makeupDueLine(deadline, today).toLowerCase()}`,
     entries: groups.map(({ subject, days }) => ({
       subject: subjectName(subject),
       icon: subject,
@@ -154,6 +154,13 @@ export function slugify(value, fallback = 'x') {
 }
 
 const text = (md) => ({ type: 'rich_text', md });
+
+function agendaScanLabel(actionLabel, fallback = null) {
+  if (!isNonEmptyString(actionLabel)) return fallback;
+  const label = actionLabel.trim();
+  if (/^on the (portal|school screen)$/i.test(label)) return `SCAN TO OPEN ${label.toUpperCase()}`;
+  return label.toUpperCase();
+}
 
 /**
  * Shared agenda/result lesson card: one QR, one hierarchy, no repeated token
@@ -775,9 +782,7 @@ function shorten(chars, room) {
  *   so this is never hardcoded to English.
  * @param {string} [args.footer]
  * @param {string|null} [args.economyLine] the week's silver and the next item
- *   (`agendaEconomyLine`), printed centred as the FIRST block, above the work
- *   and on the "nothing assigned" sheet too. Absent or blank, the receipt is
- *   byte-identical to one built before the line existed.
+ *   (`agendaEconomyLine`), printed below the work summary or the empty-day message.
  * @param {{token: string, accessCode?: string|null, items: Array<{day: string, subject: string}>,
  *   deadline: string|null}|null} [args.makeup] earlier days this week still owed
  *   (`GetMakeupWork`) and the `makeup_print` ticket that prints the makeup
@@ -807,15 +812,14 @@ export function agendaDocument({
   // stray receipt up later, not when reading the top of a fresh one. At the
   // top it was the first thing between the child's name and their work.
   const printedAt = formatPrintedAt(generatedAt, timeZone);
-  // Pushed before the empty-plan return, so a day with nothing assigned still
-  // shows what the week has earned.
-  if (isNonEmptyString(economyLine)) blocks.push({ ...text(economyLine.trim()), align: 'center' });
+  const earnings = isNonEmptyString(economyLine) ? { ...text(economyLine.trim()), align: 'center' } : null;
 
   const noteLines = (Array.isArray(notes) ? notes : []).filter(isNonEmptyString);
   const offered = (Array.isArray(sections) ? sections : []).filter((s) => s && typeof s === 'object');
   if (!offered.length) {
     blocks.push(text('Nothing is assigned right now. Ask a grown-up what to do next.'));
     appendNoteLines(blocks, noteLines);
+    if (earnings) blocks.push(earnings);
     // The footer belongs here too. This early return used to skip it, so the
     // ONE sheet whose date matters most — a "nothing assigned" slip found
     // loose on a table — was the one that never said when it was printed.
@@ -960,9 +964,7 @@ export function agendaDocument({
         // bar, which is what the result receipt already does with the same data.
         // A grade percentage is likewise not a thing to do; it belongs to the
         // result receipt, which is where a child sees it.
-        meta: isNonEmptyString(next.actionLabel)
-          ? next.actionLabel.toUpperCase()
-          : 'SCAN TO PRINT',
+        meta: agendaScanLabel(next.actionLabel, 'SCAN TO PRINT'),
         progress: section.progressRows,
         taxonomy: next.taxonomy,
         // Keyed by TOKEN (Slice H): whatever this specific card's own code
@@ -1028,27 +1030,25 @@ export function agendaDocument({
       title: card.title,
       description: 'Done for today. Want another round? You can go again.',
       icon: card.subject,
-      meta: isNonEmptyString(card.actionLabel) ? card.actionLabel.toUpperCase() : null,
+      meta: agendaScanLabel(card.actionLabel),
       progress: card.progress,
       taxonomy: card.taxonomy ?? null,
       accessCode: card.accessCode ?? undefined,
     }));
   }
 
-  // MAKEUP: one card, after the curriculum verdict above, so owed-from-earlier
-  // work never turns "All done today" into "Done today" (today IS done) and
-  // never crowds today's lessons. The sheet it prints carries the lessons.
+  // One print action after today's lesson cards. The agenda lists owed
+  // lessons, and the separate sheet opens one subject at a time.
   const makeupList = makeup && isNonEmptyString(makeup.token)
     ? makeupListBlock(makeup.items, { deadline: makeup.deadline, today: localIsoDay(generatedAt, timeZone) })
     : null;
   if (makeupList) {
     blocks.push(makeupList);
     // `accessCode` keeps `plainScanAction`'s tri-state: undefined makes no claim.
-    // The label says what comes out of the printer: one card per subject.
-    const cards = makeupList.entries.length;
+    // The list counts lessons; the scan prints one card per subject.
     blocks.push(...plainScanAction(
       makeup.token,
-      cards === 1 ? 'Scan to print your makeup card' : `Scan to print your ${cards} makeup cards`,
+      'Scan to print makeup work',
       makeup.accessCode,
     ));
   }
@@ -1074,16 +1074,21 @@ export function agendaDocument({
   }
 
   if (doneSubjects.length) {
+    const summary = nothingLeft ? (makeupList ? 'Today’s scheduled work is complete' : 'All done today') : 'Done today';
     blocks.push({
       type: 'done_summary',
-      label: nothingLeft ? 'All done today' : 'Done today',
+      label: summary,
       entries: doneSubjects,
     });
   }
 
   appendNoteLines(blocks, noteLines);
+  if (earnings) blocks.push(earnings);
   const hasCalculator = offered.some((section) => section.next?.schoolcalcHandoff?.eligible);
   if (footer || hasCalculator) blocks.push(text(footer || 'Enter the calculator code to start.'));
+  if (blocks.some((block) => block.type === 'scan_action' && block.panelCode)) {
+    blocks.unshift(text('Scan a QR code or type its number on the school screen.'));
+  }
   // The printed time is not part of the day's work — it answers "is this still
   // today's?", asked when a stray sheet turns up later. A rule above it says
   // so: everything over the line is the child's day, the line under it is the
@@ -1118,30 +1123,31 @@ export function makeupDocument({
   items = [], deadline = null, tokensBySubject = {}, accessCodesByToken = {},
 } = {}) {
   const blocks = [];
-  const due = makeupDueLine(deadline, localIsoDay(generatedAt, timeZone));
-  blocks.push(text('## MAKEUP WORK'));
-  blocks.push(text(`${due}. Each lesson counts for the day you missed.`));
   const groups = makeupBySubject(items);
-  if (!groups.length) blocks.push(text('Nothing to make up. Well done!'));
+  blocks.push(text(groups.length ? '## MAKEUP WORK' : '## NOTHING TO MAKE UP'));
+  if (groups.length) {
+    const due = makeupDueLine(deadline, localIsoDay(generatedAt, timeZone));
+    blocks.push(text(`${due}. Each lesson counts for the day you missed.`));
+    if (groups.some(({ subject }) => PANEL_CODE.test(accessCodesByToken?.[tokensBySubject?.[subject]] ?? ''))) {
+      blocks.push(text('Scan a QR code or type its number on the school screen.'));
+    }
+  }
   for (const { subject, days } of groups) {
     const dayNames = days.map(shortWeekday).filter(Boolean);
     const token = tokensBySubject?.[subject];
     const count = days.length;
     const countWord = COUNT_WORD[count] ?? String(count);
     const lessons = `${countWord} ${count === 1 ? 'lesson' : 'lessons'}`;
-    const description = count === 1
-      ? `${lessons}, for ${dayNames[0]}.`
-      : `${lessons}, for ${dayNames.slice(0, -1).join(', ')} and ${dayNames.at(-1)}. Finish one, then scan again for the next.`;
     if (!isNonEmptyString(token)) {
       blocks.push(text(`## ${subjectName(subject).toUpperCase()}`));
-      blocks.push(text(`${description} Ask a grown-up to start it.`));
+      blocks.push(text(`${lessons} for ${dayNames.join(', ')}. Ask a grown-up to start.`));
       continue;
     }
     blocks.push(...lessonAction({
       token,
       rail: `Makeup · ${dayNames.join(', ')}`,
       title: subjectName(subject),
-      description,
+      description: count === 1 ? 'One lesson' : `${lessons}. Use this card once per lesson.`,
       icon: subject,
       meta: count === 1 ? 'SCAN TO START' : 'SCAN FOR EACH LESSON',
       accessCode: accessCodesByToken?.[token],
@@ -1181,13 +1187,8 @@ export function makeupDocument({
  * @param {boolean[]} [args.marks] per-question correctness, ONE entry per
  *   question in printed order (`questionStart`-relative). When present and
  *   `marks.length === totalCount`, the renderer marks box N from
- *   `marks[N - questionStart]` instead of filling boxes left-to-right by
- *   `correctCount` — the positional fill claims "the LAST wrong questions
- *   were wrong", which is only true when the misses happen to be at the end
- *   (regression: a child's paper missed question 7 of 12; the receipt's
- *   numbered boxes blamed 11 and 12). Omitted when the caller has no
- *   per-question evidence — the renderer falls back to the positional fill
- *   rather than mis-index a partial array.
+ *   `marks[N - questionStart]`. Without complete per-question evidence, the
+ *   receipt shows the overall score.
  * @param {{status: 'blank'|'wrong', label?: string, reading?: string|null}|null}
  *   [args.companionGate] set ONLY when the finish-code row — not the score —
  *   is what stopped this sheet passing (`companionVetoStatus`, Task 10). See
@@ -1217,10 +1218,14 @@ export function resultDocument({
 } = {}) {
   const passed = result === 'passed';
   const held = !passed && Boolean(teacherHold);
+  const gateInstructions = passed ? [] : companionGateLines(companionGate);
+  const reviewHints = (Array.isArray(hints) ? hints : []).filter(isNonEmptyString);
+  const separateReview = held || gateInstructions.length > 0 || !(Number.isInteger(totalCount) && totalCount > 0 && Number.isInteger(correctCount));
   const retryHeading = held ? 'GO OVER THESE WITH A GROWN-UP' : 'REVIEW BEFORE YOU RETRY';
   const blocks = [{
     type: 'result_summary',
-    headline: passed ? 'PASSED' : held ? 'A GROWN-UP WILL HELP' : 'TRY AGAIN',
+    headline: passed ? 'PASSED' : held ? 'ASK FOR HELP' : gateInstructions.length
+      ? (companionGate.status === 'exhausted' ? 'NEW SHEET' : 'CODE NEEDED') : 'TRY AGAIN',
     title: unitTitle || 'Your work',
     ...(typeof percent === 'number' && Number.isFinite(percent) ? { percent } : {}),
     ...(typeof passingPercent === 'number' && Number.isFinite(passingPercent) ? { passingPercent } : {}),
@@ -1230,7 +1235,6 @@ export function resultDocument({
     ...(Array.isArray(marks) && marks.length ? { marks } : {}),
     ...(progress ? { progress } : {}),
     ...(isNonEmptyString(subjectIcon) ? { icon: subjectIcon } : {}),
-    ...(isNonEmptyString(learnerName) ? { learnerName } : {}),
     ...(isNonEmptyString(date) ? { date } : {}),
     ...(isNonEmptyString(time) ? { time } : {}),
     ...(isNonEmptyString(studentNo) ? { studentNo } : {}),
@@ -1241,9 +1245,9 @@ export function resultDocument({
     // the miss and withheld the only line that said what to go read. Passing
     // is not a reason to withhold that; it only changes the urgency, which is
     // what the heading carries.
-    ...(Array.isArray(hints) && hints.some(isNonEmptyString)
+    ...(!separateReview && reviewHints.length
       ? {
-        reviewHints: hints.filter(isNonEmptyString),
+        reviewHints,
         // A pass is not a retry. "Before you retry" would be a false
         // instruction on a sheet whose next action is the NEXT lesson.
         reviewHeading: passed ? 'WORTH A SECOND LOOK' : retryHeading,
@@ -1263,26 +1267,37 @@ export function resultDocument({
   // straight under the score, ahead of the review hints, which are about
   // questions this child did not get wrong. Nothing prints for an ungated
   // sheet, or for one that failed on its score.
-  if (!passed) companionGateLines(companionGate).forEach((line) => blocks.push(text(line)));
+  if (gateInstructions.length) {
+    const gateLabel = isNonEmptyString(companionGate.label) ? companionGate.label.trim() : 'Read Along';
+    const instructionTitle = companionGate.status === 'exhausted' ? 'Ask for a new sheet'
+      : companionGate.status === 'wrong' ? `Check your ${gateLabel} code` : `Finish ${gateLabel}`;
+    blocks.push(text(`## ${instructionTitle}`), ...gateInstructions.map(text));
+  }
   if (held) {
     const retries = Number.isInteger(teacherHold.retries) ? teacherHold.retries : null;
     blocks.push(text(retries
       ? `After ${retries} ${retries === 1 ? 'retry' : 'retries'}, a grown-up will sit down with you on this one.`
       : 'A grown-up will sit down with you on this one.'));
   }
-  if (!passed && !(Array.isArray(hints) && hints.some(isNonEmptyString))
+  if (separateReview && reviewHints.length) {
+    blocks.push(text(gateInstructions.length ? 'Worth a second look' : held ? 'Go over these with a grown-up'
+      : passed ? '## WORTH A SECOND LOOK' : `## ${retryHeading}`));
+    reviewHints.forEach((hint) => blocks.push(text(`- ${hint}`)));
+  }
+  if (!passed && !gateInstructions.length && !reviewHints.length
       && Array.isArray(objectives) && objectives.length) {
     blocks.push(text(`## ${retryHeading}`));
     objectives.filter(isNonEmptyString).forEach((o) => blocks.push(text(`- ${o}`)));
   }
   appendNoteLines(blocks, (Array.isArray(notes) ? notes : []).filter(isNonEmptyString));
+  const earnings = [];
   if (passed && reward && Number.isFinite(reward.amount) && reward.amount > 0) {
-    blocks.push(text(`You earned ${reward.amount} ${reward.amount === 1 ? 'coin' : 'coins'}.`));
+    earnings.push(text(`You earned ${reward.amount} ${reward.amount === 1 ? 'coin' : 'coins'}.`));
   }
   // Held coins are NAMED, never silent (student-advocacy A5): a pass whose
   // payout waits on a grown-up says so where the coins line would be.
   if (passed && rewardSkipReason === 'awaiting_signoff') {
-    blocks.push(text('Coins: waiting for a grown-up\'s OK.'));
+    earnings.push(text('Coins: waiting for a grown-up\'s OK.'));
   }
   // THE WEEK'S SILVER (a preview): what this grade added, rule by rule, then
   // the running total. A fail adds nothing, so it shows only the total.
@@ -1293,10 +1308,10 @@ export function resultDocument({
         if (l.silver > 0) parts.push(`+${l.silver} silver`);
         if (l.gems > 0) parts.push(`+${l.gems} ${l.gems === 1 ? 'gem' : 'gems'}`);
         if (!parts.length) return;
-        blocks.push(text([...parts, l.label].filter(isNonEmptyString).join(' · ')));
+        earnings.push(text([...parts, l.label].filter(isNonEmptyString).join(' · ')));
       });
     }
-    blocks.push(text(`${earned.weekSilver} silver this week`));
+    earnings.push(text(`${earned.weekSilver} silver this week`));
   }
   (Array.isArray(actions) ? actions : []).forEach((action) => {
     if (!action || !isNonEmptyString(action.label)) return;
@@ -1324,11 +1339,12 @@ export function resultDocument({
   // for homework that is not there (2026-08-26: a learner finished his last
   // lesson, the receipt printed, and the only thing on it was an instruction
   // to go find more). A finished day gets said out loud instead.
-  if (!blocks.some((b) => b.type === 'scan_action')) {
+  if (!held && !gateInstructions.length && !blocks.some((b) => b.type === 'scan_action')) {
     blocks.push(text(dayComplete
       ? 'That was the last one — you are done for the day!'
       : 'Scan your card to see what is next.'));
   }
+  blocks.push(...earnings);
   // Keep the session-derived id for persistence and diagnostics, but never
   // expose it as the renderer's fallback heading on a child's receipt.
   const learner = isNonEmptyString(learnerName) ? learnerName.trim() : null;
