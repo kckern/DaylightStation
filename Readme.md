@@ -103,11 +103,13 @@ Think of the whole installation as one computer. Daylight Station runs on top of
 
 You can start in a web browser. Add a dedicated screen or a physical control where it makes a routine easier.
 
-[![Example floor plan showing an office display and server, a living-room TV with a storybook NFC reader and a hallway Playback Hub linked to a bedroom speaker, a piano tablet, a Study kiosk with a thermal printer and OMR reader, a kitchen laser printer, scale, and barcode relay, and a garage workout screen driven by a wired mini PC with a USB ANT+ receiver.](__docs/assets/household-floorplan.svg)](__docs/assets/household-floorplan.svg)
+[![Example home network showing an office mini PC running Daylight Station with separate NAS storage, a living-room TV and storybook NFC reader, a music-room MIDI relay, a Study kiosk and paper workflow, a kitchen scale and printer, a garage gym, a hallway audio hub and bedroom speaker bulb, and two outdoor cameras.](__docs/assets/household-floorplan.svg)](__docs/assets/household-floorplan.svg)
 
 [Open the full-size floor plan](__docs/assets/household-floorplan.svg)
 
-The Daylight Station server lives in the office. The office TV uses a PC, the living-room TV uses an NVIDIA Shield running Android TV, and the garage display uses a mini PC. Each player is wired to the home network over Ethernet and drives its display over HDMI. The piano tablet, Study kiosk (a Facebook Portal), both printers, and the ESP32 relays join over Wi-Fi. The piano sends USB MIDI to the JamCorder, which relays Bluetooth MIDI to the tablet. The hallway Playback Hub sends audio over Bluetooth to a bedroom speaker. ANT+ carries heart rate and bike cadence to the garage receiver. The server’s Zigbee radio connects to the garage LED lights through Zigbee2MQTT. In the living room, kids can tap a tagged storybook on the NFC reader. Its ESP32 relay sends the tap over Wi-Fi so Daylight Station can start the paired recording on the TV. [Reading sessions](__docs/reference/school/reading-sessions.md)
+The office mini PC runs Daylight Station in Docker, drives the office TV over HDMI, and hosts the Zigbee radio. A separate NAS provides storage. Ethernet connects the living-room NVIDIA Shield, garage mini PC, and one outdoor Reolink camera. The other camera, tablets, printers, and ESP32 relays use Wi-Fi.
+
+Local links do different jobs. A Bluetooth MIDI relay passes piano notes to the mounted tablet. The hallway Raspberry Pi sends Bluetooth audio to the bedroom speaker bulb, which is on a Zigbee switch in this example. In the living room, the NFC reader sends a storybook tap through an ESP32 so Daylight Station can start the paired recording on the TV. [Reading sessions](__docs/reference/school/reading-sessions.md)
 
 | Where | How you use it |
 | --- | --- |
