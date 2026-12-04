@@ -107,7 +107,7 @@ You can start in a web browser. Add a dedicated screen or a physical control whe
 
 [Open the full-size floor plan](__docs/assets/household-floorplan.svg)
 
-The office mini PC runs Daylight Station in Docker, drives the office TV over HDMI, and hosts the Zigbee radio. A separate NAS provides storage. Ethernet connects the living-room NVIDIA Shield, garage mini PC, and one outdoor Reolink camera. The other camera, tablets, printers, and ESP32 relays use Wi-Fi.
+The office mini PC runs Daylight Station in Docker, drives the office TV over HDMI, and hosts the Zigbee radio. The breakout shows example containers and a separate NAS for storage. Ethernet connects the living-room NVIDIA Shield, garage mini PC, and one outdoor Reolink camera. The other camera, tablets, printers, and ESP32 relays use Wi-Fi.
 
 Local links do different jobs. A Bluetooth MIDI relay passes piano notes to the mounted tablet. The hallway Raspberry Pi sends Bluetooth audio to the bedroom speaker bulb, which is on a Zigbee switch in this example. In the living room, the NFC reader sends a storybook tap through an ESP32 so Daylight Station can start the paired recording on the TV. [Reading sessions](__docs/reference/school/reading-sessions.md)
 
