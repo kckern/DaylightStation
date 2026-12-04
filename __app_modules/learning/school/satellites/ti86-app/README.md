@@ -115,7 +115,7 @@ node _extensions/ti86-app/tools/build-adaptive-journey-doc.mjs \
 ```
 
 The checked-in result is
-[`__docs/adaptive-study-journey.html`](__docs/adaptive-study-journey.html).
+[`adaptive-study-journey.html`](../../../../../__docs/reference/school/ti86-app/adaptive-study-journey.html).
 
 The HTML builder accepts only a real MAME scenario report and copies its exact
 PNG frames; it does not silently replace missing emulator evidence with GUI

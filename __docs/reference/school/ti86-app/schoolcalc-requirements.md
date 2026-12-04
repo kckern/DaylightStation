@@ -1006,5 +1006,5 @@ hardware:
 - [Native-tool handoff](./native-tool-handoff.md)
 - [Relay/backend handoff](../ticalc-relay/backend-handoff.md)
 - [Relay v1 protocol](../ticalc-relay/v1-protocol.md)
-- [Content barcode relay](../../../../__app_modules/learning/school/satellites/content-barcode-relay/README.md)
-- [Kitchen scanner relay](../../../../__app_modules/learning/school/satellites/kitchen-relay/README.md)
+- [Content barcode relay](../../../../_extensions/content-barcode-relay/README.md)
+- [Kitchen scanner relay](../../../../_extensions/kitchen-relay/README.md)
