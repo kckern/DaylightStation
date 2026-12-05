@@ -3,8 +3,8 @@
  * A code carries the same content fields as an NFC tag. Precedence:
  * reader defaults < code entry.
  *
- * Only listed codes resolve, so dialing a number can never reach arbitrary
- * library content.
+ * Only listed codes resolve, unless the reader sets `dial_plex`: then any other
+ * number is taken as a Plex rating key.
  *
  * Layer: DOMAIN service (2_domains/trigger/services). Stateless.
  * @module domains/trigger/services/PhoneResolver
@@ -16,7 +16,9 @@ const FIELDS = new Set(['action', 'target', 'content', 'note']);
 export class PhoneResolver {
   static resolve({ location, value, registry, contentIdResolver }) {
     const reader = registry?.locations?.[location];
-    const entry = reader && Object.hasOwn(registry.codes || {}, value) ? registry.codes[value] : null;
+    let entry = reader && Object.hasOwn(registry.codes || {}, value) ? registry.codes[value] : null;
+    // dial_plex: a number that is not a listed code is a Plex rating key.
+    if (!entry && reader?.dial_plex && /^\d{1,9}$/.test(value)) entry = { plex: Number(value) };
     if (!entry) return null;
 
     const merged = { ...(reader.defaults || {}), ...entry };

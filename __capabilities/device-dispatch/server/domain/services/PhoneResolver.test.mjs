@@ -21,6 +21,12 @@ describe('phone triggers', () => {
     expect(resolve('constructor')).toBeNull();
     expect(skipped).toEqual(['x1']);
   });
+  it('with dial_plex, takes an unlisted number as a Plex rating key', () => {
+    const reg = buildTriggerRegistry({ phone: { readers: { r: { target: 'spk', dial_plex: true, listen: { port: 1, prefix: '' } } }, codes: {} } });
+    const r = (value) => ResolverRegistry.resolve({ modality: 'phone', location: 'r', value, registry: reg, contentIdResolver });
+    expect(r('4567')).toMatchObject({ target: 'spk', content: 'plex:4567' });
+    expect(r('12345678901')).toBeNull();
+  });
   it('wires each listening reader to handleTrigger', async () => {
     const calls = [];
     let options;

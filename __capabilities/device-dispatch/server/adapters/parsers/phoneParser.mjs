@@ -15,16 +15,16 @@ import { ValidationError } from '#domains/core/errors/ValidationError.mjs';
 import { assertSafeKey } from "./safeKey.mjs";
 import { isolateEntry } from "./sourcesParser.mjs";
 
-const RESERVED = new Set(['target', 'action', 'auth_token', 'listen']);
+const RESERVED = new Set(['target', 'action', 'auth_token', 'listen', 'dial_plex']);
 const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const invalid = (message, field) => new ValidationError(message, { code: 'INVALID_PHONE_CONFIG', field });
 
 function parseListen(raw, location) {
   if (raw === undefined || raw === null) return null;
   const port = Number(raw.port);
-  const prefix = String(raw.prefix ?? '');
+  const prefix = String(raw.prefix ?? '');  // empty: every dialed number is a code
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw invalid(`phone reader "${location}": listen.port must be a port number`, location);
-  if (!/^\d+$/.test(prefix)) throw invalid(`phone reader "${location}": listen.prefix must be digits`, location);
+  if (!/^\d*$/.test(prefix)) throw invalid(`phone reader "${location}": listen.prefix must be digits`, location);
   return { port, prefix, host: raw.host ? String(raw.host) : null };
 }
 
@@ -47,6 +47,7 @@ export function parsePhone(raw, { onSkip = null } = {}) {
         target: entry.target,
         action: entry.action ?? 'play',
         auth_token: entry.auth_token ?? null,
+        dial_plex: entry.dial_plex === true,
         listen: parseListen(entry.listen, location),
         defaults,
       };

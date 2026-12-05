@@ -272,7 +272,10 @@ codes:
 ```
 
 - Only listed codes play. Any other number is ignored, so random dialing cannot
-  reach arbitrary library content.
+  reach arbitrary library content. A reader with `dial_plex: true` instead takes
+  any unlisted number of up to 9 digits as a Plex rating key (dial `4567#` to
+  play `plex:4567`); a listed code still wins. `listen.prefix` may be empty, so
+  every dialed number counts as a code.
 - A reader without `listen` opens no socket. With no `phone.yml`, nothing listens.
 - The syslog carries SIP account details. The adapter keeps only the code: a
   datagram is never logged, stored, or passed on.
