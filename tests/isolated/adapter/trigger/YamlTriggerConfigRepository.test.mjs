@@ -35,6 +35,7 @@ describe('YamlTriggerConfigRepository', () => {
       state: { locations: {} },
       barcode: { locations: {} },
       voice: { locations: {} },
+      phone: { locations: {}, codes: {} },
       responses: {},
       endpoints: {},
     });

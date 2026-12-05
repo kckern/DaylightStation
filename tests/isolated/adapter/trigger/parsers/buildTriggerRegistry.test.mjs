@@ -4,7 +4,7 @@ import { buildTriggerRegistry } from "../../../../../__capabilities/device-dispa
 describe('buildTriggerRegistry', () => {
   it('returns empty registry when no blobs supplied', () => {
     const result = buildTriggerRegistry({});
-    expect(result).toEqual({ nfc: { locations: {}, tags: {} }, state: { locations: {} }, barcode: { locations: {} }, voice: { locations: {} }, responses: {}, endpoints: {} });
+    expect(result).toEqual({ nfc: { locations: {}, tags: {} }, state: { locations: {} }, barcode: { locations: {} }, voice: { locations: {} }, phone: { locations: {}, codes: {} }, responses: {}, endpoints: {} });
   });
 
   it('builds a complete registry from all three blobs', () => {

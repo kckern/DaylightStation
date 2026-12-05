@@ -23,6 +23,7 @@ import { NfcResolver } from "./NfcResolver.mjs";
 import { StateResolver } from "./StateResolver.mjs";
 import { BarcodeResolver } from "./BarcodeResolver.mjs";
 import { VoiceResolver } from "./VoiceResolver.mjs";
+import { PhoneResolver } from "./PhoneResolver.mjs";
 
 export class UnknownModalityError extends Error {
   constructor(modality) {
@@ -37,6 +38,7 @@ export const resolvers = {
   state: StateResolver,
   barcode: BarcodeResolver,
   voice: VoiceResolver,
+  phone: PhoneResolver,
 };
 
 /**

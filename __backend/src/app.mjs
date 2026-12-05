@@ -138,6 +138,7 @@ import { createDeviceApiRouter, createDeviceFleetControlService } from '#composi
 import { startHomeActivityWatchdog } from '#composition/modules/homeActivityWatchdog.mjs';
 import { createDeviceStartStatusService } from '#composition/modules/deviceStartStatus.mjs';
 import { createTriggerApiRouter } from "../../__capabilities/device-dispatch/server/composition/triggerApi.mjs";
+import { startPhoneDialInputs } from "../../__capabilities/device-dispatch/server/composition/phoneDial.mjs";
 import { declaredEntryActions } from "../../__app_modules/learning/school/server/domain-reachability.mjs";
 import { reportUnreachableSchoolPrograms } from "../../__app_modules/learning/school/server/composition-school-reachability.mjs";
 import { createLearnerActions } from "../../__capabilities/device-dispatch/server/application/learnerActions.mjs";
@@ -3332,6 +3333,14 @@ const { readingSessions, readingSessionInterceptor } = await createSchoolReading
     logger: rootLogger.child({ module: 'school' }),
   });
   v1Routers.trigger = triggerRouter;
+  // Phone dials (an analog telephone adapter's syslog over UDP) dispatch like
+  // NFC scans. Only readers in triggers/phone that declare `listen` open a
+  // socket; with no such config this does nothing. Never let it stop boot.
+  try {
+    startPhoneDialInputs({ triggerConfig, triggerDispatchService, logger: rootLogger.child({ module: 'phone-dial' }) });
+  } catch (err) {
+    rootLogger.error('phone-dial.start_failed', { error: err.message });
+  }
   // Shared public-kiosk shutdown is deliberately server-owned: NFC writes one
   // hand-editable state file and both kiosks observe its read-only projection.
   const { YamlShutdownDatastore } = await import('#adapters/persistence/yaml/YamlShutdownDatastore.mjs');

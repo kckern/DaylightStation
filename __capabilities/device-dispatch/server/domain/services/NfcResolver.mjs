@@ -63,7 +63,7 @@ function coerceLearnerId(raw, uid) {
   return trimmed;
 }
 
-function expandShorthand(merged, contentIdResolver) {
+export function expandShorthand(merged, contentIdResolver) {
   const candidates = Object.entries(merged).filter(([k]) => !RESERVED_KEYS.has(k) && !METADATA_KEYS.has(k));
   if (candidates.length === 0) return null;
   if (candidates.length > 1) {

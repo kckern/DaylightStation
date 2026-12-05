@@ -12,6 +12,7 @@
 import { parseSources } from "./sourcesParser.mjs";
 import { parseNfcTags } from "./nfcTagsParser.mjs";
 import { parseNamedMap } from "./namedMapParser.mjs";
+import { parsePhone } from "./phoneParser.mjs";
 
 /**
  * @param {Object} [options]
@@ -28,6 +29,7 @@ export function buildTriggerRegistry(blobs = {}, { onSkip = null, onWarn = null 
     state: { locations: state.locations },
     barcode: { locations: barcode.locations },
     voice: { locations: voice.locations },
+    phone: parsePhone(blobs.phone, { onSkip }),
     responses: parseNamedMap(blobs.responses, 'responses'),
     endpoints: parseNamedMap(blobs.endpoints, 'endpoints'),
   };

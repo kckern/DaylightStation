@@ -49,6 +49,7 @@ const pathsFor = (root) => ({
   bindingsNfc: `${root}/bindings/nfc`,
   responses: `${root}/responses`,
   endpoints: `${root}/endpoints`,
+  phone: `${root}/phone`,
 });
 
 /** Where a tag with no declared home lands. */
@@ -140,6 +141,7 @@ export class YamlTriggerConfigRepository {
       bindingsNfc: nfc.merged,
       responses: loadFile(this.#paths.responses),
       endpoints: loadFile(this.#paths.endpoints),
+      phone: loadFile(this.#paths.phone),
     };
     return { registry: buildTriggerRegistry(blobs, { onSkip, onWarn }), nfc };
   }

@@ -249,6 +249,40 @@ kitchen-voice:
 
 ---
 
+## Phone dials
+
+`data/household/triggers/phone.yml` turns a dialed number into a trigger, the
+same way an NFC scan does. A phone is plugged into an analog telephone adapter
+(ATA) whose syslog is sent to the server over UDP. The backend reads each
+outgoing call's dialed number from the syslog, strips the reader's prefix, and
+dispatches the rest as the code. Nothing reaches the handset: the content plays
+on the reader's `target`.
+
+```yaml
+readers:
+  toy-room-phone:              # location name
+    target: speaker-grey       # any dispatch target: a screen or a hub speaker
+    action: play               # default play
+    listen:
+      port: 5514               # UDP port the ATA's syslog is sent to
+      prefix: '99'             # digits dialed before the code
+      host: 192.0.2.10         # optional: accept datagrams only from this address
+codes:
+  '11': { plex: 123456, note: Title }   # same fields as an NFC tag entry
+```
+
+- Only listed codes play. Any other number is ignored, so random dialing cannot
+  reach arbitrary library content.
+- A reader without `listen` opens no socket. With no `phone.yml`, nothing listens.
+- The syslog carries SIP account details. The adapter keeps only the code: a
+  datagram is never logged, stored, or passed on.
+- SIP resends the same INVITE; a repeat of a code within 15 seconds is dropped.
+- Behind Docker's userland proxy, datagrams arrive from the bridge gateway, not
+  the ATA. Leave `host` out in that case, and publish the port with
+  `-p <port>:<port>/udp`.
+- Read at boot; restart the backend after editing. Dry run:
+  `GET /api/v1/trigger/phone/<location>/<code>?dryRun=1`.
+
 ## Precedence chain
 
 For an NFC scan at reader `R` of tag `T`, the final load query is built by spread-merging in this order (later wins):
@@ -283,8 +317,9 @@ No changes needed to `TriggerDispatchService`, `responseHandlers`, the WebSocket
 
 ## Files
 
-- **Adapter (parsers + I/O):** `__backend/src/1_adapters/trigger/{YamlTriggerConfigRepository,parsers/{buildTriggerRegistry,sourcesParser,nfcLocationsParser,nfcTagsParser,stateLocationsParser,voiceLocationsParser}}.mjs`
-- **Domain (resolvers):** `__backend/src/2_domains/trigger/services/{NfcResolver,StateResolver,BarcodeResolver,VoiceResolver,ResolverRegistry}.mjs`
+- **Adapter (parsers + I/O):** `__backend/src/1_adapters/trigger/{YamlTriggerConfigRepository,parsers/{buildTriggerRegistry,sourcesParser,nfcLocationsParser,nfcTagsParser,stateLocationsParser,voiceLocationsParser,phoneParser}}.mjs`
+- **Domain (resolvers):** `__backend/src/2_domains/trigger/services/{NfcResolver,StateResolver,BarcodeResolver,VoiceResolver,PhoneResolver,ResolverRegistry}.mjs`
+- **Phone input:** `__backend/src/1_adapters/hardware/phone-dial/PhoneDialAdapter.mjs` (UDP syslog reader), started by `__capabilities/device-dispatch/server/composition/phoneDial.mjs`
 - **Application:** `__backend/src/3_applications/trigger/{TriggerDispatchService,mapIntentToResponse,responseHandlers,VoiceCommandMatcher,VoiceTriggerService}.mjs`
 - **API router:** `__backend/src/4_api/v1/routers/trigger.mjs`
 - **Composition:** `__backend/src/5_composition/modules/{triggerApi,voiceTrigger}.mjs`

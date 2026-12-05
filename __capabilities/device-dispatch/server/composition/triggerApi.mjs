@@ -94,7 +94,7 @@ export function createTriggerApiRouter(config) {
     // session all fail with "trigger-not-registered" and nothing on the surface
     // says why. It has to show up in a `level:error` sweep.
     logger.error?.('trigger.config.parse.failed', { error: err.message, impact: 'all-tags-unregistered' });
-    triggerConfig = { nfc: { locations: {}, tags: {} }, state: { locations: {} }, barcode: { locations: {} }, voice: { locations: {} }, responses: {}, endpoints: {} };
+    triggerConfig = { nfc: { locations: {}, tags: {} }, state: { locations: {} }, barcode: { locations: {} }, voice: { locations: {} }, phone: { locations: {}, codes: {} }, responses: {}, endpoints: {} };
   }
 
   const endpointGateway = new HttpEndpointGateway({ endpoints: triggerConfig.endpoints || {}, logger });
