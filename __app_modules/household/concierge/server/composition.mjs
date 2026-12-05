@@ -1,4 +1,4 @@
-import { RegistryMediaPolicyCatalog } from "./adapters/RegistryMediaPolicyCatalog.mjs";
+import { RegistryMediaPolicyCatalog } from "../../../../__capabilities/content-catalog/server/media-policy.mjs";
 import { NodePromiseDeadline } from "#adapters/scheduling/NodePromiseDeadline.mjs";
 import { WorkingMemoryRepository } from "../../../../__capabilities/agent-runtime/server/application/framework/WorkingMemoryRepository.mjs";
 import { AgentExecutionPolicy } from "../../../../__capabilities/agent-runtime/server/application/framework/AgentExecutionPolicy.mjs";
@@ -168,7 +168,7 @@ export async function createConciergeServices(config) {
       // lookup callables composed here dispatch by item.source / by the
       // single configured voice source to the right adapter. This is the
       // only place in the concierge wiring that names specific content sources.
-      const { MediaPolicyGate } = await import("./application/services/MediaPolicyGate.mjs");
+      const { MediaPolicyGate } = await import("../../../../__capabilities/content-catalog/server/media-policy.mjs");
       // For playlist membership we need to know the source the playlist
       // lives in. Today voice playback pins to a single source via
       // mediaConfig.voice_sources; use that.

@@ -1,27 +1,48 @@
 /**
- * MediaPolicyGate — applies a satellite's media_policy to a list of resolved
- * playable items. Per-satellite library / label / playlist-membership
- * whitelist for voice playback.
+ * MediaPolicyGate — decides whether a playable item is inside a media policy:
+ * a default-deny allowlist by library, ancestor, label or playlist.
  *
- * Policy shape (from satellite.media_policy):
- *   auto_approved_libraries: number[]           // library IDs allowed unconditionally
- *   label_gated:                                // label-based allow path (optional)
- *     libraries: number[]
- *     required_labels: string[]                 // any of these on item / ancestors
+ * Shared by every surface that lets someone ask for media by name or number
+ * (voice satellites, phone dials). Each surface keeps its policy in its own
+ * config; this class only evaluates it.
+ *
+ * Policy shape, either flat or keyed by content source (`plex: {...}`):
+ *   auto_approved_libraries: (string|number)[]  // library IDs allowed outright
+ *   ancestor_gated:                             // allow by the item or an ancestor
+ *     allowed_ids: (string|number)[]            //   the item itself, its parent
+ *                                               //   (album, season, book) or its
+ *                                               //   grandparent (artist, author, show)
+ *   label_gated:                                // allow by label (optional)
+ *     libraries: (string|number)[]
+ *     required_labels: string[]                 //   any of these on item / ancestors
  *     check_ancestors: boolean (default true)
- *   playlist_gated:                             // playlist-membership allow path (optional)
- *     allowed_playlist_ids: (string|number)[]   // items in any of these playlists are allowed
+ *   playlist_gated:                             // allow by playlist membership
+ *     allowed_playlist_ids: (string|number)[]
  *
- * Behavior — three independent allow paths, OR-combined:
- *   1. Library in auto_approved_libraries → allow.
- *   2. Library in label_gated.libraries AND has required label → allow.
- *   3. Item is a member of any allowed_playlist_ids → allow.
- *   Otherwise → deny (default-deny).
+ * A source-keyed policy applies the block for the item's `source`; an item from
+ * a source with no block is denied. A flat policy applies to every source.
  *
- * Vendor-agnostic: the gate doesn't know about Plex (or any other source).
- * It calls caller-supplied callables (`labelLookup`, `playlistMembershipLookup`)
- * that handle source-specific lookups. The composition root wires them.
+ * Paths are OR-combined; anything else is denied. `decide()` answers in the
+ * shape of the access layer's decision (`effect` + `reason`), so a policy can
+ * later feed it unchanged.
+ *
+ * Vendor-agnostic: the gate reads `librarySectionID`, `ratingKey`,
+ * `parentRatingKey`, `grandparentRatingKey` and `labels` from the item, and
+ * calls injected lookups (`labelLookup`, `playlistMembershipLookup`) for the
+ * rest. The composition root wires them to the content sources.
  */
+const RULE_KEYS = new Set(['auto_approved_libraries', 'ancestor_gated', 'label_gated', 'playlist_gated']);
+
+/** The rules that apply to `item`: the source's block, the flat policy, or none. */
+export function rulesFor(policy, item) {
+  if (!policy || typeof policy !== 'object') return null;
+  const keys = Object.keys(policy);
+  if (keys.some(k => RULE_KEYS.has(k))) return policy;           // flat
+  const source = item?.source ?? null;
+  const block = source && policy[source];
+  return block && typeof block === 'object' ? block : null;    // source-keyed; no block = no rules
+}
+
 export class MediaPolicyGate {
   #labelLookup;
   #playlistMembershipLookup;
@@ -53,18 +74,40 @@ export class MediaPolicyGate {
     if (!policy) return items;
     const out = [];
     for (const item of items) {
-      if (await this.#allow(item, policy)) out.push(item);
+      if ((await this.decide(item, policy)).effect === 'allow') out.push(item);
     }
     return out;
   }
 
-  async #allow(item, policy) {
+  /**
+   * Decide one item against a policy.
+   * @returns {Promise<{effect: 'allow'|'deny', reason: string}>}
+   */
+  async decide(item, policy) {
+    const rules = rulesFor(policy, item);
+    if (!rules) return { effect: 'deny', reason: 'no_rules_for_source' };
+    const path = await this.#allowedBy(item, rules);
+    return path ? { effect: 'allow', reason: path } : { effect: 'deny', reason: 'not_in_policy' };
+  }
+
+  async #allowedBy(item, policy) {
     // Path 1: auto-approved libraries (unconditional allow).
     const libId = String(item?.librarySectionID ?? item?.metadata?.librarySectionID ?? '');
     const auto = (policy.auto_approved_libraries ?? []).map(String);
-    if (libId && auto.includes(libId)) return true;
+    if (libId && auto.includes(libId)) return 'library';
 
-    // Path 2: label-based allow (item or ancestor has a required label).
+    // Path 2: the item or an ancestor (album, season, book; artist, author, show).
+    const allowedIds = (policy.ancestor_gated?.allowed_ids ?? []).map(String);
+    if (allowedIds.length) {
+      const own = [
+        item?.ratingKey ?? item?.metadata?.ratingKey,
+        item?.parentRatingKey ?? item?.metadata?.parentRatingKey,
+        item?.grandparentRatingKey ?? item?.metadata?.grandparentRatingKey,
+      ].filter(v => v != null).map(String);
+      if (own.some(id => allowedIds.includes(id))) return 'ancestor';
+    }
+
+    // Path 3: label-based allow (item or ancestor has a required label).
     if (libId && policy.label_gated) {
       const gated = policy.label_gated;
       const gatedLibs = (gated.libraries ?? []).map(String);
@@ -73,12 +116,12 @@ export class MediaPolicyGate {
         if (required.size > 0) {
           const includeAncestors = gated.check_ancestors !== false;
           const labels = await this.#getLabels(item, includeAncestors);
-          if (labels.some(l => required.has(l))) return true;
+          if (labels.some(l => required.has(l))) return 'label';
         }
       }
     }
 
-    // Path 3: playlist membership (item is in any allowed playlist).
+    // Path 4: playlist membership (item is in any allowed playlist).
     if (policy.playlist_gated && this.#playlistMembershipLookup) {
       const allowedIds = (policy.playlist_gated.allowed_playlist_ids ?? []).map(String);
       if (allowedIds.length > 0) {
@@ -86,7 +129,7 @@ export class MediaPolicyGate {
         if (itemKey) {
           for (const playlistId of allowedIds) {
             const members = await this.#getPlaylistMembers(playlistId);
-            if (members.has(itemKey)) return true;
+            if (members.has(itemKey)) return 'playlist';
           }
         }
       }

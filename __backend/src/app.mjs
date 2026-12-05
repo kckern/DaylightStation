@@ -138,6 +138,8 @@ import { createDeviceApiRouter, createDeviceFleetControlService } from '#composi
 import { startHomeActivityWatchdog } from '#composition/modules/homeActivityWatchdog.mjs';
 import { createDeviceStartStatusService } from '#composition/modules/deviceStartStatus.mjs';
 import { createTriggerApiRouter } from "../../__capabilities/device-dispatch/server/composition/triggerApi.mjs";
+import { MediaPolicyInterceptor, listedPhoneContentIds } from "../../__capabilities/device-dispatch/server/application/MediaPolicyInterceptor.mjs";
+import { MediaPolicyGate, RegistryMediaPolicyCatalog } from "../../__capabilities/content-catalog/server/media-policy.mjs";
 import { startPhoneDialInputs } from "../../__capabilities/device-dispatch/server/composition/phoneDial.mjs";
 import { declaredEntryActions } from "../../__app_modules/learning/school/server/domain-reachability.mjs";
 import { reportUnreachableSchoolPrograms } from "../../__app_modules/learning/school/server/composition-school-reachability.mjs";
@@ -3294,6 +3296,34 @@ const { readingSessions, readingSessionInterceptor } = await createSchoolReading
 
   // Trigger dispatch (NFC modality source: apps/nfc/config.yml; barcode modality
   // shares this same dispatch core — see the barcode-relay wiring just below).
+  // A reader that takes typed content (`dial_plex`) or declares a
+  // `media_policy` has its content checked before anything wakes: the item
+  // must exist, and must be inside the policy. Readers are read from the
+  // trigger config once it exists (assigned just below).
+  let mediaPolicyReaders = null;
+  const listedPhoneContentCache = new Map();
+  const listedPhoneContent = (location) => {
+    const phone = mediaPolicyReaders?.phone;
+    if (!phone) return new Set();
+    if (!listedPhoneContentCache.has(location)) {
+      listedPhoneContentCache.set(location, listedPhoneContentIds({ phone, location, contentIdResolver: contentServices.contentIdResolver }));
+    }
+    return listedPhoneContentCache.get(location);
+  };
+  const triggerMediaPolicyCatalog = new RegistryMediaPolicyCatalog({ contentRegistry, primaryVoiceSource: 'plex' });
+  const triggerMediaPolicyInterceptor = new MediaPolicyInterceptor({
+    readerFor: (location) => mediaPolicyReaders?.phone?.locations?.[location] ?? null,
+    // A listed code is the household's own binding (any source); only a
+    // number typed straight through (`dial_plex`) is checked.
+    isListed: (location, contentId) => listedPhoneContent(location).has(contentId),
+    lookupItem: triggerMediaPolicyCatalog.lookupItem,
+    gate: new MediaPolicyGate({
+      labelLookup: triggerMediaPolicyCatalog.ancestorLabels,
+      playlistMembershipLookup: triggerMediaPolicyCatalog.playlistItemIds,
+      logger: rootLogger.child({ module: 'trigger', component: 'media-policy' }),
+    }),
+    logger: rootLogger.child({ module: 'trigger', component: 'media-policy' }),
+  });
   const { router: triggerRouter, triggerDispatchService, triggerConfig, contentTags: triggerContentTagsQuery } = createTriggerApiRouter({
     listDir,
     learnerActions,
@@ -3309,7 +3339,7 @@ const { readingSessions, readingSessionInterceptor } = await createSchoolReading
     // First refusal on a book tap at a reader with a session open — and the
     // D8 half: while one IS open, the location's `end: tv-off` is suppressed
     // so the ceremony gets to render before the room goes dark.
-    contentInterceptors: readingSessionInterceptor ? [readingSessionInterceptor] : [],
+    contentInterceptors: [triggerMediaPolicyInterceptor, ...(readingSessionInterceptor ? [readingSessionInterceptor] : [])],
     // D9 — a tag that resolves to nothing never becomes a content Response, so
     // the interceptor seam above never sees it. This is the only point that
     // can tell the screen in front of the child "I don't know that book yet",
@@ -3332,6 +3362,7 @@ const { readingSessions, readingSessionInterceptor } = await createSchoolReading
     declared: declaredEntryActions(triggerNfcLocations),
     logger: rootLogger.child({ module: 'school' }),
   });
+  mediaPolicyReaders = triggerConfig;
   v1Routers.trigger = triggerRouter;
   // Phone dials (an analog telephone adapter's syslog over UDP) dispatch like
   // NFC scans. Only readers in triggers/phone that declare `listen` open a

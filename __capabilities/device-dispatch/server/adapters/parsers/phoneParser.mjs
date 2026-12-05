@@ -15,7 +15,7 @@ import { ValidationError } from '#domains/core/errors/ValidationError.mjs';
 import { assertSafeKey } from "./safeKey.mjs";
 import { isolateEntry } from "./sourcesParser.mjs";
 
-const RESERVED = new Set(['target', 'action', 'auth_token', 'listen', 'dial_plex']);
+const RESERVED = new Set(['target', 'action', 'auth_token', 'listen', 'dial_plex', 'media_policy']);
 const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const invalid = (message, field) => new ValidationError(message, { code: 'INVALID_PHONE_CONFIG', field });
 
@@ -48,6 +48,7 @@ export function parsePhone(raw, { onSkip = null } = {}) {
         action: entry.action ?? 'play',
         auth_token: entry.auth_token ?? null,
         dial_plex: entry.dial_plex === true,
+        media_policy: isPlainObject(entry.media_policy) ? entry.media_policy : null,
         listen: parseListen(entry.listen, location),
         defaults,
       };

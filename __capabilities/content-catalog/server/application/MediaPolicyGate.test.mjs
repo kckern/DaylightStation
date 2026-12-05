@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, it } from 'vitest';
 import assert from 'node:assert';
-import { MediaPolicyGate } from "../../../../../../__app_modules/household/concierge/server/application/services/MediaPolicyGate.mjs";
+import { MediaPolicyGate } from "./MediaPolicyGate.mjs";
 
 const silentLogger = { info: () => {}, warn: () => {}, debug: () => {}, error: () => {} };
 
@@ -258,5 +258,33 @@ describe('MediaPolicyGate — playlist_gated', () => {
     const items = [{ id: 'a', ratingKey: 't1', librarySectionID: 5 }];
     const out = await gate.apply(items, sat);
     assert.strictEqual(out.length, 0);   // no lookup → playlist path silently denies
+  });
+});
+
+describe('MediaPolicyGate.decide — shared policy shapes', () => {
+  const gate = new MediaPolicyGate({ logger: silentLogger });
+  const track = { source: 'plex', ratingKey: '618177', parentRatingKey: '6100', grandparentRatingKey: '6000', librarySectionID: '7' };
+
+  it('answers allow with the path that matched, deny otherwise', async () => {
+    assert.deepStrictEqual(await gate.decide(track, { auto_approved_libraries: [7] }), { effect: 'allow', reason: 'library' });
+    assert.deepStrictEqual(await gate.decide(track, { auto_approved_libraries: [9] }), { effect: 'deny', reason: 'not_in_policy' });
+  });
+
+  it('allows by the item, its parent (album, book) or its grandparent (artist, author)', async () => {
+    for (const id of ['618177', '6100', '6000']) {
+      assert.strictEqual((await gate.decide(track, { ancestor_gated: { allowed_ids: [id] } })).effect, 'allow');
+    }
+    assert.strictEqual((await gate.decide(track, { ancestor_gated: { allowed_ids: ['1'] } })).effect, 'deny');
+  });
+
+  it('applies the block for the item source when the policy is keyed by source', async () => {
+    const policy = { plex: { auto_approved_libraries: [7] }, abs: { auto_approved_libraries: [1] } };
+    assert.strictEqual((await gate.decide(track, policy)).effect, 'allow');
+    assert.deepStrictEqual(await gate.decide({ ...track, source: 'immich' }, policy), { effect: 'deny', reason: 'no_rules_for_source' });
+  });
+
+  it('keeps the legacy flat satellite policy working through apply()', async () => {
+    const kept = await gate.apply([track, { ...track, librarySectionID: '3' }], { media_policy: { auto_approved_libraries: [7] } });
+    assert.strictEqual(kept.length, 1);
   });
 });

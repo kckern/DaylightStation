@@ -271,11 +271,26 @@ codes:
   '11': { plex: 123456, note: Title }   # same fields as an NFC tag entry
 ```
 
-- Only listed codes play. Any other number is ignored, so random dialing cannot
-  reach arbitrary library content. A reader with `dial_plex: true` instead takes
-  any unlisted number of up to 9 digits as a Plex rating key (dial `4567#` to
-  play `plex:4567`); a listed code still wins. `listen.prefix` may be empty, so
-  every dialed number counts as a code.
+- A listed code plays what it maps to. Codes are the household's own bindings,
+  like NFC tags, and can name any source (`plex:`, `abs:`, ...). Without
+  `dial_plex`, any other number is ignored.
+- With `dial_plex: true`, an unlisted number of up to 9 digits is taken as a
+  Plex rating key (dial `4567#` to play `plex:4567`); a listed code still wins.
+  A dialed key plays only if the item exists and, when the reader declares
+  `media_policy`, only if it is inside the policy. Anything else is refused
+  before the target wakes (`trigger.media-policy.refused`). `listen.prefix`
+  may be empty, so every dialed number counts.
+- `media_policy` is the shared media allowlist (`MediaPolicyGate` in
+  content-catalog, also used by voice satellites). Paths are OR-combined and
+  default-deny: library, the item or its album/author/show (`ancestor_gated`),
+  label, or playlist. It can be keyed by source:
+
+  ```yaml
+  media_policy:
+    plex:
+      auto_approved_libraries: [10, 11]
+      ancestor_gated: { allowed_ids: [6000] }
+  ```
 - A reader without `listen` opens no socket. With no `phone.yml`, nothing listens.
 - The syslog carries SIP account details. The adapter keeps only the code: a
   datagram is never logged, stored, or passed on.
