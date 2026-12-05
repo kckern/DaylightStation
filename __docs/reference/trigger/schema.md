@@ -281,7 +281,7 @@ codes:
   the ATA. Leave `host` out in that case, and publish the port with
   `-p <port>:<port>/udp`.
 - Read at boot; restart the backend after editing. Dry run:
-  `GET /api/v1/trigger/phone/<location>/<code>?dryRun=1`.
+  `GET /api/v1/trigger/<location>/phone/<code>?dryRun=1`.
 
 ## Precedence chain
 
