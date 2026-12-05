@@ -2,8 +2,14 @@
  * VolumeBounds Value Object
  * @module domains/playback-hub/value-objects/VolumeBounds
  *
- * Volume policy: { default, min, max } with invariant 0 <= min <= default <= max <= 100.
- * Defaults: default=60, min=0, max=100.
+ * Volume policy: { default, min, max, explicit_max? } with invariant
+ * 0 <= min <= default <= max <= explicit_max <= 100. Defaults: default=60,
+ * min=0, max=100, explicit_max unset.
+ *
+ * `max` is the ceiling for ambient play. `explicit_max` is the ceiling for a
+ * play that asked for its volume (explicit intent to listen, e.g. a phone
+ * dial); unset, it is `max`. The playback hub applies the same rule
+ * (`slot_ceiling` in playback-hub.sh).
  *
  * The value also remembers which bounds were explicitly supplied so an outer
  * persistence mapper can preserve sparse configuration without teaching the
@@ -24,6 +30,7 @@ export class VolumeBounds {
   /** @type {number} */ #default;
   /** @type {number} */ #min;
   /** @type {number} */ #max;
+  /** @type {number|null} */ #explicitMax;
   /** @type {ReadonlySet<string>} */ #userKeys;
 
   /**
@@ -64,6 +71,20 @@ export class VolumeBounds {
     this.#default = resolved.default;
     this.#min = resolved.min;
     this.#max = resolved.max;
+    const rawExplicit = partial.explicit_max ?? partial.explicitMax;
+    if (rawExplicit === undefined || rawExplicit === null) {
+      this.#explicitMax = null;
+    } else {
+      if (!isValidVolumeLimit(rawExplicit) || rawExplicit < resolved.max) {
+        throw new ValidationError(`VolumeBounds.explicit_max must be a number ${resolved.max}-100`, {
+          code: 'INVALID_VOLUME_BOUNDS',
+          field: 'explicit_max',
+          value: rawExplicit
+        });
+      }
+      this.#explicitMax = rawExplicit;
+      userKeys.add('explicit_max');
+    }
     this.#userKeys = Object.freeze(userKeys);
     Object.freeze(this);
   }
@@ -83,14 +104,31 @@ export class VolumeBounds {
     return this.#max;
   }
 
+  /** @returns {number|null} the explicit-play ceiling, null when unset */
+  get explicitMax() {
+    return this.#explicitMax;
+  }
+
   /**
-   * Clamp a value into [min, max].
-   * @param {number} v
+   * The ceiling for a play: `explicit_max` when the play asked for its volume
+   * and one is set, else `max`.
+   * @param {{explicit?: boolean}} [opts]
    * @returns {number}
    */
-  clamp(v) {
+  ceiling({ explicit = false } = {}) {
+    return explicit && this.#explicitMax !== null ? this.#explicitMax : this.#max;
+  }
+
+  /**
+   * Clamp a value into [min, ceiling].
+   * @param {number} v
+   * @param {{explicit?: boolean}} [opts] explicit: the play asked for this volume
+   * @returns {number}
+   */
+  clamp(v, opts = {}) {
+    const top = this.ceiling(opts);
     if (v < this.#min) return this.#min;
-    if (v > this.#max) return this.#max;
+    if (v > top) return top;
     return v;
   }
 
@@ -106,7 +144,8 @@ export class VolumeBounds {
     return other instanceof VolumeBounds
       && other.default === this.#default
       && other.min === this.#min
-      && other.max === this.#max;
+      && other.max === this.#max
+      && other.explicitMax === this.#explicitMax;
   }
 }
 

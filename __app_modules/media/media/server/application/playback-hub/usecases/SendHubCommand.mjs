@@ -13,8 +13,9 @@
  *   3. Construct a PlayCommand VO (validates action/queue/volume invariants).
  *   4. For each target device:
  *      a. Build a per-device PlayCommand with `volume` clamped to that device's
- *         VolumeBounds.max (so a hub-wide volume request never exceeds an
- *         individual headset's safety ceiling).
+ *         explicit-play ceiling (VolumeBounds `explicit_max`, else `max`), so a
+ *         hub-wide volume request never exceeds an individual headset's
+ *         safety ceiling.
  *      b. Call `gateway.sendCommand(clamped, [device])`.
  *      c. On a transport `InfrastructureError` (HUB_TIMEOUT / HUB_NETWORK_ERROR)
  *         record `skipped[{reason:'unreachable', cause:'timeout'|'network'}]`;
@@ -190,12 +191,15 @@ export class SendHubCommand {
   }
 
   /**
-   * Return a PlayCommand with `volume` clamped to the device's VolumeBounds.max.
+   * Return a PlayCommand with `volume` clamped to the device's explicit-play ceiling (VolumeBounds.ceiling({ explicit: true })).
    * For commands with no volume set, returns the original instance.
    */
   #clampForDevice(baseCommand, device) {
     if (baseCommand.volume === null) return baseCommand;
-    const clamped = device.volumeBounds.clamp(baseCommand.volume);
+    // A command that names a volume is explicit intent (a phone dial, a level
+    // set in the Media app), so it may reach the device's explicit_max. The
+    // hub applies the same ceiling to the session it starts.
+    const clamped = device.volumeBounds.clamp(baseCommand.volume, { explicit: true });
     if (clamped === baseCommand.volume) return baseCommand;
     return new PlayCommand({
       action: baseCommand.action,

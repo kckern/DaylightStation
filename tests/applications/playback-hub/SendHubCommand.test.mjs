@@ -131,6 +131,20 @@ describe('SendHubCommand', () => {
     expect(gateway.lastCall.playCommand.volume).toBe(70);
   });
 
+  it('a requested volume may reach the device explicit_max', async () => {
+    repo.setConfig(makeConfig([
+      makeDevice({
+        color: 'red',
+        volumeBounds: new VolumeBounds({ max: 70, explicit_max: 100 })
+      })
+    ]));
+    gateway.setNextCommandResult(new CommandResult({ applied: ['red'], skipped: [] }));
+    await useCase.execute({
+      action: 'play', target: 'red', contentId: '670208', volume: 100
+    });
+    expect(gateway.lastCall.playCommand.volume).toBe(100);
+  });
+
   it('does NOT clamp volume within bounds', async () => {
     repo.setConfig(makeConfig([
       makeDevice({

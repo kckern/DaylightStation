@@ -5,6 +5,16 @@
  * The syslog carries SIP account details, so a datagram is never logged,
  * stored, or passed on.
  *
+ * TRANSPORT CAVEAT (2026-12-04): this adapter owns the UDP socket, so the ATA
+ * must send its syslog straight to this server. An ATA has ONE syslog target,
+ * so nothing else (a central collector such as VictoriaLogs, a second
+ * consumer) can receive the same stream, and only one process here can bind
+ * the port. Probably not the optimal pattern. The intended split is a generic
+ * syslog receiver as a 0_system service with this file reduced to the
+ * vendor-specific line parser subscribing to it, and an alternative source
+ * that follows a collector instead. Collectors must not store these raw lines
+ * unfiltered: they carry SIP account details.
+ *
  * @module adapters/hardware/phone-dial/PhoneDialAdapter
  */
 import dgram from 'node:dgram';

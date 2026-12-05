@@ -122,3 +122,38 @@ describe('VolumeBounds', () => {
     expect(Object.isFrozen(new VolumeBounds({}))).toBe(true);
   });
 });
+
+describe('VolumeBounds explicit_max', () => {
+  it('is unset by default, and the ceiling is max either way', () => {
+    const b = new VolumeBounds({ max: 70 });
+    expect(b.explicitMax).toBeNull();
+    expect(b.ceiling({ explicit: true })).toBe(70);
+    expect(b.clamp(100, { explicit: true })).toBe(70);
+  });
+
+  it('lifts the ceiling only for an explicit play', () => {
+    const b = new VolumeBounds({ default: 40, max: 70, explicit_max: 100 });
+    expect(b.clamp(100)).toBe(70);
+    expect(b.clamp(100, { explicit: true })).toBe(100);
+    expect(b.ceiling()).toBe(70);
+    expect(b.hasExplicit('explicit_max')).toBe(true);
+  });
+
+  it('rejects an explicit_max below max or out of range', () => {
+    expect(() => new VolumeBounds({ max: 70, explicit_max: 50 })).toThrow();
+    expect(() => new VolumeBounds({ max: 70, explicit_max: 101 })).toThrow();
+  });
+
+  it('includes explicit_max in equality', () => {
+    expect(new VolumeBounds({ max: 70, explicit_max: 100 }).equals(new VolumeBounds({ max: 70 }))).toBe(false);
+  });
+});
+
+
+describe('serializeVolumeBounds keeps explicit_max', () => {
+  it('writes explicit_max back, so an Admin save does not drop it', () => {
+    expect(serializeVolumeBounds(new VolumeBounds({ default: 40, max: 70, explicit_max: 100 })))
+      .toEqual({ default: 40, max: 70, explicit_max: 100 });
+    expect(serializeVolumeBounds(new VolumeBounds({ max: 70 }))).toEqual({ max: 70 });
+  });
+});

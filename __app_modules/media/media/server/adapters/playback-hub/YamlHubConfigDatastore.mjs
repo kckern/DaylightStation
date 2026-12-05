@@ -56,6 +56,7 @@ export function serializeVolumeBounds(bounds) {
   for (const key of ['default', 'min', 'max']) {
     if (bounds.hasExplicit(key)) out[key] = bounds[key];
   }
+  if (bounds.explicitMax !== null && bounds.explicitMax !== undefined) out.explicit_max = bounds.explicitMax;
   return out;
 }
 
@@ -359,6 +360,13 @@ export class YamlHubConfigDatastore extends IHubConfigRepository {
       throw new ValidationError(
         `config validation failed: device '${color}' volume: min(${vmin}) <= default(${vdef}) <= max(${vmax}) violated`,
         { code: 'INVALID_VOLUME_BOUNDS', color }
+      );
+    }
+    if (vol.explicit_max !== undefined && vol.explicit_max !== null
+        && (typeof vol.explicit_max !== 'number' || vol.explicit_max < vmax || vol.explicit_max > 100)) {
+      throw new ValidationError(
+        `config validation failed: device '${color}' volume.explicit_max must be ${vmax}-100, got ${JSON.stringify(vol.explicit_max)}`,
+        { code: 'INVALID_VOLUME', color, field: 'explicit_max', value: vol.explicit_max }
       );
     }
   }
