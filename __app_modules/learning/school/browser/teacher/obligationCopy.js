@@ -79,6 +79,7 @@ export const MUTED_EXCUSE_FALLBACK = {
   weekly_satisfied: 'Done for the week.',
   no_history: 'This program keeps no record of past days.',
   suppressed_by_focus: 'Deferred for another subject today.',
+  teacher_excused: 'Excused for today by a grown-up.',
 };
 
 /** Same copy-gap safety net as `grownUpActionFor`, for the seven quiet excuses. */

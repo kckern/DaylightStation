@@ -470,9 +470,10 @@ export class PlanProjection {
       householdSchedule: this.#householdSchedule(),
       ...(this.#dayOffPolicy() ? { dayOffPolicy: this.#dayOffPolicy() } : {}),
     }));
-    const sections = rawSections.map((section) => (section.next?.program
+    const projected = rawSections.map((section) => (section.next?.program
       ? { ...section, next: projectProgramEntry(section.next, programStatusFor(statuses, section.next)) }
       : section));
+    const sections = await this.#withTeacherExcusals(projected, learnerId, nowIso);
 
     return {
       plan,
@@ -483,6 +484,33 @@ export class PlanProjection {
       assessmentByUnit,
       projection: { assignment, units, sessions: rawHistory, works, nowIso },
     };
+  }
+
+  /**
+   * A grown-up's "not today" for one subject (`subject:<id>` in the day-bypass
+   * ledger). The section is excused, never served: the day can go green, the
+   * same work comes back next time, and nothing is paid or owed as makeup.
+   * Work already served keeps its own verdict.
+   */
+  async #withTeacherExcusals(sections, learnerId, nowIso) {
+    if (!this.#dayBypasses?.active) return sections;
+    const studyDay = studyDayForInstant(Date.parse(nowIso), { timezone: this.#timezone, boundaryHour: 4 });
+    let excused;
+    try {
+      excused = new Set((await this.#dayBypasses.active())
+        .filter((row) => row.learnerId === learnerId && row.studyDate === studyDay)
+        .map((row) => row.programId));
+    } catch (error) {
+      this.#logger.warn?.('school.subject-excusal.read-failed', { learnerId, error: error.message });
+      return sections;
+    }
+    return sections.map((section) => (excused.has(`subject:${section.subject}`) && section.obligation?.state !== 'served'
+      ? {
+        ...section,
+        obligation: { state: 'excused', reason: 'teacher_excused' },
+        ...(section.ledger ? { ledger: { ...section.ledger, asked: false } } : {}),
+      }
+      : section));
   }
 }
 

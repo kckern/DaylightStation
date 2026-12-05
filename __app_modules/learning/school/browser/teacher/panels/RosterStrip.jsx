@@ -39,6 +39,7 @@ import { SubjectIdentity, subjectTitle } from "../CurriculumIdentity.jsx";
 import Icon from "../../home/icons/Icon.jsx";
 import { hasIcon } from "../../home/icons/iconRegistry.js";
 import { teacherLog } from "../teacherLog.js";
+import SubjectExcuse from "./SubjectExcuse.jsx";
 import { GROWN_UP_ACTION, grownUpActionFor, mutedExcuseFor } from "../obligationCopy.js";
 
 // ---------------------------------------------------------------------------
@@ -269,7 +270,7 @@ const progressNote = (session) => {
  * sessions under one `excused:caught_up` subject must not print "This course
  * has no more lessons" on two adjacent cards.
  */
-function LessonCard({ row, learnerId, base, onOpen, showObligation = true, attention = [], studyDay = null }) {
+function LessonCard({ row, learnerId, base, onOpen, showObligation = true, attention = [], studyDay = null, onExcused = null }) {
   const session = row.session;
   const subject = session?.subject ?? row.subject;
   // A PLANNED LESSON IS AS FULLY DESCRIBED AS A RECORDED ONE.
@@ -420,6 +421,11 @@ function LessonCard({ row, learnerId, base, onOpen, showObligation = true, atten
             <span className="teacher-lesson-card__pending">{pendingText}</span>
           ))}
         </span>
+        {onExcused && showObligation && row.subject && (studyDay === localDay())
+          && (['obligated', 'faulted'].includes(row.obligation?.state) || row.obligation?.reason === 'teacher_excused') && (
+          <SubjectExcuse learnerId={learnerId} subject={row.subject}
+            excused={row.obligation.reason === 'teacher_excused'} onChanged={onExcused} />
+        )}
         {session && <DigestArtifactButtons session={session} onOpen={onOpen} />}
         {row.carriedOver && session?.remediation?.activeSessionId && (
           <a className="teacher-btn teacher-btn--quiet teacher-lesson-card__retry-link"
@@ -556,7 +562,7 @@ function LearnerDayGrid({ learnerId, rows, markedToday = [], base, studyDay, age
                 return (
                   <LessonCard key={gridRow.key} row={gridRow} learnerId={learnerId} base={base}
                     onOpen={onOpenArtifact} showObligation={showObligation}
-                    attention={attention} studyDay={studyDay} />
+                    attention={attention} studyDay={studyDay} onExcused={agenda.retry} />
                 );
               });
             })()}

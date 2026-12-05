@@ -25,6 +25,7 @@
 import { sha256Text } from '#system/utils/sha256.mjs';
 import { ValidationError, EntityNotFoundError } from '#domains/core/errors/index.mjs';
 import { studyDayForInstant } from "../../domain/studyDay.mjs";
+import { announceRecordChanged } from "./announceRecordChanged.mjs";
 
 /** The household study day rolls at 4am, same as the rest of the agenda. */
 const BOUNDARY_HOUR = 4;
@@ -87,8 +88,10 @@ export class ManageProgramDayBypass {
 
     // Excusing an obligation the learner does not have is a mistake worth
     // naming, not a no-op record to file.
+    // `subject:<id>` excuses a whole agenda subject (see PlanProjection).
     const assignment = await this.#assignments.get(learnerId);
-    const enrolled = (assignment?.programs ?? []).some((row) => row?.programId === programId);
+    const enrolled = programId.startsWith('subject:')
+      || (assignment?.programs ?? []).some((row) => row?.programId === programId);
     if (!enrolled) throw new EntityNotFoundError('program enrollment', `${learnerId}:${programId}`);
 
     const studyDate = studyDayForInstant(this.#clock().getTime(), {
@@ -151,6 +154,9 @@ export class ManageProgramDayBypass {
    * catches up), never the write that already succeeded.
    */
   #broadcast(payload) {
+    if (payload.programId?.startsWith('subject:')) {
+      announceRecordChanged(this.#realtime, this.#logger, { learnerIds: [payload.learnerId], kind: 'subject-excusal' });
+    }
     try {
       this.#realtime?.programDayBypassChanged?.({ ...payload, timestamp: this.#clock().getTime() });
     } catch (err) {
