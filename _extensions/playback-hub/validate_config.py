@@ -13,7 +13,7 @@ Validation rules:
   - Every device must have a `color` (canonical id). Colors must be unique.
   - `class` defaults to `private`. Allowed: `private` | `public`.
   - `class: public` requires `ha_entity_id`.
-  - `volume.min <= volume.default <= volume.max`, all in [0, 100].
+  - `volume.min <= volume.default <= volume.max <= volume.explicit_max`, all in [0, 100].
   - Every `scheduled` entry must reference an existing device color via
     `target`, and must have `time` and `queue`.
 
@@ -45,6 +45,12 @@ def validate_volume(color, vol):
     for k, v in (("min", vmin), ("max", vmax), ("default", vdef)):
         if not isinstance(v, (int, float)) or v < 0 or v > 100:
             fail(f"device {color!r} volume.{k} must be 0-100, got {v!r}")
+    if "explicit_max" in vol:
+        vexp = vol["explicit_max"]
+        if type(vexp) is not int or not 0 <= vexp <= 100:
+            fail(f"device {color!r} volume.explicit_max must be 0-100, got {vexp!r}")
+        if vexp < vmax:
+            fail(f"device {color!r} volume.explicit_max({vexp}) must be >= max({vmax})")
     if not (vmin <= vdef <= vmax):
         fail(
             f"device {color!r} volume: min({vmin}) <= default({vdef}) <= max({vmax}) violated"

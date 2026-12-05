@@ -220,7 +220,8 @@ devices:
     volume:                              # optional volume clamps
       default: 50
       min: 0
-      max: 60
+      max: 60                            # ceiling for ambient play: schedules, casts with no --volume, buttons
+      explicit_max: 100                  # optional: ceiling for a play that asks for its volume (else max)
     schedules:                           # ordered; first matching window wins
       - start: '07:00'
         end: '21:00'
@@ -387,6 +388,13 @@ the speaker's tracks in its session. `/api/status` carries `track_id`, the playi
 file's Plex id (its cache name `<id>.mp3`; null for anything else). `slot_status` reports `now_playing` as soon
 as a file is loaded, with `title` only once mpv has one, and `mpv_command` skips
 mpv event lines that arrive ahead of a reply.
+
+**Explicit volume.** A `play` sent with `volume` (a phone dial, a cast that
+names its level) is explicit intent to listen: that session's ceiling is
+`volume.explicit_max`, for the start volume, the speaker's buttons and the
+`volume` command, so it stays where it was asked. Everything else stops at
+`volume.max`, and a cast that names no volume starts at `cast_volume`. The
+armed play records which it was (`volume_explicit` in `.armed.json`).
 
 **`/api/play` timing and volume.** A `play` returns once the slot is armed (well under a second); the speaker is paged, its light switched on through Home Assistant when it is a `public` slot with no link, and mpv starts after the first `LAZY_PRIME_COUNT` tracks are cached. Measured 2026-12-01 on the 10-SYNC bulb with a 350-track playlist: first sound 12 s after the request (it was about 4 minutes while the queue was read with one `jq` per field per track). The rest of the queue streams in behind. `volume` is the start volume whether or not mpv is already running, clamped to the slot's `volume.min`/`volume.max`; with no `volume` the slot's `volume.default` applies. Tests: `tests/test_rebuild_playlist.sh`, `tests/test_armed_start_volume.sh`.
 

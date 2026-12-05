@@ -497,8 +497,9 @@ configured_slots() {
 arm_slot() {
     local slot="$1" queue="$2" volume="$3" duration_min="$4" source="$5"
     local lit_by_play="${6:-false}" wake_sec="${7:-$CAST_PLAY_WAKE_SEC}"
-    local shuffle="${8:-}" start="${9:-}"
+    local shuffle="${8:-}" start="${9:-}" volume_explicit="${10:-false}"
     [[ "$wake_sec" =~ ^[0-9]+$ ]] || wake_sec=$CAST_PLAY_WAKE_SEC
+    [[ "$volume_explicit" == "true" ]] || volume_explicit=false
     [[ "$lit_by_play" == "true" ]] || lit_by_play=false
     case "$shuffle" in true|false) ;; *) shuffle="" ;; esac
     local dir armed_path payload ttl_sec
@@ -526,7 +527,8 @@ arm_slot() {
         --argjson wake "$(( $(cast_now) + wake_sec ))" \
         --arg shuffle "$shuffle" \
         --arg start "$start" \
-        '{queue:$queue, volume:($vol|tonumber? // null),
+        --argjson vx "$volume_explicit" \
+        '{queue:$queue, volume:($vol|tonumber? // null), volume_explicit: $vx,
           duration_min:($dur|tonumber? // null), source:$src,
           armed_at: ($t|tonumber),
           expires_at: (($t|tonumber) + ($ttl|tonumber)),
@@ -977,6 +979,23 @@ slot_volume() {
     jq -r --argjson slot "$slot" \
         '.devices[] | select(.slot == $slot) | .volume // {} | "\(.default // 60) \(.min // 0) \(.max // 100)"' \
         "$CONFIG_FILE" 2>/dev/null
+}
+
+# The volume ceiling for a slot's current play. A play that asked for its
+# volume (a phone dial, a cast sent with --volume) is explicit intent to listen,
+# so it may go up to volume.explicit_max; everything else (scheduled and
+# ambient plays, casts that named no volume, speaker buttons) stops at
+# volume.max. Without explicit_max, both are volume.max. Echoes the ceiling;
+# `$2` is the slot's volume.max as already read.
+slot_ceiling() {
+    local slot="$1" vmax="$2" explicit
+    if [[ "$(armed_field "$slot" volume_explicit)" == "true" ]]; then
+        explicit=$(jq -r --argjson slot "$slot" \
+            '.devices[] | select(.slot == $slot) | .volume.explicit_max // empty' \
+            "$CONFIG_FILE" 2>/dev/null)
+        if [[ "$explicit" =~ ^[0-9]+$ ]]; then echo "$explicit"; return; fi
+    fi
+    echo "$vmax"
 }
 
 # Expand a queue value into a fully-qualified URL. Values starting with
@@ -1528,6 +1547,7 @@ start_avrcp_dispatcher() {
     local vol_default vol_min vol_max
     read -r vol_default vol_min vol_max <<< "$(slot_volume "$slot")"
     : "${vol_default:=60}" "${vol_min:=0}" "${vol_max:=100}"
+    vol_max=$(slot_ceiling "$slot" "$vol_max")
 
     # Spawn in a subshell that closes FD 9 — same as mpv/spawn_bg_downloader.
     # This dispatcher is started by start_playback WHILE that slot's playback.lock
@@ -3419,6 +3439,7 @@ start_playback() {
     # start volume, inside the slot's bounds. Before 2026-12-01 it was applied
     # only when mpv was already running, so a play that woke the speaker
     # started at the slot default instead of the volume asked for.
+    vol_max=$(slot_ceiling "$slot" "$vol_max")
     local armed_vol
     armed_vol=$(armed_start_volume "$slot" "$vol_min" "$vol_max")
     [[ -n "$armed_vol" ]] && vol_default="$armed_vol"
@@ -4670,6 +4691,13 @@ play_job() {
       echo "{\"command\":[\"loadlist\",\"$dir/playlist.m3u\",\"replace\"]}" \
           | socat - "$sock" >/dev/null 2>&1
       if [[ "$play_volume" =~ ^[0-9]+$ ]]; then
+          # Inside the slot's bounds, as a play that wakes the speaker is
+          # (armed_start_volume). Before 2026-12-04 this path set it unclamped.
+          local _vd _vmin _vmax
+          read -r _vd _vmin _vmax <<< "$(slot_volume "$slot")"
+          _vmax=$(slot_ceiling "$slot" "${_vmax:-100}")
+          (( play_volume > _vmax )) && play_volume=$_vmax
+          (( play_volume < ${_vmin:-0} )) && play_volume=${_vmin:-0}
           echo "{\"command\":[\"set_property\",\"volume\",$play_volume]}" \
               | socat - "$sock" >/dev/null 2>&1
       fi
@@ -4808,6 +4836,9 @@ handle_cmd() {
                 # Per-target copies: a multi-target play must not carry one
                 # speaker's cast defaults onto the next device.
                 local play_volume="$volume" play_duration="$duration_min"
+                # Asked for by the caller, not a cast default: explicit intent.
+                local volume_explicit=false
+                [[ -n "$volume" ]] && volume_explicit=true
                 # Public slot: a cast with no --duration ends at the speaker's
                 # cast_max_min (else OVERRIDE_TTL_MIN), and one with no --volume
                 # starts at its cast_volume (else volume.default). Private slots
@@ -4830,7 +4861,7 @@ handle_cmd() {
                 # play still armed carries over inside that write (arm_slot);
                 # the job below decides about the light for this play.
                 arm_slot "$slot" "$content_id" "$play_volume" "$play_duration" "api" false \
-                    "" "$shuffle" "$start"
+                    "" "$shuffle" "$start" "$volume_explicit"
                 local cid; cid=$(cast_id_of "$slot")
                 logev "$tag" cast.armed cast_id="$cid" queue="$content_id" shuffle="${shuffle:-device}" start="$start"
                 # The light decision and a live mpv's reload run detached.
@@ -4911,6 +4942,7 @@ handle_cmd() {
                 vmax=$(jq -r --argjson s "$slot" \
                     '.devices[] | select(.slot == $s) | .volume.max // 100' \
                     "$CONFIG_FILE")
+                vmax=$(slot_ceiling "$slot" "$vmax")
                 (( v > vmax )) && v=$vmax
                 (( v < 0 )) && v=0
                 if reason=$(cmd_ipc "$slot" "{\"command\":[\"set_property\",\"volume\",$v]}"); then
