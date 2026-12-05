@@ -49,6 +49,8 @@ const ID_ALPHABET = 'abcdefghijklmnopqrstuvwxyz0123456789';
  * passes through: the launcher prints with `printer.printPdf` directly, so the
  * household page quota in PrintService never sees a repeated ticket scan.
  */
+/** Pages tried when their PDFs will not load, before the platform is blamed. */
+const MAX_PRINTABLE_ATTEMPTS = 3;
 const DEFAULT_REPRINT_COOLDOWN_MS = 10 * 60_000;
 
 const MSG = Object.freeze({
@@ -353,6 +355,7 @@ export class PrintedActivityProgramLauncher {
 
     let raceRetried = false;
     let idRetried = false;
+    let printableFailures = 0;
     let resampled = Boolean(rotation); // Semantic catalogues are complete; never resample away the character filter.
     let page = null;
     let bytes = null;
@@ -383,7 +386,23 @@ export class PrintedActivityProgramLauncher {
           });
           return { failed: `No new ${kind} pages left at this level. Ask a grown-up.` };
         }
-        bytes = await this.#printable(platform, page.externalId, paper);
+        // FAILOVER. One page's PDF can be unreadable while the platform is
+        // fine (a file whose permissions were reset left a child with nothing
+        // on every tap, 2026-12-04). Nothing is reserved yet, so skip that page
+        // and pick another; only a run of failures is the platform's fault.
+        try {
+          bytes = await this.#printable(platform, page.externalId, paper);
+        } catch (err) {
+          printableFailures += 1;
+          this.#log('warn', 'school.printed-activity.printable-unavailable', {
+            userId, corpusId: entry.corpusId, platform: platformId, externalId: page.externalId,
+            attempt: printableFailures, error: errText(err),
+          });
+          if (printableFailures >= MAX_PRINTABLE_ATTEMPTS) throw err;
+          exclude.add(page.externalId);
+          page = null;
+          continue;
+        }
       }
       const issuance = {
         issuanceId: this.#issuanceId(),

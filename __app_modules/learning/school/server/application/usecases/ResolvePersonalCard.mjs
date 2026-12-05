@@ -259,8 +259,15 @@ export class ResolvePersonalCard {
    *
    * The answer reuses the card statuses callers already handle: any sheet out
    * is `activity_printed`; every sheet printed moments ago is
-   * `agenda_suppressed` (the panel acknowledges the tap); otherwise
-   * `print_failed` (scan again).
+   * `agenda_suppressed` (the panel acknowledges the tap).
+   *
+   * FAILOVER. When no sheet could print for any other reason (the worksheet
+   * platform is down, a page's PDF is unreadable), the tap falls through to
+   * the agenda: null, an ordinary agenda tap. A child at the desk always gets
+   * paper while the receipt printer works; the agenda's own failure answer
+   * (`print_failed`, scan again) covers a printer that is down too. Before
+   * this, one unreadable coloring page left a child with nothing on every tap
+   * (2026-12-04).
    */
   async #printCardTapSheets(learnerId) {
     if (!this.#cardTapSheets) return null;
@@ -282,8 +289,13 @@ export class ResolvePersonalCard {
     if (outcomes.every((o) => o?.code === 'just-printed')) {
       return { status: 'agenda_suppressed', learnerId, offers: [], printed: false, message: outcomes[0]?.message ?? null };
     }
-    const failed = outcomes.find((o) => o?.code !== 'just-printed');
-    return { status: 'print_failed', learnerId, offers: [], printed: false, message: failed?.message ?? 'The printer did not answer. Try scanning again.' };
+    const failed = outcomes.filter((o) => o?.code !== 'just-printed');
+    this.#logger.warn?.('school.card.sheet-tap-fallback', {
+      learnerId,
+      sheets: picks.length,
+      failed: failed.map((o, i) => ({ code: o?.code ?? null, message: o?.message ?? null, index: i })),
+    });
+    return null;
   }
 
   /**

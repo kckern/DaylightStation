@@ -622,6 +622,30 @@ describe('PrintedActivityProgramLauncher.launch', () => {
     }
   });
 
+  it('skips a page whose PDF will not load and prints another', async () => {
+    const getPrintable = vi.fn(async (id) => {
+      if (id === 'm-1') throw new Error('beeloo printable answered HTTP 500');
+      return Buffer.from(`pdf:${id}`);
+    });
+    const { launcher, store, printer, log } = setup({ platform: fakePlatform({ getPrintable }) });
+    const r = await go(launcher);
+    expect(r.decision).toBe('dispatched');
+    expect(getPrintable).toHaveBeenCalledTimes(2);
+    const printedId = store.append.mock.calls[0][0].externalId;
+    expect(printedId).not.toBe('m-1');
+    expect(printer.printPdf).toHaveBeenCalledTimes(1);
+    expect(log.warn).toHaveBeenCalledWith('school.printed-activity.printable-unavailable', expect.objectContaining({ externalId: 'm-1', attempt: 1 }));
+  });
+
+  it('gives up after three unreadable pages, reserving and printing nothing', async () => {
+    const getPrintable = vi.fn(async () => { throw new Error('beeloo printable answered HTTP 500'); });
+    const { launcher, store, printer } = setup({ platform: fakePlatform({ getPrintable }) });
+    expect((await go(launcher)).decision).toBe('failed');
+    expect(getPrintable).toHaveBeenCalledTimes(3);
+    expect(store.append).not.toHaveBeenCalled();
+    expect(printer.printPdf).not.toHaveBeenCalled();
+  });
+
   it('fails with an error log when the append fails for another reason, printing nothing', async () => {
     const store = fakeStore();
     store.append.mockRejectedValueOnce(new Error('disk full'));

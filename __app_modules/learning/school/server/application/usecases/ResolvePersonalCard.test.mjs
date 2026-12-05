@@ -164,11 +164,33 @@ describe('ResolvePersonalCard — a card that prints a sheet', () => {
     expect(printed).toEqual([]);
   });
 
-  it('asks for another scan when the sheet could not print', async () => {
+  it('prints the agenda when no sheet could print', async () => {
     const { deps, printed } = makeDeps({ printDelayMs: 0 });
-    const card = new ResolvePersonalCard({ ...deps, cardTapSheets: sheets({ decision: 'failed', message: 'The printer did not answer. Try the ticket again.' }) });
+    const card = new ResolvePersonalCard({ ...deps, cardTapSheets: sheets({ decision: 'failed', message: 'Worksheets are unavailable right now.' }) });
     const result = await card.execute({ learnerId: 'kid' });
-    expect(result).toMatchObject({ status: 'print_failed', printed: false });
-    expect(printed).toEqual([]);
+    expect(result).toMatchObject({ status: 'agenda_printed', printed: true });
+    expect(printed).toEqual(['agenda-kid']);
+  });
+
+  it('prints the agenda when one sheet failed and another just printed', async () => {
+    const { deps, printed } = makeDeps({ printDelayMs: 0 });
+    const card = new ResolvePersonalCard({ ...deps, cardTapSheets: sheets(
+      (corpusId) => (corpusId === 'beeloo:maze'
+        ? { decision: 'failed', code: 'just-printed', message: 'That sheet just printed.' }
+        : { decision: 'failed', message: 'Worksheets are unavailable right now.' }),
+      [{ corpusId: 'beeloo:maze', label: 'Maze' }, COLORING]) });
+    const result = await card.execute({ learnerId: 'kid' });
+    expect(result.status).toBe('agenda_printed');
+    expect(printed).toEqual(['agenda-kid']);
+  });
+
+  it('logs the fallback so a broken worksheet source is visible', async () => {
+    const { deps } = makeDeps({ printDelayMs: 0 });
+    const warns = [];
+    const logger = { ...(deps.logger ?? {}), info() {}, warn: (event, data) => warns.push([event, data]), error() {} };
+    const card = new ResolvePersonalCard({ ...deps, logger, cardTapSheets: sheets({ decision: 'failed', message: 'Worksheets are unavailable right now.' }) });
+    await card.execute({ learnerId: 'kid' });
+    const fallback = warns.find(([event]) => event === 'school.card.sheet-tap-fallback');
+    expect(fallback?.[1]).toMatchObject({ learnerId: 'kid', sheets: 1 });
   });
 });
